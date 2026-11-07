@@ -1,7 +1,7 @@
 // @ts-check
 // Repo root, `.state/config.json`, and file discovery (spec sections 0 and 7.4).
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 export class UsageError extends Error {
   /** @param {string} code @param {string} message @param {Record<string, unknown>} [extra] */
@@ -10,6 +10,19 @@ export class UsageError extends Error {
     this.code = code;
     this.extra = extra;
   }
+}
+
+/** The committed debt list (spec 0, 5.1, 8.2): `check` applies it when it exists, `baseline write` regenerates it. */
+export const BASELINE = '.state/baseline.json';
+
+/** The sorted, de-duplicated keys of a baseline file. @param {string} path @param {string} [name] how the file is named in errors */
+export function readBaseline(path, name = BASELINE) {
+  let raw;
+  try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch (error) {
+    throw new UsageError('bad-flag', `${name} is not valid JSON: ${/** @type {Error} */ (error).message}`);
+  }
+  if (!raw || !Array.isArray(raw.keys)) throw new UsageError('bad-flag', `${name} has no \`keys\` list.`);
+  return [...new Set(raw.keys.map(String))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /** @param {string} cwd @param {string | undefined} rootFlag */
@@ -47,9 +60,19 @@ export function slashes(path) {
   return sep === '/' ? path : path.split(sep).join('/');
 }
 
-/** Repo-relative, forward-slash path of a file given on the command line. @param {string} root @param {string} cwd @param {string} file */
+/**
+ * Repo-relative, forward-slash path of a file given on the command line. Directories are compared by their real path, so a
+ * root reached through a symlink (macOS's `/var` → `/private/var`, a linked worktree) still contains the files named under it.
+ * @param {string} root @param {string} cwd @param {string} file
+ */
 export function relPath(root, cwd, file) {
-  return slashes(relative(root, resolve(cwd, file)));
+  const abs = resolve(cwd, file);
+  return slashes(relative(realDir(root), join(realDir(dirname(abs)), basename(abs))));
+}
+
+/** @param {string} dir */
+function realDir(dir) {
+  try { return realpathSync.native(dir); } catch { return dir; }
 }
 
 /** @param {{ include: string[], exclude: string[] }} config */

@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { UsageError, discover } from './config.mjs';
+import { UsageError, BASELINE, discover, readBaseline } from './config.mjs';
 import { sortFindings, cmp } from './findings.mjs';
 import { analyzeCached } from './cache.mjs';
 import { checked } from './log.mjs';
@@ -64,12 +64,18 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     }
   }
   updateIndex(env, machines, entries, !named.length);
+  // The baseline (spec 8.2): `--baseline <path>` names one; otherwise the committed `.state/baseline.json` applies when it
+  // exists, so existing debt passes and only new findings fail; `--no-baseline` shows everything.
   let suppressed = 0;
   let kept = findings;
+  /** @type {string | null} */
+  let baseline = null;
   if (typeof flags.baseline === 'string') {
-    const path = join(root, flags.baseline);
-    if (!existsSync(path)) throw new UsageError('bad-flag', `No baseline at ${flags.baseline}.`);
-    const keys = new Set(JSON.parse(readFileSync(path, 'utf8')).keys ?? []);
+    if (!existsSync(join(root, flags.baseline))) throw new UsageError('bad-flag', `No baseline at ${flags.baseline}.`);
+    baseline = flags.baseline;
+  } else if (!flags['no-baseline'] && existsSync(join(root, BASELINE))) baseline = BASELINE;
+  if (baseline) {
+    const keys = new Set(readBaseline(join(root, baseline), baseline));
     kept = findings.filter(f => { if (keys.has(f.key)) { suppressed++; return false; } return true; });
   }
   if (!flags.advice && flags.advice !== undefined) kept = kept.filter(f => f.level !== 'advice');
@@ -78,6 +84,6 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   const summary = { advice: sorted.filter(f => f.level === 'advice').length, error: sorted.filter(f => f.level === 'error').length };
   return {
     code: summary.error ? 1 : 0,
-    answer: { command: 'check', files: targets, findings: sorted, schema: 1, skipped, suppressed, summary },
+    answer: { baseline, command: 'check', files: targets, findings: sorted, schema: 1, skipped, suppressed, summary },
   };
 }

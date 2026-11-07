@@ -1136,3 +1136,47 @@ The remaining rules, `diff`, the log, the cache and the index. The tool now live
     `src/session/engine.ts` 47.4 warm / 90.2 `--no-cache`, whole repo 683.6 cold (cache removed before each run),
     77.2 warm, 641.1 `--no-cache`. The `--no-cache` whole-repo figure rose from layer 2's 417 ms: the owner rules now
     walk every class in every file. Under the 2 s budget with room; not tuned.
+
+## Build notes (layer 5, 2026-11-07)
+
+The loop: `check --hook`, the baseline, and plumb's wiring (`.claude/settings.json`, CI, `CLAUDE.md`, the first
+baseline). Tests: `test/loop.test.mjs`, which pipes PostToolUse JSON into the real CLI.
+
+30. **The hook contract**, from code.claude.com/docs/en/hooks ("Exit codes"; "PostToolUse"): exit 0 is success and
+    stdout is never shown; exit 2 for PostToolUse "shows stderr to Claude; the tool already ran" (it cannot block, the edit
+    stands); any other exit is a non-blocking error whose notice "carries the first line of your stderr". So findings go
+    to stderr as the full `check` JSON with exit 2 (8.1), and a failure to run (no config, a broken baseline, an internal
+    error) is **one line** of error JSON on stderr with exit 1, never 2 (an oracle that could not run must not read as a
+    finding) and never 3. Input per the docs: `tool_input.file_path`, absolute for the file tools (`Edit`, `Write`,
+    `MultiEdit` all carry it). Input that is not JSON, names no file, or names a file outside `include` or outside the
+    repo is silence with exit 0; `--staged`/`--changed-since` do not apply in hook mode. A hook run is a real `check`:
+    the log opens and aligns its drifts.
+31. **The baseline applies by default.** 5.1 made `--baseline <path>` opt-in; 8.3 says `check`'s JSON "is the fix list",
+    which holds only with the accepted debt removed, and 8.1 already applied it silently for the hook. Now every `check`
+    applies `.state/baseline.json` when it exists, `--baseline <path>` names another, `--no-baseline` shows everything,
+    and the answer carries `baseline` (the path, or null). 8.2's explicit flag in CI is the same answer. A baseline that
+    is not valid JSON or has no `keys` is `bad-flag`, exit 2, never silently ignored.
+32. **`baseline write`** keeps error-level keys only (advice never blocks, so it is never debt). The first write needs no
+    `--allow-growth` (there is no file to grow; the commit shows the list). Growth is refused with exit 1 and `new`
+    (5.1); success prints `added`, `removed`, `count` and `path`. Its analysis runs with the log off: it is bookkeeping,
+    not a check, so accepting 20 keys does not open 20 drifts that the next check would close (note 27). `baseline show`
+    prints the file's keys with `command` and `path`; no file is the usage code `no-baseline`.
+33. **Real paths.** macOS's `tmpdir` is a symlink (`/var` → `/private/var`), and Node's `cwd` is the real path, so a
+    hook's absolute `file_path` under the symlinked root fell outside `include` and the hook was silent. `relPath` now
+    compares directories by real path (the file's own name is kept, so a symlinked file still reports its own path).
+34. **plumb's wiring.** The hook is `.claude/hooks/sm-check.sh`, run from `.claude/settings.json` in the docs' shell form
+    with the quoted `"$CLAUDE_PROJECT_DIR"` (the exec form with `args` is newer; shell form runs on every version). The
+    script finds the oracle at `<git common dir>/../../oracle` (so every worktree of plumb, linked or under
+    `.claude/worktrees/`, reaches the sibling checkout), then `$CLAUDE_PROJECT_DIR/../oracle`, and passes
+    `--root "$CLAUDE_PROJECT_DIR"`: 11's "the hook passes nothing and relies on the cwd" is overturned, because a
+    worktree without its own `.state/config.json` would walk up to the main checkout's and check the wrong files, and
+    the docs say handlers run in the session's current directory, not the project root. No oracle beside plumb is a
+    one-line `no-oracle` notice, exit 1.
+35. **CI and pre-commit.** `.github/workflows/ci.yml` gets one step after `typecheck`: the oracle repo is private, so it
+    clones with an `ORACLE_TOKEN` secret the owner must add; without it the step prints a notice and passes. Not run in
+    CI yet (nothing was pushed). plumb has no git-hook manager (no `.husky`, lefthook, simple-git-hooks, or
+    `core.hooksPath`), so no pre-commit step was added and 8.2's `scripts/pre-commit.mjs` stays unbuilt.
+36. **plumb's first baseline**: 20 keys over 257 files: `timer-handle` 12 (cleanup 2, fixpanel 8, text-edit 2),
+    `listener-pair` 7 (craft-record 2, elementcard 2, gravity 1, history 2), `pointer-pair` 1 (scrub). plumb had no
+    `CLAUDE.md`; one was created holding 8.3's State section alone.
+37. **Not proven here**: one real edit in a live Claude Code session (the owner's to try); the CI step on GitHub.

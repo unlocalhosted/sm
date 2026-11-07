@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 // @ts-check
 // `sm`: the state oracle's command line (spec section 5). All answers are sorted JSON on stdout.
-import { readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import { UsageError, findRoot, loadConfig, discover, withMachines, includeMatcher, relPath } from './config.mjs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { UsageError, BASELINE, findRoot, loadConfig, discover, withMachines, includeMatcher, relPath, readBaseline } from './config.mjs';
 import { sortFindings, cmp } from './findings.mjs';
 import { openCache, analyzeCached, readIndex, writeIndex, cachedTable, clearCache } from './cache.mjs';
 import { openLog, asked, machineChanged, flush } from './log.mjs';
 import { tableDiff, summarize } from './diff.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
-const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'cache'];
+const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline']);
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -154,6 +154,55 @@ async function oneMachine(env, id) {
   return machineById(machines, id);
 }
 
+/**
+ * `sm check --hook` (spec 8.1): Claude Code's PostToolUse JSON arrives on stdin; the edited file is checked alone, with the
+ * baseline. Error-level findings go to stderr with exit 2 (the hook contract: Claude sees stderr after a tool ran); a clean
+ * file, a file outside `include`, or input that names no file is silence and exit 0. Stdout stays empty.
+ * @param {Env} env @param {string} cwd @param {Record<string, string | boolean>} flags @param {typeof import('./check.mjs').check} check
+ */
+async function hook(env, cwd, flags, check) {
+  /** @type {any} */
+  let input = null;
+  try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { /* not JSON: nothing to check */ }
+  const file = input?.tool_input?.file_path;
+  if (typeof file !== 'string' || !file) return 0;
+  const { staged, 'changed-since': since, ...own } = flags;   // the hook names its one file; git selection does not apply
+  const { answer } = await check({ env, cwd, files: [file], flags: own, includeMatcher, relPath, statSync, updateIndex });
+  if (!answer.summary.error) return 0;
+  process.stderr.write(render(answer));
+  return 2;
+}
+
+/**
+ * `sm baseline write [--allow-growth]` and `sm baseline show` (spec 5.1, 8.2). `write` runs a full `check` with no baseline
+ * and no log (bookkeeping, not a check), keeps the error-level keys, and refuses to grow an existing file unless told to.
+ * @param {Env} env @param {string} cwd @param {string[]} args @param {Record<string, string | boolean>} flags
+ */
+async function baseline(env, cwd, args, flags) {
+  const path = join(env.root, BASELINE);
+  const old = existsSync(path) ? readBaseline(path) : null;
+  if (args[0] === 'show') {
+    if (!old) throw new UsageError('no-baseline', `No ${BASELINE}. Write it with \`sm baseline write\`.`);
+    emit({ command: 'baseline', keys: old, path: BASELINE, schema: 1 });
+    return 0;
+  }
+  if (args[0] !== 'write') throw new UsageError('unknown-command', 'Unknown baseline command. Commands: baseline write, baseline show.');
+  const { check } = await import('./check.mjs');
+  const quiet = { ...env, log: openLog(env.root, false) };
+  const { answer } = await check({ env: quiet, cwd, files: [], flags: { 'no-baseline': true, 'no-cache': flags['no-cache'] ?? false }, includeMatcher, relPath, statSync, updateIndex });
+  const keys = [...new Set(answer.findings.filter(f => f.level === 'error').map(f => f.key))].sort(cmp);
+  const added = old ? keys.filter(k => !old.includes(k)) : keys;
+  const removed = old ? old.filter(k => !keys.includes(k)) : [];
+  if (old && added.length && !flags['allow-growth']) {
+    emit({ error: { code: 'baseline-growth', message: `${BASELINE} would grow by ${added.length} key(s); fix them, or pass --allow-growth to accept them as debt.`, new: added }, schema: 1 });
+    return 1;
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, render({ keys, schema: 1 }));
+  emit({ action: 'write', added, command: 'baseline', count: keys.length, path: BASELINE, removed, schema: 1 });
+  return 0;
+}
+
 /** @param {string[]} argv */
 async function main(argv) {
   const { positional, flags } = parseArgs(argv);
@@ -225,10 +274,12 @@ async function run(env, command, args, flags, cwd, argv) {
   }
   if (command === 'check') {
     const { check } = await import('./check.mjs');
+    if (flags.hook) return hook(env, cwd, flags, check);
     const { code, answer } = await check({ env, cwd, files: args, flags, includeMatcher, relPath, statSync, updateIndex });
     emit(answer);
     return code;
   }
+  if (command === 'baseline') return baseline(env, cwd, args, flags);
   if (command === 'diff') {
     asked(env.log, argv, null);
     if (!args[0]) throw new UsageError('bad-ref', '`diff` needs a git ref: sm diff <ref> [files…].');
@@ -249,6 +300,14 @@ async function run(env, command, args, flags, cwd, argv) {
 main(process.argv.slice(2)).then(
   code => { process.exitCode = code; },
   error => {
+    if (process.argv.includes('--hook')) {
+      // The hook contract: any exit but 0 and 2 is a non-blocking notice carrying the first line of stderr, so the error is
+      // one line there (the edit stands; the person sees why the oracle did not run) and stdout stays empty.
+      const code = error instanceof UsageError ? error.code : 'internal';
+      process.stderr.write(JSON.stringify({ error: { code, message: error?.message ?? String(error) }, schema: 1 }) + '\n');
+      process.exitCode = 1;
+      return;
+    }
     if (error instanceof UsageError) {
       emit({ error: { code: error.code, message: error.message, ...error.extra }, schema: 1 });
       process.exitCode = 2;
