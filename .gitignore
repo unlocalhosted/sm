@@ -1,3 +1,5 @@
 node_modules/
 .state/log.jsonl
 .state/cache/
+.state/log.1.jsonl
+.state/open.json

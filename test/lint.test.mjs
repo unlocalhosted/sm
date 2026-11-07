@@ -1,7 +1,7 @@
 // Core lint (spec 3.1, 3.2, 3.3, 3.8, 3.9): each fixture pair under e2e/fixtures/sm/<rule>/<name>/ is audited code cut down
 // to the owner and the lines around the bug, with a machine added; `after` is the same with the canonical fix.
 // `check before` yields exactly the expected findings (rule, line, key, message); `check after` is clean; stdout is byte-identical across runs.
-// The remaining rules (pointer-pair, listener-pair, timer-handle, mode-flags) arrive in layer 4.
+// Layer 4 added pointer-pair, listener-pair, timer-handle and mode-flags below (spec 3.4–3.7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, lineOf, remove, repo, sm, sorted } from './helpers.mjs';
@@ -159,5 +159,132 @@ test('lint: a machine with format errors gets no lint findings; one with graph h
     assert.equal(result.code, 1);
     assert.deepEqual(result.json.findings.map(f => [f.file, f.rule]), [['lamp.js', 'sm/machine-field-missing'], ['walk.js', 'sm/graph-unreachable']]);
     assert.deepEqual(result.json.summary, { advice: 0, error: 2 });
+  } finally { remove(root); }
+});
+
+// ---------- layer 4: pointer-pair, listener-pair, timer-handle, mode-flags ----------
+
+const POINTER = {
+  message: 'This owner tracks pointermove and pointerup but never pointercancel; a cancelled pointer leaves the drag live.',
+  fix: "Add `addEventListener('pointercancel', cancel)` where pointerup is added, with `cancel = () => end(false)`, and remove it where pointerup is removed.",
+};
+const TIMER = (timer, handle, clear) => ({
+  message: `The ${timer} handle is dropped; it can fire after this owner moved on.`,
+  fix: `Store it: \`${handle} = ${timer}(…)\`, and \`${clear}(${handle})\` on the exit path and before starting it again.`,
+});
+
+const ownerCases = [
+  {
+    dir: 'pointer-pair/elementcard-press', rule: 'sm/pointer-pair', machine: null,
+    expect: [{ at: "addEventListener('pointermove', move);", key: 'sm/pointer-pair|before.js|ElementCard||1', ...POINTER }],
+  },
+  {
+    dir: 'pointer-pair/scrub-module', rule: 'sm/pointer-pair', machine: null,
+    expect: [{ at: "addEventListener('pointermove', move, true);", key: 'sm/pointer-pair|before.js|module||1', ...POINTER }],
+  },
+  {
+    dir: 'listener-pair/elementcard-space', rule: 'sm/listener-pair', machine: null,
+    expect: [
+      { at: "addEventListener('keydown', space, true); addEventListener('keyup', space, true);", key: 'sm/listener-pair|before.js|ElementCard.constructor|keydown:space|1',
+        message: '`keydown` is listened for on window and never removed in this owner.',
+        fix: "Name the handler, add `removeEventListener('keydown', space)` on the exit path (`close`/`destroy`/`disconnectedCallback`), or pass `{ signal }` from an AbortController the exit aborts." },
+      { at: "addEventListener('keydown', space, true); addEventListener('keyup', space, true);", key: 'sm/listener-pair|before.js|ElementCard.constructor|keyup:space|1',
+        message: '`keyup` is listened for on window and never removed in this owner.' },
+    ],
+  },
+  {
+    dir: 'listener-pair/history-scroll-inline', rule: 'sm/listener-pair', machine: null,
+    expect: [
+      { at: "addEventListener('scroll', follow, { passive: true, capture: true });", key: 'sm/listener-pair|before.js|History.constructor|scroll:follow|1',
+        message: '`scroll` is listened for on window and never removed in this owner.' },
+      { at: "addEventListener('resize', () => follow(), { passive: true });", key: 'sm/listener-pair|before.js|History.constructor|resize:(anonymous)|1',
+        message: '`resize` is listened for on window with a handler that has no name, so it cannot be removed.',
+        fix: "Name the handler, add `removeEventListener('resize', handler)` on the exit path (`close`/`destroy`/`disconnectedCallback`), or pass `{ signal }` from an AbortController the exit aborts." },
+    ],
+  },
+  {
+    dir: 'timer-handle/fixpanel-fold', rule: 'sm/timer-handle', machine: 'fix-panel',
+    expect: [{ at: "const fold = () => setTimeout(() => { this.#send('fold');", key: 'sm/timer-handle|before.js|FixPanel.celebrate|setTimeout|1', ...TIMER('setTimeout', 'this.#celebrateTimer', 'clearTimeout') }],
+  },
+  {
+    dir: 'timer-handle/history-toast-inner', rule: 'sm/timer-handle', machine: 'toast',
+    expect: [{ at: "setTimeout(() => { this.#send('hid'); this.#toast.hidden = true; }, 160);", key: 'sm/timer-handle|before.js|History.#say|setTimeout|1', ...TIMER('setTimeout', 'this.#sayTimer', 'clearTimeout') }],
+  },
+  {
+    dir: 'timer-handle/help-zero', rule: 'sm/timer-handle', machine: 'hint',
+    expect: [{ at: "setTimeout(() => { addEventListener('keydown', this.#unhint, true);", key: 'sm/timer-handle|before.js|Help.hint|setTimeout|1', ...TIMER('setTimeout', 'this.#hintTimer', 'clearTimeout') }],
+  },
+];
+
+for (const c of ownerCases) {
+  test(`lint: ${c.rule} (${c.dir})`, () => {
+    const before = fixture(c.dir, 'before.js');
+    const root = repo({ 'before.js': before });
+    try {
+      const first = sm(root, ['check', 'before.js']);
+      assert.equal(first.code, 1, first.stdout);
+      const mine = first.json.findings.filter(f => f.rule === c.rule);
+      assert.deepEqual(mine.map(f => [f.line, f.key]), c.expect.map(e => [lineOf(before, e.at), e.key]), first.stdout);
+      for (const [i, e] of c.expect.entries()) {
+        const f = mine[i];
+        if (e.message) assert.equal(f.message, e.message);
+        if (e.fix) assert.equal(f.fix, e.fix);
+        assert.equal(f.level, 'error');
+        assert.equal(f.machine, c.machine, 'the machine, or null for an owner without one');
+      }
+      assert.deepEqual([...new Set(first.json.findings.map(f => f.rule))], [c.rule], `only this rule fires\n${first.stdout}`);
+      assert.equal(first.stdout, sm(root, ['check', 'before.js']).stdout, 'byte-identical across runs');
+      assert.equal(first.stdout, sm(root, ['check', 'before.js', '--no-cache', '--no-log']).stdout, 'the cache changes speed only');
+    } finally { remove(root); }
+    const after = repo({ 'after.js': fixture(c.dir, 'after.js') });
+    try {
+      const fixed = sm(after, ['check', 'after.js']);
+      assert.equal(fixed.code, 0, fixed.stdout);
+      assert.deepEqual(fixed.json.findings, [], 'the canonical fix is clean under every rule');
+    } finally { remove(after); }
+  });
+}
+
+for (const dir of ['pointer-pair/marks-hover', 'listener-pair/fixpanel-pagehide', 'listener-pair/signal', 'timer-handle/sleep-idiom']) {
+  test(`lint: ${dir} must pass`, () => {
+    const root = repo({ 'after.js': fixture(dir, 'after.js') });
+    try {
+      const result = sm(root, ['check', 'after.js']);
+      assert.equal(result.code, 0, result.stdout);
+      assert.deepEqual(result.json.findings, []);
+    } finally { remove(root); }
+  });
+}
+
+test('lint: sm/mode-flags is advice: level advice, exit 0, off for queries unless --advice, gone once a table exists', () => {
+  const before = fixture('mode-flags', 'fixpanel-six-flags', 'before.js');
+  const root = repo({ 'before.js': before });
+  try {
+    const result = sm(root, ['check', 'before.js']);
+    assert.equal(result.code, 0, 'advice never blocks');
+    assert.deepEqual(result.json.findings.map(f => [f.rule, f.level, f.line, f.key]), [['sm/mode-flags', 'advice', lineOf(before, 'export class FixPanel {'), 'sm/mode-flags|before.js|FixPanel||1']]);
+    assert.equal(result.json.findings[0].message, '`FixPanel` steers on 3 booleans (`#holding`, `#keeping`, `#done`) written from 7 methods; that is a machine without a table.');
+    assert.equal(result.json.findings[0].fix, 'Declare a `@machine` with one `field`, list the states those flags encode, and route every write through `#send`.');
+    assert.equal(result.json.findings[0].machine, null);
+    assert.deepEqual(result.json.summary, { advice: 1, error: 0 });
+    assert.equal(result.stdout, sm(root, ['check', 'before.js', '--advice']).stdout, 'check includes advice by default');
+    assert.equal(result.stdout, sm(root, ['check', 'before.js', '--no-cache']).stdout);
+  } finally { remove(root); }
+  const after = repo({ 'after.js': fixture('mode-flags', 'fixpanel-six-flags', 'after.js') });
+  try {
+    const fixed = sm(after, ['check', 'after.js']);
+    assert.equal(fixed.code, 0, fixed.stdout);
+    assert.deepEqual(fixed.json.findings, []);
+    assert.equal(sm(after, ['list']).json.machines[0].id, 'fix-panel');
+  } finally { remove(after); }
+});
+
+test('lint: owner rules run on files with no machine at all, and a drag in a class with a machine names it', () => {
+  const root = repo({ 'scrub.js': fixture('pointer-pair', 'scrub-module', 'before.js'), 'card.js': fixture('listener-pair', 'elementcard-space', 'before.js') });
+  try {
+    const result = sm(root, ['check']);
+    assert.equal(result.code, 1);
+    assert.deepEqual(result.json.findings.map(f => [f.file, f.rule, f.machine]), [['card.js', 'sm/listener-pair', null], ['card.js', 'sm/listener-pair', null], ['scrub.js', 'sm/pointer-pair', null]]);
+    assert.deepEqual(sm(root, ['list']).json.machines, [], 'no machine anywhere');
   } finally { remove(root); }
 });

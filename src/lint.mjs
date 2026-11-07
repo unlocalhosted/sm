@@ -1,5 +1,5 @@
 // @ts-check
-// Core lint (spec 3.1, 3.2, 3.3, 3.8): single-writer, send-literal/known-event, flight-check, send-shape/send-missing.
+// Core lint (spec 3.1, 3.2, 3.3, 3.6, 3.8): single-writer, send-literal/known-event, flight-check, timer-handle, send-shape/send-missing.
 // Every rule walks the oxc AST of one owner with its machine; positions are the matched node's span.
 import { finding, nearest, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, keyName, thisMember, isStringLiteral } from './parse.mjs';
@@ -28,7 +28,7 @@ export function lintFindings(file, parsed, m) {
     field: t.field, token: t.token, send: t.send, initial: t.initial, name: m.name, events: [...events].sort(cmp), writers: new Map(),
   };
   ctx.writers = writingMethods(ctx);
-  return [...singleWriter(ctx), ...sendRules(ctx), ...sendCalls(ctx), ...flightCheck(ctx)];
+  return [...singleWriter(ctx), ...sendRules(ctx), ...sendCalls(ctx), ...flightCheck(ctx), ...timerHandle(ctx)];
 }
 
 // ---------- shared ----------
@@ -95,8 +95,8 @@ function calledMethod(ctx, node, parents) {
   return null;
 }
 
-/** `Owner.member`, `module.fn` or `module` for the key scope. @param {Ctx} ctx @param {Node[]} parents */
-function scopeOf(ctx, parents) {
+/** `Owner.member`, `module.fn` or `module` for the key scope. @param {{ isClass: boolean, owner: { name: string, node: Node } }} ctx @param {Node[]} parents */
+export function scopeOf(ctx, parents) {
   if (ctx.isClass) {
     const members = ctx.owner.node.body.body;
     const member = parents.find(p => members.includes(p));
@@ -389,5 +389,52 @@ function flightCheck(ctx) {
       if (!guarded) out.push(report(ctx, w.node, 'sm/flight-check', scope, w.target, w.message, fix));
     }
   }
+  return out;
+}
+
+// ---------- 3.6 timer-handle ----------
+
+const TIMERS = ['setTimeout', 'setInterval', 'requestAnimationFrame'];
+const CLEARS = { setTimeout: 'clearTimeout', setInterval: 'clearInterval', requestAnimationFrame: 'cancelAnimationFrame' };
+
+/** The timer a call starts (`setTimeout`, `window.setInterval`, `requestAnimationFrame`…), or null. @param {Node} node */
+function timerName(node) {
+  if (node?.type !== 'CallExpression') return null;
+  const c = unwrap(node.callee);
+  if (c?.type === 'Identifier' && TIMERS.includes(c.name)) return c.name;
+  if (c?.type === 'MemberExpression' && !c.computed && TIMERS.includes(c.property?.name)) {
+    const o = unwrap(c.object);
+    if (o?.type === 'Identifier' && ['window', 'globalThis'].includes(o.name)) return c.property.name;
+  }
+  return null;
+}
+
+/** @param {Ctx} ctx */
+function timerHandle(ctx) {
+  /** @type {any[]} */
+  const out = [];
+  /** @type {Map<string, { call: Node, parents: Node[] }>} */
+  const wrappers = new Map();
+  const dropped = new Set();
+  const add = (/** @type {Node} */ call, /** @type {Node[]} */ parents) => {
+    const timer = /** @type {string} */ (timerName(call));
+    const scope = scopeOf(ctx, parents);
+    const method = scope.includes('.') ? scope.slice(scope.indexOf('.') + 1).replace(/^#/, '') : 'own';
+    const handle = ctx.isClass ? (ctx.field.startsWith('#') ? `this.#${method}Timer` : `this.${method}Timer`) : `${method}Timer`;
+    out.push(report(ctx, call, 'sm/timer-handle', scope, timer, `The ${timer} handle is dropped; it can fire after this owner moved on.`,
+      `Store it: \`${handle} = ${timer}(…)\`, and \`${CLEARS[/** @type {'setTimeout'} */ (timer)]}(${handle})\` on the exit path and before starting it again.`));
+  };
+  walk(ctx.owner.node, (node, parents) => {
+    if (node.type === 'ExpressionStatement') {
+      const e = unwrap(node.expression);
+      if (timerName(e)) add(e, [...parents, node]);
+      else if (e?.type === 'CallExpression' && unwrap(e.callee)?.type === 'Identifier') dropped.add(unwrap(e.callee).name);
+    } else if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
+      const fn = unwrap(node.init);
+      if (fn?.type === 'ArrowFunctionExpression' && fn.expression && timerName(unwrap(fn.body))) wrappers.set(node.id.name, { call: unwrap(fn.body), parents: [...parents, node, fn] });
+    }
+  });
+  // `const fold = () => setTimeout(…)` returns the handle to whoever calls `fold()`; a call as a statement drops it (overlay #1 risk 2).
+  for (const [name, w] of wrappers) if (dropped.has(name)) add(w.call, w.parents);
   return out;
 }

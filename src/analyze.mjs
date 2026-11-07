@@ -29,7 +29,9 @@ export async function analyzeFile(file, text, options = {}) {
   for (const m of machines) if (m.canonical) findings.push(...graphFindings(file, parsed.lines, m));
   if (options.lint) {
     const { lintFindings } = await import('./lint.mjs');
+    const { ownerFindings } = await import('./owners.mjs');
     for (const m of machines) if (m.canonical && m.bound && m.owner) findings.push(...lintFindings(file, parsed, m));
+    findings.push(...ownerFindings(file, parsed, machines));
   }
   return { machines, findings, parsed };
 }

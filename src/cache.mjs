@@ -1,0 +1,88 @@
+// @ts-check
+// The per-file cache and the machine index (spec 7.3). Nothing here is needed for correctness: a miss re-analyses the file.
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { analyzeFile } from './analyze.mjs';
+import { cmp } from './findings.mjs';
+
+/** @typedef {{ id: string, file: string, line: number, canonical: import('./machine.mjs').Canonical | null, hash: string | null, owner: string | null }} Slim */
+/** @typedef {{ root: string, on: boolean, version: string, configHash: string, dir: string }} Cache */
+
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+/** @param {string} root @param {{ include: string[], exclude: string[] }} config @param {boolean} on */
+export function openCache(root, config, on) {
+  const configHash = sha1(JSON.stringify([config.include, config.exclude]));
+  return /** @type {Cache} */ ({ root, on, version: VERSION, configHash, dir: join(root, '.state', 'cache') });
+}
+
+/** @param {string} text */
+export function sha1(text) {
+  return createHash('sha1').update(text).digest('hex');
+}
+
+/** The AST-free part of a machine, the shape the cache stores. @param {import('./machine.mjs').Machine} m @returns {Slim} */
+function slim(m) {
+  return { id: m.id, file: m.file, line: m.line, canonical: m.canonical, hash: m.hash, owner: m.table?.owner ?? null };
+}
+
+/**
+ * One file's machines and findings, from the cache when its contents match, else analysed and stored.
+ * A lint entry serves queries too (callers filter by rule); a query entry is a miss for `check`.
+ * @param {Cache} cache @param {string} file @param {string} text @param {boolean} lint
+ * @returns {Promise<{ machines: Slim[], findings: any[], entry: string | null }>}
+ */
+export async function analyzeCached(cache, file, text, lint) {
+  const { finish } = await import('./findings.mjs');
+  if (!cache.on) {
+    const r = await analyzeFile(file, text, { lint });
+    return { machines: r.machines.map(slim), findings: finish(r.findings), entry: null };
+  }
+  const key = sha1(`${cache.version}\0${cache.configHash}\0${file}\0${text}`);
+  const path = join(cache.dir, `${key}.json`);
+  if (existsSync(path)) {
+    let hit = null;
+    try { hit = JSON.parse(readFileSync(path, 'utf8')); } catch { hit = null; }
+    if (hit && hit.hash === key && (hit.lint || !lint)) return { machines: hit.machines, findings: hit.findings, entry: key };
+  }
+  const r = await analyzeFile(file, text, { lint });
+  const value = { findings: finish(r.findings), hash: key, lint, machines: r.machines.map(slim) };
+  writeJson(cache, path, value);
+  return { machines: value.machines, findings: value.findings, entry: key };
+}
+
+/** @param {Cache} cache @param {string} path @param {unknown} value */
+function writeJson(cache, path, value) {
+  mkdirSync(cache.dir, { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value));
+  renameSync(tmp, path);
+}
+
+/** @param {Cache} cache @returns {Record<string, { entry: string, file: string, hash: string }>} */
+export function readIndex(cache) {
+  if (!cache.on) return {};
+  try { return JSON.parse(readFileSync(join(cache.dir, 'index.json'), 'utf8')); } catch { return {}; }
+}
+
+/** @param {Cache} cache @param {Record<string, { entry: string, file: string, hash: string }>} index */
+export function writeIndex(cache, index) {
+  if (!cache.on) return;
+  const sorted = Object.fromEntries(Object.keys(index).sort(cmp).map(k => [k, index[k]]));
+  writeJson(cache, join(cache.dir, 'index.json'), sorted);
+}
+
+/** The canonical table an index entry pointed at, when its cache file is still there. @param {Cache} cache @param {{ entry: string } | undefined} entry @param {string} id */
+export function cachedTable(cache, entry, id) {
+  if (!cache.on || !entry) return null;
+  try {
+    const hit = JSON.parse(readFileSync(join(cache.dir, `${entry.entry}.json`), 'utf8'));
+    return hit.machines.find((/** @type {Slim} */ m) => m.id === id && m.canonical)?.canonical ?? null;
+  } catch { return null; }
+}
+
+/** @param {string} root */
+export function clearCache(root) {
+  rmSync(join(root, '.state', 'cache'), { recursive: true, force: true });
+}

@@ -1,20 +1,23 @@
 // @ts-check
-// `sm check`: format, graph and lint findings for a set of files (spec 5.1, 5.2).
+// `sm check`: format, graph and lint findings for a set of files (spec 5.1, 5.2), through the cache, into the log.
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { UsageError, discover } from './config.mjs';
-import { finish, sortFindings, cmp } from './findings.mjs';
-import { analyzeFile } from './analyze.mjs';
+import { sortFindings, cmp } from './findings.mjs';
+import { analyzeCached } from './cache.mjs';
+import { checked } from './log.mjs';
 
 /**
  * @param {object} o
- * @param {string} o.root @param {string} o.cwd @param {{ include: string[], exclude: string[] }} o.config
- * @param {string[]} o.files @param {Record<string, string | boolean>} o.flags
+ * @param {{ root: string, config: { include: string[], exclude: string[] }, cache: import('./cache.mjs').Cache, log: import('./log.mjs').Log }} o.env
+ * @param {string} o.cwd @param {string[]} o.files @param {Record<string, string | boolean>} o.flags
  * @param {typeof import('./config.mjs').includeMatcher} o.includeMatcher @param {typeof import('./config.mjs').relPath} o.relPath
  * @param {typeof import('node:fs').statSync} o.statSync
+ * @param {(env: any, machines: import('./cache.mjs').Slim[], entries: Map<string, string | null>, whole: boolean) => void} o.updateIndex
  */
-export async function check({ root, cwd, config, files, flags, includeMatcher, relPath, statSync }) {
+export async function check({ env, cwd, files, flags, includeMatcher, relPath, statSync, updateIndex }) {
+  const { root, config } = env;
   const included = await includeMatcher(config);
   /** @type {string[]} */
   let named = files.map(f => relPath(root, cwd, f));
@@ -33,16 +36,19 @@ export async function check({ root, cwd, config, files, flags, includeMatcher, r
   const targets = named.length ? named.filter(f => !skipped.includes(f)) : await discover(root, config);
   /** @type {any[]} */
   const findings = [];
-  /** @type {import('./machine.mjs').Machine[]} */
+  /** @type {import('./cache.mjs').Slim[]} */
   const machines = [];
+  /** @type {Map<string, string | null>} */
+  const entries = new Map();
   for (const file of targets) {
     const text = readFileSync(join(root, file), 'utf8');
-    const result = await analyzeFile(file, text, { lint: true });
-    findings.push(...finish(result.findings));
+    const result = await analyzeCached(env.cache, file, text, true);
+    findings.push(...result.findings);
     machines.push(...result.machines);
+    entries.set(file, result.entry);
   }
   if (!named.length) {
-    /** @type {Map<string, import('./machine.mjs').Machine[]>} */
+    /** @type {Map<string, import('./cache.mjs').Slim[]>} */
     const groups = new Map();
     for (const m of machines) if (m.canonical) groups.set(m.id, [...(groups.get(m.id) ?? []), m]);
     for (const [id, list] of groups) {
@@ -53,9 +59,11 @@ export async function check({ root, cwd, config, files, flags, includeMatcher, r
           rule: 'sm/machine-id-duplicate', level: 'error', file: m.file, line: m.line, column: 1, endLine: m.line, endColumn: 1, machine: id,
           key: `sm/machine-id-duplicate|${m.file}|machine:${id}|${id}|1`, message: `Machine id \`${id}\` is also declared in ${other.file}.`, fix: 'Give one of them a new id.',
         });
+        m.canonical = null;
       }
     }
   }
+  updateIndex(env, machines, entries, !named.length);
   let suppressed = 0;
   let kept = findings;
   if (typeof flags.baseline === 'string') {
@@ -66,6 +74,7 @@ export async function check({ root, cwd, config, files, flags, includeMatcher, r
   }
   if (!flags.advice && flags.advice !== undefined) kept = kept.filter(f => f.level !== 'advice');
   const sorted = sortFindings(kept);
+  checked(env.log, targets, sorted);
   const summary = { advice: sorted.filter(f => f.level === 'advice').length, error: sorted.filter(f => f.level === 'error').length };
   return {
     code: summary.error ? 1 : 0,

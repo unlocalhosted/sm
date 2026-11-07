@@ -4,11 +4,14 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { UsageError, findRoot, loadConfig, discover, withMachines, includeMatcher, relPath } from './config.mjs';
-import { finish, sortFindings, cmp } from './findings.mjs';
+import { sortFindings, cmp } from './findings.mjs';
+import { openCache, analyzeCached, readIndex, writeIndex, cachedTable, clearCache } from './cache.mjs';
+import { openLog, asked, machineChanged, flush } from './log.mjs';
+import { tableDiff, summarize } from './diff.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
 const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check'];
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'cache'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -41,28 +44,39 @@ function emit(value) {
   process.stdout.write(render(value));
 }
 
-/** Every machine in `include`, with format findings per file. @param {string} root @param {{ include: string[], exclude: string[] }} config */
-async function loadMachines(root, config) {
-  const { analyzeFile } = await import('./analyze.mjs');
-  const files = await discover(root, config);
-  /** @type {import('./machine.mjs').Machine[]} */
+/** @typedef {import('./cache.mjs').Slim} Slim */
+/** @typedef {{ root: string, config: { include: string[], exclude: string[] }, cache: import('./cache.mjs').Cache, log: import('./log.mjs').Log }} Env */
+
+/**
+ * Every machine in `include`, with the per-file findings (format, graph; lint too when a cached `check` served the file).
+ * @param {Env} env
+ */
+async function loadMachines(env) {
+  const files = await discover(env.root, env.config);
+  /** @type {Slim[]} */
   const machines = [];
   /** @type {Map<string, any[]>} */
   const invalid = new Map();
-  for (const { file, text } of withMachines(root, files)) {
-    const result = await analyzeFile(file, text);
+  /** @type {any[]} */
+  const findings = [];
+  /** @type {Map<string, string | null>} */
+  const entries = new Map();
+  for (const { file, text } of withMachines(env.root, files)) {
+    const result = await analyzeCached(env.cache, file, text, false);
     machines.push(...result.machines);
+    findings.push(...result.findings);
+    entries.set(file, result.entry);
     const format = result.findings.filter(f => f.rule.startsWith('sm/machine-') || f.rule === 'sm/parse');
-    if (format.length) invalid.set(file, finish(format));
+    if (format.length) invalid.set(file, sortFindings(format));
   }
   duplicateIds(machines, invalid);
   machines.sort((a, b) => cmp(a.id, b.id) || cmp(a.file, b.file) || a.line - b.line);
-  return { machines, invalid };
+  return { machines, invalid, findings, entries };
 }
 
-/** `sm/machine-id-duplicate` across files (whole-repo runs only). @param {import('./machine.mjs').Machine[]} machines @param {Map<string, any[]>} invalid */
-function duplicateIds(machines, invalid) {
-  /** @type {Map<string, import('./machine.mjs').Machine[]>} */
+/** `sm/machine-id-duplicate` across files (whole-repo runs only). @param {Slim[]} machines @param {Map<string, any[]>} invalid */
+export function duplicateIds(machines, invalid) {
+  /** @type {Map<string, Slim[]>} */
   const groups = new Map();
   for (const m of machines) if (m.canonical) groups.set(m.id, [...(groups.get(m.id) ?? []), m]);
   for (const [id, list] of groups) {
@@ -79,7 +93,32 @@ function duplicateIds(machines, invalid) {
   }
 }
 
-/** @param {import('./machine.mjs').Machine[]} machines @param {string} id */
+/**
+ * Brings the index up to date with the machines seen and logs `machine-changed` for a table whose hash moved (spec 6.1, 7.3).
+ * Whole-repo runs replace the index; a partial run touches only the files it read.
+ * @param {Env} env @param {Slim[]} machines @param {Map<string, string | null>} entries file → cache entry @param {boolean} whole
+ */
+export function updateIndex(env, machines, entries, whole) {
+  if (!env.cache.on) return;
+  const old = readIndex(env.cache);
+  /** @type {Record<string, { entry: string, file: string, hash: string }>} */
+  const next = whole ? {} : { ...old };
+  if (!whole) for (const [id, e] of Object.entries(old)) if (entries.has(e.file)) delete next[id];
+  for (const m of [...machines].sort((a, b) => cmp(a.id, b.id))) {
+    if (!m.canonical || !m.hash) continue;
+    const entry = entries.get(m.file);
+    if (!entry) continue;
+    const was = old[m.id];
+    if (was && was.hash !== m.hash) {
+      const table = cachedTable(env.cache, was, m.id);
+      machineChanged(env.log, m, table ? summarize(tableDiff(table, m.canonical)) : `table changed (${was.hash.slice(0, 8)} → ${m.hash.slice(0, 8)})`);
+    }
+    next[m.id] = { entry, file: m.file, hash: m.hash };
+  }
+  writeIndex(env.cache, next);
+}
+
+/** @param {Slim[]} machines @param {string} id */
 function machineById(machines, id) {
   const valid = machines.filter(m => m.canonical);
   const m = valid.find(m => m.id === id);
@@ -92,6 +131,29 @@ function requireState(c, state) {
   if (!c.states.some(s => s.name === state)) throw new UsageError('unknown-state', `\`${c.id}\` has no state \`${state}\`. States: ${c.states.map(s => s.name).join(', ')}.`);
 }
 
+/**
+ * `show`/`on`/`paths` open one file when the index knows where the machine lives (spec 7.3); otherwise the include is scanned.
+ * @param {Env} env @param {string} id
+ */
+async function oneMachine(env, id) {
+  const hit = readIndex(env.cache)[id];
+  if (hit) {
+    const abs = join(env.root, hit.file);
+    const included = await includeMatcher(env.config);
+    if (included(hit.file) && statSync(abs, { throwIfNoEntry: false })?.isFile()) {
+      const result = await analyzeCached(env.cache, hit.file, readFileSync(abs, 'utf8'), false);
+      const m = result.machines.find(x => x.id === id && x.canonical);
+      if (m) {
+        updateIndex(env, result.machines, new Map([[hit.file, result.entry]]), false);
+        return m;
+      }
+    }
+  }
+  const { machines, entries } = await loadMachines(env);
+  updateIndex(env, machines, entries, true);
+  return machineById(machines, id);
+}
+
 /** @param {string[]} argv */
 async function main(argv) {
   const { positional, flags } = parseArgs(argv);
@@ -99,11 +161,30 @@ async function main(argv) {
   if (!command || !COMMANDS.includes(command)) throw new UsageError('unknown-command', `Unknown command \`${command ?? ''}\`. Commands: ${COMMANDS.join(', ')}.`);
   const cwd = process.cwd();
   const root = findRoot(cwd, typeof flags.root === 'string' ? flags.root : undefined);
+  if (command === 'cache') {
+    if (args[0] !== 'clear') throw new UsageError('unknown-command', 'Unknown cache command. Commands: cache clear.');
+    clearCache(root);
+    emit({ command: 'cache', cleared: true, schema: 1 });
+    return 0;
+  }
   const config = loadConfig(root);
-  const { summary, on, paths } = await import('./graph.mjs');
+  /** @type {Env} */
+  const env = { root, config, cache: openCache(root, config, !flags['no-cache']), log: openLog(root, !flags['no-log']) };
+  try {
+    return await run(env, command, args, flags, cwd, argv);
+  } finally {
+    flush(env.log);
+  }
+}
 
+/** @param {Env} env @param {string} command @param {string[]} args @param {Record<string, string | boolean>} flags @param {string} cwd @param {string[]} argv */
+async function run(env, command, args, flags, cwd, argv) {
+  const { summary, on, paths } = await import('./graph.mjs');
+  const { root, config } = env;
   if (command === 'list') {
-    const { machines, invalid } = await loadMachines(root, config);
+    asked(env.log, argv, null);
+    const { machines, invalid, entries } = await loadMachines(env);
+    updateIndex(env, machines, entries, true);
     emit({
       command, schema: 1,
       machines: machines.filter(m => m.canonical).map(m => ({ ...summary(/** @type {any} */ (m.canonical)), file: m.file, line: m.line })),
@@ -111,21 +192,23 @@ async function main(argv) {
     });
     return 0;
   }
-  if (command === 'show' || command === 'on' || command === 'paths' || command === 'gaps') {
-    const { machines } = await loadMachines(root, config);
-    if (command === 'gaps') {
-      const { graphFindings } = await import('./graph.mjs');
-      const { lineTable } = await import('./parse.mjs');
-      let targets = machines.filter(m => m.canonical);
-      if (args[0]) targets = [machineById(machines, args[0])];
-      /** @type {any[]} */
-      const findings = [];
-      for (const m of targets) findings.push(...finish(graphFindings(m.file, lineTable(readFileSync(join(root, m.file), 'utf8')), m)));
-      emit({ command, findings: sortFindings(findings), schema: 1 });
-      return findings.length ? 1 : 0;
+  if (command === 'gaps') {
+    asked(env.log, argv, args[0] ?? null);
+    const { machines, findings, entries } = await loadMachines(env);
+    updateIndex(env, machines, entries, true);
+    let ids = machines.filter(m => m.canonical).map(m => m.id);
+    if (args[0]) ids = [machineById(machines, args[0]).id];
+    const graph = sortFindings(findings.filter(f => f.rule.startsWith('sm/graph-') && ids.includes(f.machine)));
+    emit({ command, findings: graph, schema: 1 });
+    return graph.length ? 1 : 0;
+  }
+  if (command === 'show' || command === 'on' || command === 'paths') {
+    asked(env.log, argv, args[0] ?? null);
+    if (!args[0]) {
+      const { machines } = await loadMachines(env);
+      throw new UsageError('unknown-machine', `\`${command}\` needs a machine id. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}.`);
     }
-    if (!args[0]) throw new UsageError('unknown-machine', `\`${command}\` needs a machine id. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}.`);
-    const m = machineById(machines, args[0]);
+    const m = await oneMachine(env, args[0]);
     const c = /** @type {import('./machine.mjs').Canonical} */ (m.canonical);
     if (command === 'show') { emit({ command, machine: { ...c, file: m.file, line: m.line }, schema: 1 }); return 0; }
     if (!args[1]) throw new UsageError('unknown-state', `\`${command}\` needs a state. States: ${c.states.map(s => s.name).join(', ')}.`);
@@ -142,9 +225,23 @@ async function main(argv) {
   }
   if (command === 'check') {
     const { check } = await import('./check.mjs');
-    const { code, answer } = await check({ root, cwd, config, files: args, flags, includeMatcher, relPath, statSync });
+    const { code, answer } = await check({ env, cwd, files: args, flags, includeMatcher, relPath, statSync, updateIndex });
     emit(answer);
     return code;
+  }
+  if (command === 'diff') {
+    asked(env.log, argv, null);
+    if (!args[0]) throw new UsageError('bad-ref', '`diff` needs a git ref: sm diff <ref> [files…].');
+    const { diffMachines } = await import('./diff.mjs');
+    const included = await includeMatcher(config);
+    const files = [...new Set(args.slice(1).map(f => relPath(root, cwd, f)))].sort(cmp);
+    const machines = await diffMachines({
+      root, ref: args[0], files, included,
+      working: async () => { const r = await loadMachines(env); updateIndex(env, r.machines, r.entries, true); return r.machines; },
+      analyze: (file, text) => analyzeCached(env.cache, file, text, false),
+    });
+    emit({ command, machines, ref: args[0], schema: 1 });
+    return 0;
   }
   return 0;
 }

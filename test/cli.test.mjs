@@ -1,5 +1,5 @@
 // The CLI (spec 5): queries against the fix-panel fixture, exit codes with the documented error shapes, and determinism.
-// `diff` (layer 4) is not here yet.
+// `diff`, `cache clear` and the index fast path (layer 4) are at the end.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync } from 'node:fs';
@@ -165,5 +165,109 @@ test('cli: determinism: every command is byte-identical across runs and with --n
       assert.doesNotMatch(first.stdout, /\d{4}-\d{2}-\d{2}T/, 'no timestamps');
       assert.ok(!first.stdout.includes(root), 'no absolute paths');
     }
+  } finally { remove(root); }
+});
+
+// ---------- layer 4: diff, cache, index ----------
+
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync, renameSync } from 'node:fs';
+
+const GIT_ENV = { ...process.env, LC_ALL: 'C', GIT_AUTHOR_NAME: 'sm', GIT_AUTHOR_EMAIL: 'sm@test', GIT_COMMITTER_NAME: 'sm', GIT_COMMITTER_EMAIL: 'sm@test', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+/** @param {string} root @param {string[]} args */
+const git = (root, args) => execFileSync('git', args, { cwd: root, env: GIT_ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+test('cli: diff reports machines added, removed and changed against a ref, by id, with empty detail for whole machines', () => {
+  const root = repo({ 'fixpanel.js': fixture('cli', 'fixpanel.js'), 'walk.js': fixture('graph', 'walkthrough-steps', 'before.js'), 'lamp.js': fixture('format', 'id-duplicate', 'before', 'lamp.js') });
+  try {
+    git(root, ['init', '-q', '-b', 'main']);
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-q', '-m', 'v1']);
+    const same = sm(root, ['diff', 'main']);
+    assert.equal(same.code, 0, same.stdout);
+    assert.deepEqual(same.json, { command: 'diff', machines: [], ref: 'main', schema: 1 });
+    // a state added with its transitions, a transition removed, an ignores moved to on, a flight's decision flipped, a cancel dropped
+    const text = readFileSync(join(root, 'fixpanel.js'), 'utf8')
+      .replace("cancel: ['escape', 'close', 'unmount'],", "cancel: ['escape', 'close'],")
+      .replace("resting: { on: { hold: 'holding', undo: 'undoing', close: 'closed', escape: 'closed', unmount: 'closed' } },",
+        "resting: { on: { hold: 'holding', close: 'closed', escape: 'closed', unmount: 'closed', park: 'parked' } },\n    parked: { on: { escape: 'resting', close: 'closed', unmount: 'closed' } },")
+      .replace("writing: { flight: 'write', on: { landedNext: 'holding', landedNone: 'resting', close: 'closed', unmount: 'closed' }, ignores: ['escape'] },",
+        "writing: { flight: 'write', on: { landedNext: 'holding', landedNone: 'resting', close: 'closed', unmount: 'closed', escape: 'closed' } },")
+      .replace("undo: { ifLeft: 'drop' },", "undo: { ifLeft: 'handOff' },");
+    writeFileSync(join(root, 'fixpanel.js'), text);
+    unlinkSync(join(root, 'walk.js'));
+    copyFileSync(fixture('format', 'id-duplicate', 'before', 'torch.js'), join(root, 'torch.js'));
+    writeFileSync(join(root, 'torch.js'), readFileSync(join(root, 'torch.js'), 'utf8').replace("id: 'lamp'", "id: 'torch'"));
+    const result = sm(root, ['diff', 'main']);
+    assert.equal(result.code, 0, result.stdout);
+    assert.equal(result.json.ref, 'main');
+    assert.deepEqual(result.json.machines.map(m => [m.id, m.change]), [['fix-panel', 'changed'], ['torch', 'added'], ['walkthrough', 'removed']]);
+    const fp = result.json.machines[0];
+    assert.deepEqual(fp.states, { added: ['parked'], removed: [] });
+    assert.deepEqual(fp.transitions, {
+      added: [
+        { event: 'close', from: 'parked', to: 'closed' }, { event: 'escape', from: 'parked', to: 'resting' }, { event: 'unmount', from: 'parked', to: 'closed' },
+        { event: 'park', from: 'resting', to: 'parked' }, { event: 'escape', from: 'writing', to: 'closed' },
+      ],
+      removed: [{ event: 'undo', from: 'resting', to: 'undoing' }],
+    });
+    assert.deepEqual(fp.ignores, { added: [], removed: [{ event: 'escape', state: 'writing' }] });
+    assert.deepEqual(fp.cancel, { added: [], removed: ['unmount'] });
+    assert.deepEqual(fp.flights, { added: [], changed: [{ from: 'drop', name: 'undo', to: 'handOff' }], removed: [] });
+    const empty = { cancel: { added: [], removed: [] }, flights: { added: [], changed: [], removed: [] }, ignores: { added: [], removed: [] }, states: { added: [], removed: [] }, transitions: { added: [], removed: [] } };
+    assert.deepEqual(result.json.machines[1], { change: 'added', id: 'torch', ...empty });
+    assert.deepEqual(result.json.machines[2], { change: 'removed', id: 'walkthrough', ...empty });
+    assert.equal(result.stdout, sorted(result.json));
+    assert.equal(result.stdout, sm(root, ['diff', 'main']).stdout, 'byte-identical');
+    assert.equal(result.stdout, sm(root, ['diff', 'main', '--no-cache', '--no-log']).stdout);
+    // named files narrow both sides
+    const only = sm(root, ['diff', 'main', 'fixpanel.js']);
+    assert.deepEqual(only.json.machines.map(m => m.id), ['fix-panel']);
+    // a bad ref is a usage error
+    const bad = sm(root, ['diff', 'no-such-ref']);
+    assert.equal(bad.code, 2);
+    assert.equal(bad.json.error.code, 'bad-ref');
+    const none = sm(root, ['diff']);
+    assert.equal(none.code, 2);
+    assert.equal(none.json.error.code, 'bad-ref');
+  } finally { remove(root); }
+});
+
+test('cli: the cache serves repeated runs byte for byte, the index answers one-file queries, and cache clear removes it all', () => {
+  const root = fixpanelRoot();
+  try {
+    const cold = sm(root, ['check']);
+    const cacheDir = join(root, '.state', 'cache');
+    assert.ok(existsSync(join(cacheDir, 'index.json')), 'the index is written by a whole-repo check');
+    const index = JSON.parse(readFileSync(join(cacheDir, 'index.json'), 'utf8'));
+    assert.deepEqual(Object.keys(index), ['fix-panel', 'walkthrough']);
+    assert.equal(index['fix-panel'].file, 'fixpanel.js');
+    assert.ok(existsSync(join(cacheDir, `${index['fix-panel'].entry}.json`)));
+    const entries = readdirSync(cacheDir).filter(n => n !== 'index.json');
+    assert.equal(entries.length, 2, 'one entry per file');
+    const warm = sm(root, ['check']);
+    assert.equal(warm.stdout, cold.stdout);
+    assert.equal(sm(root, ['check', '--no-cache']).stdout, cold.stdout);
+    assert.deepEqual(readdirSync(cacheDir).filter(n => n !== 'index.json'), entries, 'a warm run writes nothing new');
+    // the index points `on` at one file: move the machine's file and the index miss falls back to the scan
+    renameSync(join(root, 'fixpanel.js'), join(root, 'panel.js'));
+    const moved = sm(root, ['on', 'fix-panel', 'holding', 'escape']);
+    assert.equal(moved.code, 0, moved.stdout);
+    assert.equal(moved.json.to, 'resting');
+    assert.equal(JSON.parse(readFileSync(join(cacheDir, 'index.json'), 'utf8'))['fix-panel'].file, 'panel.js', 'the index learns the new file');
+    assert.equal(sm(root, ['show', 'fix-panel']).json.machine.file, 'panel.js');
+    // an edit to that file is seen by the fast path (the entry is keyed by contents)
+    writeFileSync(join(root, 'panel.js'), readFileSync(join(root, 'panel.js'), 'utf8').replace("escape: 'resting', close: 'closed', unmount: 'closed' } },\n    keeping", "escape: 'keeping', close: 'closed', unmount: 'closed' } },\n    keeping"));
+    assert.equal(sm(root, ['on', 'fix-panel', 'holding', 'escape']).json.to, 'keeping');
+    // a corrupt entry is a miss, not a failure
+    for (const name of readdirSync(cacheDir)) if (name !== 'index.json') writeFileSync(join(cacheDir, name), '{ not json');
+    const healed = sm(root, ['check']);
+    assert.equal(healed.code, cold.code, healed.stdout);
+    assert.deepEqual(healed.json.summary, cold.json.summary);
+    const cleared = sm(root, ['cache', 'clear']);
+    assert.equal(cleared.code, 0);
+    assert.deepEqual(cleared.json, { cleared: true, command: 'cache', schema: 1 });
+    assert.ok(!existsSync(cacheDir));
+    assert.equal(sm(root, ['cache', 'nope']).json.error.code, 'unknown-command');
   } finally { remove(root); }
 });

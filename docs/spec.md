@@ -1084,3 +1084,55 @@ code and the spec disagreed, the code's behaviour won and the table says what th
 21. **Not proven here**: the three browser proofs (`blueprint` "Esc while a fix", `text-edit` "being saved", `cleanup`
     "Esc during the show") were not run; the laptop had under 1 GB free with swap in use. `sm check` on the three
     files is clean, `sm paths fix-panel keeping` answers, and `e2e/sm-*.test.mjs` (51) pass.
+
+## Build notes (layer 4, 2026-11-07)
+
+The remaining rules, `diff`, the log, the cache and the index. The tool now lives in its own repo (`src/`, `test/`,
+`test/fixtures/`, `docs/spec.md`); the paths above (`tools/sm`, `e2e/`) map onto those.
+
+22. **The cache entry carries a `lint` flag**: `{ findings, hash, lint, machines }`. A `check` entry serves every command
+    (callers filter by rule: `list` keeps format and parse findings, `gaps` keeps `sm/graph-*`, so `gaps` no longer
+    re-parses); a query entry is a miss for `check`. An entry that will not parse is a miss and is overwritten, not
+    exit 3 ("nothing in the cache is needed for correctness" wins over 5's "unreadable cache"). The index entry is
+    `{ entry, file, hash }`: `entry` names the cache file, so `machine-changed` can read the old table for its detail.
+    A whole-repo `check`/`list` replaces the index; a one-file run touches only the ids in that file. The fast path
+    (`show`/`on`/`paths`) trusts the index for the file and the contents hash for the entry; a moved file is a miss
+    that falls back to the scan and the index learns the new place.
+23. **`timer-handle` and the arrow wrapper.** 3.6 excludes "arrow expression body" yet names `const fold = () =>
+    setTimeout(…)` (overlay #1 risk 2) as the Fail. Resolved by where the handle goes: an arrow whose expression body is
+    a timer call, bound to a local, is reported when some call of that local is itself an expression statement
+    (`fold();`: the handle dies there); `return fold()` alone is a return value and is not. The sleep idiom passes
+    because `new Promise((r) => setTimeout(r, ms))` is an argument, never a statement. `globalThis.requestAnimationFrame`
+    counts like `window.`. The fix fills `<name>` with the method (`this.#celebrateTimer`; `#` when the phase field is
+    private; `<name>Timer` for modules) and `cancelAnimationFrame` for a frame. Nested callbacks inside the owner are
+    walked too (overlay #12's inner timer sits in the outer timer's callback). The rule walks every function in the
+    owner regardless of `this`.
+24. **`listener-pair` details.** The key's scope is the method (`History.constructor`), since the detail already names
+    the handler; an inline handler's detail is `<ev>:(anonymous)` and its fix says `handler`; a bare call's target is
+    reported as `window`; a member-chain handler (`this.#unhint`) pairs by text with any removal of the same chain;
+    any other handler expression (`fn.bind(this)`, a call) is not matched. `{ signal }` is exempt whether shorthand or
+    `signal: x`. On the corpus the rule also reports `craft-record.js` (anonymous window handlers) and `gravity.js`
+    (`visibilitychange`), both real.
+25. **Owners without a machine** (3.4, 3.5, 3.7) are every top-level class and the module, which is the file minus
+    those classes. `pointer-pair` matches the three literals on any target and is keyed `Owner`/`module`; a finding's
+    `machine` is the owner's machine id when it has one, else null.
+26. **`mode-flags`**: `<names>` in declaration order; `<m>` is the number of distinct members writing any qualifying
+    flag (the constructor counts); a read is one inside an `if`/`?:`/`&&`/`||`/loop test. Cut from overlay #1 before
+    `190efd1`, only three of the six flags are written from three or more methods, so the fixture's message says 3.
+27. **The log.** A drift's `detail` is the finding's message. An aligned line carries `rule` and `file` from the key,
+    `line` and `machine` null, `detail` empty, and `resolves`. A key a `--baseline` now suppresses is "not reported",
+    so it aligns (debt accepted is debt closed on the drift side). `cache clear` logs nothing. `machine-changed`'s
+    detail reads `+state parked; +transition resting.park → parked; -transition resting.undo → undoing` (then
+    `±ignores`, `±cancel`, `±flight`, `flight f drop → handOff`), or `table changed (<hash> → <hash>)` when the old
+    entry is gone. Rotation renames the file that passed 5 MB whole; the next write starts the new one. Every line has
+    the same keys (`seq at kind rule file line machine key detail`), null where a kind has nothing to say.
+28. **`diff`**: `flights.changed` is `[{ from, name, to }]`; a machine whose other fields moved (`initial`, `field`,
+    `send`…) still reads `changed` with empty lists; a ref-side machine with format errors has no table and counts as
+    absent; the ref side's analysis goes through the contents-keyed cache; `diff` with no ref is `bad-ref`. The log's
+    `asked` line names no machine for `diff`.
+29. **Bench, layer 4** (`npm run bench -- --root <corpus>`; the corpus's config and included files are mirrored into a
+    temp root, so the worktree is never written to; 20 runs after 2 warm-ups, medians): Node start-up 30.9 ms;
+    `sm on` 44.1; `sm check` on the fixture 45.1; on the 257-file, 49k-line corpus: `list` 62.1, `check` on
+    `src/session/engine.ts` 47.4 warm / 90.2 `--no-cache`, whole repo 683.6 cold (cache removed before each run),
+    77.2 warm, 641.1 `--no-cache`. The `--no-cache` whole-repo figure rose from layer 2's 417 ms: the owner rules now
+    walk every class in every file. Under the 2 s budget with room; not tuned.
