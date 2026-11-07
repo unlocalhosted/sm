@@ -1456,7 +1456,7 @@ baseline). Tests: `test/loop.test.mjs`, which pipes PostToolUse JSON into the re
     `CLAUDE.md`; one was created holding 8.3's State section alone.
 37. **Not proven here**: one real edit in a live Claude Code session (the owner's to try); the CI step on GitHub.
 
-## Build notes (layer 6: config-bound machines, 2026-11-07)
+## Build notes (the config-bound layer, section 13; 2026-11-07. Commit `73cfd2f` called it "layer 6"; §10's layer 6 is the engine owners, built after it as a sidecar in plumb)
 
 Section 13 built: `src/sidecar.mjs` (the sidecar reader), `src/writes.mjs` (13.4 and 13.5), `src/collect.mjs` (one pass over
 code files with their sidecars, shared by `check` and the queries); `machine.mjs` reads both forms through one `readTable`.

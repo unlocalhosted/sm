@@ -95,6 +95,10 @@ terminal clip of an edit, the hook's JSON, the fix, silence.
 
 ## 5. The second place for a table: config-bound machines (2026-11-07)
 
+*A correction to the record.* Commit `73cfd2f` called this work "layer 6". It was not: the spec's build order (§10)
+names layer 6 as the engine owners, and this chapter is the extra layer the owner asked for between 5 and 6, spec
+section 13. Chapter 6 below is the real layer 6, built on top of it.
+
 **The itch.** Layers 1 to 5 require the table to be a `/** @machine */` literal in the owner's file and the code to
 change state only through `#send`. The owner: *"is there no way to achieve the same without changing like code file,
 config file is fine"*, and then: *"support both. mode"*. The point of the tool is to check code agents already wrote;
@@ -140,6 +144,50 @@ no-cache figure rose from 641.1 with the floor.
 small diagram (true/false knowledge through `if`, `||`, `await`); the flags fixture's one advice line turning into a
 new state.
 
+## 6. Layer 6: the engine's owners, declared without touching the engine (2026-11-07)
+
+**The itch.** The audit's two engine rows nobody had a table for: #2, the analysis worker that could die and leave the
+engine waiting on it forever, and #4, an apply-all whose one boolean flag another apply could overwrite while the Vite
+host held the page's hot updates on it. The spec's layer 6 said: declare both in TypeScript and fix the bugs through
+them. But another session was editing `src/session/engine.ts` and `src/hosts/vite.ts` at the same time, so this layer
+could not touch `src/` at all. That made it the first real test of chapter 5: checking the engine with a sidecar and
+zero code edits.
+
+**How we found it.** Reading the code at `fa9ae7c`, which carries `0d6e39f`, the merge of the worker-restart fix, against
+the audit's rows (written before the fix), and asking the oracle.
+
+**The system behind it.** Two rules of the oracle met the engine's shape. One machine per owner (spec 1.3): both concerns
+live on the same class, `Session`, so they could only be one table. And a sidecar binds a class field or a module-level
+`let` (spec 2.5, 13.2): the hold's real state (`held`, `held.ending`) lives in closure variables inside Vite's `plumb()`
+factory, out of reach. So the one table, `engine-session`, is the flag form on four `Session` fields: `lost`,
+`starting`, `closed`, `transaction`; five states (`running`, `starting`, `lost`, `applying`, `closed`), `cancel:
+["close"]`, no graph gaps.
+
+**What we tried, what we chose and why.** Two sidecars (refused by the owner-duplicate rule), a sidecar on the Vite
+module (its module has no `let`s; the owner would not bind), one merged table (chosen: it is what the code has). The
+`applying` state is a projection: a crash mid-apply leaves `lost = set, transaction = true` for a moment the table has
+no row for, and the oracle does not report it because the exit handler writes `lost` alone (13.5's stated limit).
+
+**The fix and the proof.** plumb's `.state/config.json` says `mode: both`; `.state/machines/engine-session.json` is the
+table. `sm check` on the whole repo: 0 errors, 1 advice (`Session` has async work but no flight token), 20 suppressed,
+exit 0; `sm gaps engine-session`: nothing; `check src/session/engine.ts` 50 ms warm, 110 ms without the cache. A
+positive control first: a temp copy whose `close()` also sets `transaction = true` is reported at `engine.ts:1848`,
+"a combination no state of `engine-session` has", so a clean answer means the walk happened. Then the before/after the
+owner asked for: the same sidecar against `git show 0d6e39f^:src/session/engine.ts` fails to bind, exit 1, `` `Session`
+has no field `lost` `` and `` no field `starting` ``: before the fix the class had no field that could hold "the worker
+is gone", which is the bug itself (a dead worker read as a running one); at HEAD the table binds and every write fits
+a state. Honest about its reach: the oracle checks writes, not their absence, so it shows the lifecycle could not be
+stated against the old code, not a missing transition in it. Row #4 read against the code: `applyAll` still runs
+outside `serialize()` with no guard on `transaction`, so two direct callers of the engine `Session` can overlap and the
+Vite side releases the first apply's files mid-write; every shipped host goes through the coordinator, which runs a
+write call alone, so no user can reach it. The flag form cannot see it (no source-state check), so it is written up for
+the engine's owner in plumb's `docs/state-machines/engine-findings.md`, not fixed, and not baselined (the baseline is
+unchanged; the only new finding is advice, and advice is never debt). The e2e sanity runs (`worker-crash`, the three
+`apply-all-*`) were not run: 975 MB unused with 2.1 GB of swap in use, under the bar set for them.
+
+**Media hooks.** The two `sm check` answers side by side, `0d6e39f^` against HEAD, with the one-line sidecar diff that
+is no diff at all; the five-state table drawn as a ring with `closed` off to the side; the control's one advice line.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
@@ -152,7 +200,13 @@ new state.
   only one that blocks it, by construction.
 - The flag form sees literal values only; a flag set from a parameter (`this.#on = on`) is unknown to it.
 - Neither form follows a write through two method calls (spec 13.4's stated limit).
-- Spec layers 6 (engine owners in TS) and 7 (a human view of the log) are not built.
+- Spec layer 7 (a human view of the log) is not built. Layer 6 is built as a sidecar (chapter 6), not as the in-file TS
+  form §10 named; the two engine bugs it was to fix through the table are one fixed elsewhere (`0d6e39f`) and one
+  written up for the engine's owner (overlapping applies at the engine API), not fixed.
+- A sidecar cannot bind closure state (Vite's `held` inside `plumb()`), and one owner holds one machine, so two
+  concerns on one class share a product table in the flag form (chapter 6).
+- The flag form cannot say "this write has no guard"; only the field form's `source-unknown` can.
+- Layer 6's e2e sanity runs (`worker-crash`, `apply-all-*`) were not run for lack of memory.
 - The first `check`/`list` after this version logs one `machine-changed` line per in-file machine: the canonical JSON
   gained keys, so every hash moved (build note 45).
 
@@ -173,3 +227,6 @@ new state.
 - Config-bound machines: a table in `.state/machines/<id>.json` checks code that never changed for the oracle; the
   code's own writes are read where they stand; a flag form for owners with no phase field; a project `mode` to choose
   where tables live. Proven on the pre-conversion words editor, which it faults for dead keys while saving (chapter 5).
+- The engine's own lifecycle declared as a sidecar with no edit to the engine: five states on four `Session` fields,
+  checked clean at HEAD and shown unbindable before the worker-restart fix (`0d6e39f^`), with the one remaining engine
+  bug (overlapping applies at the engine API) written up for its owner (chapter 6; plumb `state-oracle`).
