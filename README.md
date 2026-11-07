@@ -1,4 +1,4 @@
-# oracle
+# sm
 
 A deterministic state oracle for coding agents. Each piece of state declares its machine as plain data: a
 `/** @machine */` object literal in its own file, or a sidecar in `.state/machines/<id>.json` bound to code that never

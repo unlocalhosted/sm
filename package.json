@@ -1,5 +1,5 @@
 {
-  "name": "@unlocalhosted/oracle",
+  "name": "@unlocalhosted/sm",
   "version": "0.3.0",
   "description": "A deterministic state oracle for coding agents: machines declared as data, checked statically, queried as JSON.",
   "type": "module",

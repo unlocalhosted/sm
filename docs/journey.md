@@ -240,6 +240,18 @@ through any host; by design and bounded).
 the shadowing fixture with its five "not a write" lines against the one that is; the three-run `cmp` that prints
 nothing.
 
+## 8. One name: `sm` (2026-11-07)
+
+- **The itch:** the project had two names. The command was `sm`, but the folder, package and GitHub repo were called
+  "oracle". The owner: "change the name ... instead of oracle make it sm".
+- **The system behind it:** "oracle" was the working name for the idea; `sm` is what agents and people actually type. Two
+  names for one tool means every path, script and doc has to remember which one applies where.
+- **What changed:** the GitHub repo `unlocalhosted/oracle` became `unlocalhosted/sm` (private; GitHub redirects the old
+  URL), the folder `~/unlocalhosted/oracle` became `~/unlocalhosted/sm`, the package became `@unlocalhosted/sm`, and
+  plumb's script, hook, CI step and docs point at `../sm`. "State oracle" stays as the description of what it is.
+- **Proof:** the test suite passes in the renamed folder, and plumb's `npm run sm -- check` through `../sm` gives the
+  same output as before the rename.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try

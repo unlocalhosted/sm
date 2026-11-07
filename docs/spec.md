@@ -1552,8 +1552,8 @@ baseline). Tests: `test/loop.test.mjs`, which pipes PostToolUse JSON into the re
     compares directories by real path (the file's own name is kept, so a symlinked file still reports its own path).
 34. **plumb's wiring.** The hook is `.claude/hooks/sm-check.sh`, run from `.claude/settings.json` in the docs' shell form
     with the quoted `"$CLAUDE_PROJECT_DIR"` (the exec form with `args` is newer; shell form runs on every version). The
-    script finds the oracle at `<git common dir>/../../oracle` (so every worktree of plumb, linked or under
-    `.claude/worktrees/`, reaches the sibling checkout), then `$CLAUDE_PROJECT_DIR/../oracle`, and passes
+    script finds the oracle at `<git common dir>/../../sm` (so every worktree of plumb, linked or under
+    `.claude/worktrees/`, reaches the sibling checkout), then `$CLAUDE_PROJECT_DIR/../sm`, and passes
     `--root "$CLAUDE_PROJECT_DIR"`: 11's "the hook passes nothing and relies on the cwd" is overturned, because a
     worktree without its own `.state/config.json` would walk up to the main checkout's and check the wrong files, and
     the docs say handlers run in the session's current directory, not the project root. No oracle beside plumb is a
