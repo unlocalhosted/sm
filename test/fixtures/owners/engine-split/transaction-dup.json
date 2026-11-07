@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "transaction-dup",
+  "binding": { "file": "engine.ts", "owner": "Session", "flags": ["transaction", "closed"] },
+  "initial": "idle",
+  "states": {
+    "idle":     { "is": { "transaction": false, "closed": false }, "on": { "apply": "applying" } },
+    "applying": { "is": { "transaction": true, "closed": false },  "on": { "applied": "idle" } }
+  }
+}

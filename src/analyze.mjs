@@ -7,6 +7,7 @@ import { graphFindings } from './graph.mjs';
 import { finding } from './findings.mjs';
 
 /** @typedef {import('./machine.mjs').Machine} Machine */
+/** @typedef {import('./parse.mjs').Node} Node */
 
 /**
  * @param {string} file repo-relative path
@@ -37,7 +38,11 @@ export async function analyzeFile(file, text, options = {}) {
   if (options.lint) {
     const { lintFindings } = await import('./lint.mjs');
     const { ownerFindings } = await import('./owners.mjs');
-    for (const m of machines) if (m.canonical && m.bound && m.owner) findings.push(...await lintFindings(file, parsed, m));
+    // Spec 14.1: an owner's bound machines are linted together (flight-check and timer-handle once per owner).
+    /** @type {Map<Node, Machine[]>} */
+    const groups = new Map();
+    for (const m of machines) if (m.canonical && m.bound && m.owner) groups.set(m.owner.node, [...(groups.get(m.owner.node) ?? []), m]);
+    for (const group of groups.values()) findings.push(...await lintFindings(file, parsed, group));
     findings.push(...ownerFindings(file, parsed, machines, options.mode ?? 'both'));
   }
   return { machines, findings, parsed };

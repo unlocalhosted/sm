@@ -153,7 +153,7 @@ const errors = [
   { name: 'binding.owner missing', value: { ...LAMP, binding: { file: 'lamp.js', field: '#phase' } }, rule: 'sm/machine-key-missing', message: 'Machine lamp is missing `binding.owner`.', table: false },
   { name: 'neither field nor flags', value: { ...LAMP, binding: { file: 'lamp.js', owner: 'Lamp' } }, rule: 'sm/machine-key-missing', message: 'Machine lamp is missing `binding.field`.', table: false },
   { name: 'owner at the top level', value: { ...LAMP, owner: 'Lamp' }, rule: 'sm/machine-key-unknown', message: '`owner` is not a machine key (allowed here: `binding`, `cancel`, `flights`, `id`, `initial`, `schema`, `states`).', table: false },
-  { name: 'send in the binding', value: { ...LAMP, binding: { ...LAMP.binding, send: '#send' } }, rule: 'sm/machine-key-unknown', message: '`send` is not a machine key (allowed here: `field`, `file`, `flags`, `owner`, `token`).', table: false },
+  { name: 'send in the binding', value: { ...LAMP, binding: { ...LAMP.binding, send: '#send' } }, rule: 'sm/machine-key-unknown', message: '`send` is not a machine key (allowed here: `field`, `file`, `flags`, `function`, `owner`, `token`).', table: false },
   { name: 'both field and flags', value: { ...LAMP, binding: { ...LAMP.binding, flags: ['#lit'] } }, rule: 'sm/machine-binding-shape', message: '`binding` names both `field` and `flags`; a machine has one.', table: false },
   { name: 'flags empty', value: { ...FLAGS, binding: { ...FLAGS.binding, flags: [] } }, rule: 'sm/machine-binding-shape', message: '`binding.flags` is empty.', table: false },
   { name: 'is in the field form', value: { ...LAMP, states: { ...LAMP.states, off: { ...LAMP.states.off, is: { '#phase': true } } } }, rule: 'sm/machine-binding-shape', message: '`off.is` is for the flag form; this machine binds `field`.', table: false },
@@ -196,14 +196,14 @@ for (const c of errors) {
   });
 }
 
-test('config: a second sidecar for the same owner is owner-duplicate; a sidecar as a named check target covers its code file; an unknown target is skipped', () => {
+test('config: a second sidecar on the same owner and field is field-shared (14.1); a sidecar as a named check target covers its code file; an unknown target is skipped', () => {
   const root = repo({ 'lamp.js': LAMP_CODE, [SIDECAR('lamp')]: json(LAMP), [SIDECAR('torch')]: json({ ...LAMP, id: 'torch' }) });
   try {
-    const dup = sm(root, ['check']).json.findings.filter(f => f.rule === 'sm/machine-owner-duplicate');
-    assert.deepEqual(dup.map(f => [f.file, f.message, f.fix]), [[SIDECAR('torch'), '`Lamp` already has machine `lamp`.', 'One machine per owner. Remove one declaration, or split the owner.']]);
+    const dup = sm(root, ['check']).json.findings.filter(f => f.rule === 'sm/machine-field-shared');
+    assert.deepEqual(dup.map(f => [f.file, f.message, f.fix]), [[SIDECAR('torch'), "`#phase` is bound by `lamp` and `torch`; a field holds one machine's state.", 'Bind each machine to its own field: one phase (or one set of flags) per concern.']]);
     const named = sm(root, ['check', SIDECAR('torch')]);
     assert.deepEqual(named.json.files, [SIDECAR('torch')]);
-    assert.ok(named.json.findings.some(f => f.rule === 'sm/machine-owner-duplicate'), 'the sidecar target is analysed with its code file');
+    assert.ok(named.json.findings.some(f => f.rule === 'sm/machine-field-shared'), 'the sidecar target is analysed with its code file');
     const missing = sm(root, ['check', '.state/machines/nothing.json', 'lamp.js']);
     assert.deepEqual([missing.json.files, missing.json.skipped], [['lamp.js'], ['.state/machines/nothing.json']]);
   } finally { remove(root); }

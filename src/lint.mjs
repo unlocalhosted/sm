@@ -9,41 +9,75 @@ import { walk, unwrap, isFunction, keyName, thisMember, isStringLiteral } from '
 /** @typedef {import('./machine.mjs').Owner} Owner */
 
 /**
+ * The owner-level context (spec 14.1): one per owner, however many machines it holds. `machine` is the id owner-level
+ * findings carry: the owner's one machine, or null when it has several.
  * @typedef {{
- *   file: string, lines: number[], m: Machine, owner: Owner, isClass: boolean, isTs: boolean,
- *   field: string, token: string, send: string, initial: string, name: string, events: string[],
- *   writers: Map<string, string[]>
+ *   file: string, lines: number[], owner: Owner, isClass: boolean, isTs: boolean, machines: Machine[], machine: string | null,
+ *   token: string, tokenOk: boolean, sends: Map<string, Machine>, fieldMachine: Map<string, Machine>, shadowed: Set<Node>,
+ *   writers: Map<string, string[]>, m: Machine, field: string, send: string, initial: string, name: string, events: string[]
  * }} Ctx
  */
 
 /**
- * The lint findings of one bound machine. In-file machines (spec 3): every rule. Config-bound machines (spec 13.3): flight-check
- * when a token is bound, timer-handle, and the write-site or flag rules of 13.4/13.5 in place of single-writer and the send rules.
- * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine} m
+ * The lint findings of one owner's bound machines. In-file machines (spec 3): every rule. Config-bound machines (spec 13.3):
+ * flight-check when the owner's token is bound, timer-handle, and the write-site or flag rules of 13.4/13.5 in place of
+ * single-writer and the send rules. Per-machine rules run for each machine over its own field and send; flight-check and
+ * timer-handle run once for the owner (14.1).
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} group bound machines of one owner
  */
-export async function lintFindings(file, parsed, m) {
-  const t = /** @type {import('./machine.mjs').Table} */ (m.table);
-  const owner = /** @type {Owner} */ (m.owner);
-  const events = new Set();
-  for (const s of Object.values(t.states)) for (const e of Object.keys(s.on)) events.add(e);
+export async function lintFindings(file, parsed, group) {
+  const owner = /** @type {Owner} */ (group[0].owner);
+  /** @type {Map<string, Machine>} */
+  const sends = new Map();
+  /** @type {Map<string, Machine>} */
+  const fieldMachine = new Map();
+  for (const m of group) {
+    const t = /** @type {import('./machine.mjs').Table} */ (m.table);
+    if (t.send !== null) sends.set(t.send, m);
+    if (t.field !== null) fieldMachine.set(t.field, m);
+    for (const f of t.flags) fieldMachine.set(f, m);
+  }
+  const token = /** @type {import('./machine.mjs').Table} */ (group[0].table).token ?? '';
+  const { shadowedIdentifiers } = await import('./scope.mjs');
+  const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, new Set([...owner.lets, ...owner.methods.keys()]));
   /** @type {Ctx} */
   const ctx = {
-    file, lines: parsed.lines, m, owner, isClass: owner.kind === 'class', isTs: /\.(ts|tsx|mts|cts)$/.test(file),
-    field: t.field ?? '', token: t.token ?? '', send: t.send ?? '\0', initial: t.initial, name: m.name, events: [...events].sort(cmp), writers: new Map(),
+    file, lines: parsed.lines, owner, isClass: owner.kind === 'class', isTs: /\.(ts|tsx|mts|cts)$/.test(file), machines: group, machine: group.length === 1 ? group[0].id : null,
+    token, tokenOk: group[0].tokenOk, sends, fieldMachine, shadowed, writers: new Map(),
+    m: group[0], field: '', send: '\0', initial: '', name: '', events: [],
   };
   ctx.writers = writingMethods(ctx);
-  if (m.form === 'config') {
-    const { configFindings } = await import('./writes.mjs');
-    return [...(m.tokenOk ? flightCheck(ctx) : []), ...timerHandle(ctx), ...configFindings(file, parsed, m)];
+  const out = [];
+  for (const m of group) {
+    const mctx = forMachine(ctx, m);
+    if (m.form === 'config') {
+      const { configFindings } = await import('./writes.mjs');
+      out.push(...configFindings(file, parsed, m, shadowed));
+    } else out.push(...singleWriter(mctx), ...sendRules(mctx), ...sendCalls(mctx));
   }
-  return [...singleWriter(ctx), ...sendRules(ctx), ...sendCalls(ctx), ...flightCheck(ctx), ...timerHandle(ctx)];
+  if (group.some(m => m.form === 'file') || ctx.tokenOk) out.push(...flightCheck(ctx));
+  out.push(...timerHandle(ctx));
+  return out;
+}
+
+/** The context of one machine's own rules: its field, send, events. @param {Ctx} ctx @param {Machine} m */
+function forMachine(ctx, m) {
+  const t = /** @type {import('./machine.mjs').Table} */ (m.table);
+  const events = new Set();
+  for (const s of Object.values(t.states)) for (const e of Object.keys(s.on)) events.add(e);
+  return { ...ctx, m, machine: m.id, field: t.field ?? '', send: t.send ?? '\0', initial: t.initial, name: m.name, events: [...events].sort(cmp) };
 }
 
 // ---------- shared ----------
 
-/** @param {Ctx} ctx @param {Node} node @param {string} rule @param {string} scope @param {string} detail @param {string} message @param {string} fix */
-function report(ctx, node, rule, scope, detail, message, fix) {
-  return finding({ rule, file: ctx.file, lines: ctx.lines, node, machine: ctx.m.id, scope, detail, message, fix });
+/** @param {Ctx} ctx @param {Node} node @param {string} rule @param {string} scope @param {string} detail @param {string} message @param {string} fix @param {string | null} [machine] */
+function report(ctx, node, rule, scope, detail, message, fix, machine = ctx.machine) {
+  return finding({ rule, file: ctx.file, lines: ctx.lines, node, machine, scope, detail, message, fix });
+}
+
+/** The machine an owner-level finding names: the one binding the field, else the owner's one machine, else null (14.1). @param {Ctx} ctx @param {string | null} field */
+function machineFor(ctx, field) {
+  return (field && ctx.fieldMachine.get(field)?.id) ?? ctx.machine;
 }
 
 /** The nearest function in which `this` is not the owner's (class owners only). @param {{ isClass: boolean, owner: { node: Node } }} ctx @param {Node} node @param {Node[]} parents */
@@ -55,55 +89,35 @@ export function rebinds(ctx, node, parents) {
   return false;
 }
 
-/** Names declared by a function (parameters and declarations inside it), for module-owner shadowing. @param {Node} fn */
-export function declared(fn) {
-  const names = new Set();
-  const collect = (/** @type {Node} */ pattern) => {
-    if (!pattern) return;
-    if (pattern.type === 'Identifier') names.add(pattern.name);
-    else if (pattern.type === 'AssignmentPattern') collect(pattern.left);
-    else if (pattern.type === 'RestElement') collect(pattern.argument);
-    else if (pattern.type === 'ArrayPattern') for (const el of pattern.elements) collect(el);
-    else if (pattern.type === 'ObjectPattern') for (const p of pattern.properties) collect(p.type === 'Property' ? p.value : p.argument);
-    else if (pattern.type === 'TSParameterProperty') collect(pattern.parameter);
-  };
-  for (const p of fn.params ?? []) collect(p);
-  if (fn.body) walk(fn.body, n => { if (n.type === 'VariableDeclarator') collect(n.id); else if (n.type === 'FunctionDeclaration' && n.id) names.add(n.id.name); else if (n.type === 'CatchClause' && n.param) collect(n.param); });
-  return names;
-}
-
-/** @param {Ctx} ctx @param {string} name @param {Node[]} parents */
-function shadowed(ctx, name, parents) {
-  if (ctx.isClass) return false;
-  for (const p of parents) if (isFunction(p) && declared(p).has(name)) return true;
-  return false;
-}
-
-/** The owner field a target expression names, or null. @param {Ctx} ctx @param {Node} target @param {Node[]} parents */
-function fieldOf(ctx, target, parents) {
+/** The owner field a target expression names, or null. A shadowed identifier is another variable (spec 14.2). @param {{ isClass: boolean, owner: Owner, shadowed: Set<Node> }} ctx @param {Node} target */
+export function fieldOf(ctx, target) {
   const n = unwrap(target);
   if (ctx.isClass) return thisMember(n);
-  if (n?.type === 'Identifier' && ctx.owner.lets.has(n.name) && !shadowed(ctx, n.name, parents)) return n.name;
+  if (n?.type === 'Identifier' && ctx.owner.lets.has(n.name) && !ctx.shadowed.has(n)) return n.name;
   return null;
 }
 
-/** The written field of an assignment or update, or null. @param {Ctx} ctx @param {Node} node @param {Node[]} parents */
-function writeTarget(ctx, node, parents) {
-  if (node.type === 'AssignmentExpression') return fieldOf(ctx, node.left, parents);
-  if (node.type === 'UpdateExpression') return fieldOf(ctx, node.argument, parents);
+/** The written field of an assignment or update, or null. @param {{ isClass: boolean, owner: Owner, shadowed: Set<Node> }} ctx @param {Node} node */
+export function writeTarget(ctx, node) {
+  if (node.type === 'AssignmentExpression') return fieldOf(ctx, node.left);
+  if (node.type === 'UpdateExpression') return fieldOf(ctx, node.argument);
   return null;
 }
 
-/** The method the call invokes on the owner (`this.<m>()`; module: `<m>()`), or null. @param {Ctx} ctx @param {Node} node @param {Node[]} parents */
-function calledMethod(ctx, node, parents) {
+/** The method the call invokes on the owner (`this.<m>()`; module and function owners: `<m>()`), or null. @param {{ isClass: boolean, shadowed: Set<Node> }} ctx @param {Node} node */
+export function calledMethod(ctx, node) {
   if (node.type !== 'CallExpression') return null;
   const callee = unwrap(node.callee);
   if (ctx.isClass) return thisMember(callee);
-  if (callee?.type === 'Identifier' && !shadowed(ctx, callee.name, parents)) return callee.name;
+  if (callee?.type === 'Identifier' && !ctx.shadowed.has(callee)) return callee.name;
   return null;
 }
 
-/** `Owner.member`, `module.fn` or `module` for the key scope. @param {{ isClass: boolean, owner: { name: string, node: Node } }} ctx @param {Node[]} parents */
+/**
+ * `Owner.member` for a class; `module` / `module.fn` for a module; `plumb` / `plumb.fn` for a function owner (spec 6.2, 14.2).
+ * The outermost named function below the owner names the scope.
+ * @param {{ isClass: boolean, owner: { kind?: string, name: string, node: Node } }} ctx @param {Node[]} parents
+ */
 export function scopeOf(ctx, parents) {
   if (ctx.isClass) {
     const members = ctx.owner.node.body.body;
@@ -111,11 +125,15 @@ export function scopeOf(ctx, parents) {
     const key = member ? keyName(member.key, member.computed) : null;
     return key ? `${ctx.owner.name}.${key}` : ctx.owner.name;
   }
-  for (const p of parents) {
-    if (p.type === 'FunctionDeclaration' && p.id) return `module.${p.id.name}`;
-    if (p.type === 'VariableDeclarator' && p.id?.type === 'Identifier' && p.init && isFunction(unwrap(p.init))) return `module.${p.id.name}`;
+  const prefix = ctx.owner.kind === 'function' ? ctx.owner.name : 'module';
+  for (let i = 0; i < parents.length; i++) {
+    const p = parents[i];
+    if (p === ctx.owner.node) continue;
+    if (p.type === 'FunctionDeclaration' && p.id) return `${prefix}.${p.id.name}`;
+    if (p.type === 'VariableDeclarator' && p.id?.type === 'Identifier' && p.init && isFunction(unwrap(p.init))) return `${prefix}.${p.id.name}`;
+    if (p.type === 'Property' && !p.computed && p.value && isFunction(unwrap(p.value))) { const k = keyName(p.key); if (k) return `${prefix}.${k}`; }
   }
-  return 'module';
+  return prefix;
 }
 
 /** `this.<x>` (class) or `<x>` (module) as source text. @param {Ctx} ctx @param {string} name */
@@ -151,7 +169,7 @@ function singleWriter(ctx) {
   };
   walkOwner(ctx, ctx.owner.node, (node, parents) => {
     if (node === sendFn) return false;
-    if (writeTarget(ctx, node, parents) === ctx.field) {
+    if (writeTarget(ctx, node) === ctx.field) {
       out.push(report(ctx, node, 'sm/single-writer', scopeOf(ctx, parents), ctx.field, `\`${ctx.field}\` is written outside \`${ctx.send}\`.`, fix(node)));
     }
   });
@@ -175,7 +193,7 @@ function sendRules(ctx) {
   const fn = ctx.owner.methods.get(ctx.send);
   if (!fn) {
     const at = ctx.isClass ? (ctx.owner.node.id ?? ctx.owner.node) : (ctx.m.spans.send ?? ctx.m.spans.id ?? ctx.m.node);
-    return [report(ctx, at, 'sm/send-missing', ctx.owner.name, ctx.send, `\`${ctx.owner.name}\` has no \`${ctx.send}\`.`, canonicalSend(ctx))];
+    return [report(ctx, at, 'sm/send-missing', ctx.owner.name, ctx.send, `\`${ctx.owner.label}\` has no \`${ctx.send}\`.`, canonicalSend(ctx))];
   }
   const at = ctx.isClass ? ([...ctx.owner.node.body.body].find(mb => mb.value === fn)?.key ?? fn) : (fn.id ?? fn);
   const bad = () => [report(ctx, at, 'sm/send-shape', `${ctx.owner.name}.${ctx.send}`, '', `\`${ctx.send}\` must look up the next state in the table and assign it once.`, canonicalSend(ctx))];
@@ -189,7 +207,7 @@ function sendRules(ctx) {
   const consts = new Map();
   walk(fn.body, (node, parents) => {
     if (node !== fn.body && isFunction(node)) return false;
-    if (node.type === 'AssignmentExpression' && fieldOf(ctx, node.left, parents) === ctx.field) assigns.push({ node, parents: [...parents] });
+    if (node.type === 'AssignmentExpression' && fieldOf(ctx, node.left) === ctx.field) assigns.push({ node, parents: [...parents] });
     if (node.type === 'VariableDeclaration' && node.kind === 'const') for (const d of node.declarations) if (d.id?.type === 'Identifier' && d.init) consts.set(d.id.name, d.init);
   });
   if (assigns.length !== 1) return bad();
@@ -218,7 +236,7 @@ function isLookup(ctx, init, param) {
   const step2 = unwrap(step3.object);
   if (step2?.type !== 'MemberExpression' || step2.computed || step2.property?.name !== 'on') return false;
   const step1 = unwrap(step2.object);
-  if (step1?.type !== 'MemberExpression' || !step1.computed || fieldOf(ctx, step1.property, []) !== ctx.field) return false;
+  if (step1?.type !== 'MemberExpression' || !step1.computed || fieldOf(ctx, step1.property) !== ctx.field) return false;
   const states = unwrap(step1.object);
   if (states?.type !== 'MemberExpression' || states.computed || states.property?.name !== 'states') return false;
   const table = unwrap(states.object);
@@ -244,7 +262,7 @@ function sendCalls(ctx) {
   /** @type {any[]} */
   const out = [];
   walkOwner(ctx, ctx.owner.node, (node, parents) => {
-    if (node.type !== 'CallExpression' || calledMethod(ctx, node, parents) !== ctx.send) return;
+    if (node.type !== 'CallExpression' || calledMethod(ctx, node) !== ctx.send) return;
     const scope = scopeOf(ctx, parents);
     const names = node.arguments.length ? literals(node.arguments[0]) : null;
     if (!names) {
@@ -263,18 +281,18 @@ function sendCalls(ctx) {
 
 // ---------- 3.3 flight-check ----------
 
-/** Methods whose own body writes an owner field or calls send: name → the fields written. @param {Ctx} ctx */
+/** Methods whose own body writes an owner field or calls a send: name → the fields written (a send writes its machine's field). @param {Ctx} ctx */
 function writingMethods(ctx) {
   /** @type {Map<string, string[]>} */
   const out = new Map();
   for (const [name, fn] of ctx.owner.methods) {
-    if (name === ctx.send) continue;
+    if (ctx.sends.has(name)) continue;
     const written = new Set();
-    walk(fn, (node, parents) => {
+    walk(fn, node => {
       if (node !== fn && isFunction(node)) return false;
-      const target = writeTarget(ctx, node, parents);
+      const target = writeTarget(ctx, node);
       if (target) written.add(target);
-      else if (calledMethod(ctx, node, parents) === ctx.send) written.add(ctx.field);
+      else { const called = calledMethod(ctx, node); const s = called && ctx.sends.get(called); if (s) written.add(/** @type {string} */ (s.table?.field)); }
     });
     if (written.size) out.set(name, [...written].sort(cmp));
   }
@@ -303,7 +321,7 @@ function capture(ctx, node, parents) {
   for (const d of node.declarations) {
     if (d.id?.type !== 'Identifier' || !d.init) continue;
     const init = unwrap(d.init);
-    const isToken = (/** @type {Node} */ n) => fieldOf(ctx, n, parents) === ctx.token;
+    const isToken = (/** @type {Node} */ n) => fieldOf(ctx, n) === ctx.token;
     if (isToken(init)) ids.push(d.id.name);
     else if (init.type === 'UpdateExpression' && init.prefix && init.operator === '++' && isToken(init.argument)) ids.push(d.id.name);
     else if (init.type === 'AssignmentExpression' && init.operator === '=' && isToken(init.left) && unwrap(init.right)?.type === 'ObjectExpression') ids.push(d.id.name);
@@ -322,7 +340,7 @@ function tokenTest(ctx, test, captured, parents) {
   if (t.type !== 'BinaryExpression' || !['!==', '==='].includes(t.operator)) return null;
   const l = unwrap(t.left), r = unwrap(t.right);
   const isId = (/** @type {Node} */ n) => n?.type === 'Identifier' && captured.has(n.name);
-  const isTok = (/** @type {Node} */ n) => fieldOf(ctx, n, parents) === ctx.token;
+  const isTok = (/** @type {Node} */ n) => fieldOf(ctx, n) === ctx.token;
   if (!((isId(l) && isTok(r)) || (isTok(l) && isId(r)))) return null;
   return t.operator === '!==' ? 'negative' : 'positive';
 }
@@ -348,6 +366,7 @@ function flightCheck(ctx) {
   /** @type {{ fn: Node, parents: Node[] }[]} */
   const functions = [];
   walkOwner(ctx, ctx.owner.node, (node, parents) => { if (node !== ctx.owner.node && analysed(ctx, node, parents)) functions.push({ fn: node, parents: [...parents] }); });
+  if (ctx.owner.kind === 'function' && ctx.owner.node.async) functions.push({ fn: ctx.owner.node, parents: [] });   // the owner's own body (14.2)
   for (const { fn, parents } of functions) {
     const captured = new Set();
     const enclosing = [...parents.filter(p => isFunction(p)), fn];
@@ -357,7 +376,7 @@ function flightCheck(ctx) {
     const awaits = isThen ? [{ start: fn.body.start, end: fn.body.start }] : [];
     /** @type {{ node: Node, kind: 'negative' | 'positive', parent: Node }[]} */
     const guards = [];
-    /** @type {{ node: Node, target: string, message: string }[]} */
+    /** @type {{ node: Node, target: string, message: string, machine: string | null }[]} */
     const writes = [];
     walk(fn.body, (node, ps) => {
       const all = [...parents, fn, ...ps];
@@ -371,12 +390,14 @@ function flightCheck(ctx) {
         if (negative && stops(node.consequent)) guards.push({ node, kind: 'negative', parent: ps[ps.length - 1] });
         else if (positive) guards.push({ node, kind: 'positive', parent: ps[ps.length - 1] });
       }
-      const target = writeTarget(ctx, node, all);
-      if (target) { writes.push({ node, target, message: `\`${target}\` is written after an await with no check that this run is still current.` }); return; }
-      const method = calledMethod(ctx, node, all);
-      if (method === ctx.send) writes.push({ node, target: ctx.send, message: `\`${ctx.send}\` (which writes \`${ctx.field}\`) is called after an await with no check that this run is still current.` });
+      const target = writeTarget(ctx, node);
+      if (target) { writes.push({ node, target, machine: machineFor(ctx, target), message: `\`${target}\` is written after an await with no check that this run is still current.` }); return; }
+      const method = calledMethod(ctx, node);
+      const send = method && ctx.sends.get(method);
+      if (send) writes.push({ node, target: method, machine: send.id, message: `\`${method}\` (which writes \`${send.table?.field}\`) is called after an await with no check that this run is still current.` });
       else if (method && ctx.writers.has(method)) {
-        writes.push({ node, target: method, message: `\`${method}\` (which writes ${listed(/** @type {string[]} */ (ctx.writers.get(method)))}) is called after an await with no check that this run is still current.` });
+        const fields = /** @type {string[]} */ (ctx.writers.get(method));
+        writes.push({ node, target: method, machine: machineFor(ctx, fields.find(f => ctx.fieldMachine.has(f)) ?? null), message: `\`${method}\` (which writes ${listed(fields)}) is called after an await with no check that this run is still current.` });
       }
     });
     const scope = scopeOf(ctx, [...parents, fn]);
@@ -394,7 +415,7 @@ function flightCheck(ctx) {
         const block = g.parent;
         return (block?.type === 'BlockStatement' || block?.type === 'SwitchCase' || block?.type === 'Program') && w.node.start >= g.node.end && w.node.end <= block.end;
       });
-      if (!guarded) out.push(report(ctx, w.node, 'sm/flight-check', scope, w.target, w.message, fix));
+      if (!guarded) out.push(report(ctx, w.node, 'sm/flight-check', scope, w.target, w.message, fix, w.machine));
     }
   }
   return out;
@@ -428,7 +449,8 @@ function timerHandle(ctx) {
     const timer = /** @type {string} */ (timerName(call));
     const scope = scopeOf(ctx, parents);
     const method = scope.includes('.') ? scope.slice(scope.indexOf('.') + 1).replace(/^#/, '') : 'own';
-    const spelling = ctx.field || ctx.m.table?.flags[0] || '';   // the flag form has no field; its flags say how the owner spells fields
+    const first = /** @type {import('./machine.mjs').Table} */ (ctx.machines[0].table);
+    const spelling = first.field || first.flags[0] || '';   // the flag form has no field; its flags say how the owner spells fields
     const handle = ctx.isClass ? (spelling.startsWith('#') ? `this.#${method}Timer` : `this.${method}Timer`) : `${method}Timer`;
     out.push(report(ctx, call, 'sm/timer-handle', scope, timer, `The ${timer} handle is dropped; it can fire after this owner moved on.`,
       `Store it: \`${handle} = ${timer}(…)\`, and \`${CLEARS[/** @type {'setTimeout'} */ (timer)]}(${handle})\` on the exit path and before starting it again.`));

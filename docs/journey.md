@@ -188,6 +188,58 @@ unchanged; the only new finding is advice, and advice is never debt). The e2e sa
 **Media hooks.** The two `sm check` answers side by side, `0d6e39f^` against HEAD, with the one-line sidecar diff that
 is no diff at all; the five-state table drawn as a ring with `closed` off to the side; the control's one advice line.
 
+## 7. Two limits, lifted: several machines on one owner, and state that lives in a closure (2026-11-07)
+
+**The itch.** Chapter 6 ended with two things the oracle could not say. `Session` carries two stories that have nothing
+to do with each other, the analysis worker that boots, dies and restarts, and the apply-all transaction that the Vite
+host holds hot updates for, and the rule "one machine per owner" forced them into one five-state table whose states
+were products (`applying` meant "worker fine *and* writing"). And the Vite hold itself, the thing audit row #4 is really
+about, keeps its state in `let held` inside the `plumb()` factory: a closure, not a class field, not a module `let`, so
+nothing could bind to it and the hold stayed a comment in someone else's table.
+
+**How we found it.** Writing chapter 6: the `engine-session` sidecar refused by `owner-duplicate` when drafted as two,
+and the hold sidecar that would not bind (`Owner module is not declared`, because `vite.ts` has no top-level `let`).
+Both are in that chapter's "what we tried" and in plumb's `engine-findings.md` under "limits found".
+
+**The system behind it.** Two early rules written for the fix panel, where one class is one machine and fields are
+fields. 1.3 said two machines may not name one owner because the in-file form has one `#send`, one phase, one token, and
+nobody had asked what "one owner" means when a class has two concerns. 2.1 bound classes and the module's top level
+because every audited owner in the overlay was one or the other; Node code that builds a plugin from a factory with
+closure state was not in the sample.
+
+**What we tried, what we chose and why.** For the first: keep one machine per owner and tell people to split the class
+(rejected: the oracle must read code that was not written for it, §13's whole point); allow several machines and let
+them share a token (chosen: the token is the owner's by 1.2's own words, "when the owner has any await"; what two machines
+may not share is a *field*, a *send*, or a *token name*, each its own error on the later machine). Per-machine rules
+stay per machine (a write is attributed by the field it hits, an event by the send it goes through); flight-check and
+timer-handle become per-owner, run once, and say which machine's field moved. For the second: hoist the state to the
+module in `vite.ts` (rejected: `src/` is another session's, and the oracle must bind code as it is); a `binding.function`
+that names a top-level function whose `let`s are the fields (chosen). The hard part was shadowing: an inner `let held`,
+a parameter named `held`, a `catch (held)`, each is another variable, and the old resolver (a name set per enclosing
+function) would have called them the field. It is now a scope-exact pre-pass (`src/scope.mjs`) that also tightens the
+module form the same way.
+
+**The fix and the proof.** Spec §14 (written first), `bindGroup` in `machine.mjs`, owner-level lint contexts, the
+function owner, the shadow pre-pass; 119 tests pass (`npm test`, 5 new in `test/owners.test.mjs` on fixtures cut from
+`engine.ts` and `vite.ts` at plumb `b403f96`, plus two constructed in-file owners that pin the attribution and every
+shadowing form). In plumb: `engine-session` split into `engine-worker` (4 states) and `engine-transaction` (2 states,
+with `applying.on.apply → applying`, the overlap the engine allows, as a row you can ask about), and `vite-hold` on
+`plumb()`'s `held` (2 states, `cancel: [relinquish]`). `npm run sm -- check`: 0 errors, 2 advice (one token note per
+owner, not per sidecar), 20 suppressed, exit 0; `gaps` clean; `--no-baseline --no-cache` gives exactly the baseline's 20
+keys; `check src/session/engine.ts` 0.06 s warm / 0.17 s without the cache, `vite.ts` 0.05 / 0.07, whole repo 0.08 s
+warm; three `check` runs (cached, `--no-cache`, cached) byte-identical. Controls on temp copies of the real files:
+`let held` hoisted out of `plumb()` → `` `plumb()` has no field `held` ``; `close()` also setting `lost` → the
+`engine-worker` combination advice at `engine.ts:1848`. And one honest loss: `close()` also setting `transaction = true`,
+chapter 6's control, is now silent, because a one-flag table fits any value of its flag. The product table checked a
+cross-concern combination the two honest tables cannot. The hold sidecar found no new bug: the two reachable edges
+(a second `start` while holding releases the first mid-write; five seconds of silence reloads mid-apply) are rows in
+the table now, written up with verdicts in plumb's `docs/state-machines/engine-findings.md` (real but unreachable
+through any host; by design and bounded).
+
+**Media hooks.** `sm list` before and after: one `engine-session` row becoming three, the last with `function: plumb`;
+the shadowing fixture with its five "not a write" lines against the one that is; the three-run `cmp` that prints
+nothing.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
@@ -203,9 +255,11 @@ is no diff at all; the five-state table drawn as a ring with `closed` off to the
 - Spec layer 7 (a human view of the log) is not built. Layer 6 is built as a sidecar (chapter 6), not as the in-file TS
   form §10 named; the two engine bugs it was to fix through the table are one fixed elsewhere (`0d6e39f`) and one
   written up for the engine's owner (overlapping applies at the engine API), not fixed.
-- A sidecar cannot bind closure state (Vite's `held` inside `plumb()`), and one owner holds one machine, so two
-  concerns on one class share a product table in the flag form (chapter 6).
 - The flag form cannot say "this write has no guard"; only the field form's `source-unknown` can.
+- Splitting an owner's machines loses the product table's cross-concern combination check (chapter 7's silent
+  control); a later form could declare a combination two machines may never be in at once.
+- `held.ending` (the hold's "waiting for the watcher" half) is a depth-two write the oracle does not read, so `vite-hold`
+  has two states where the code has three (chapter 7).
 - Layer 6's e2e sanity runs (`worker-crash`, `apply-all-*`) were not run for lack of memory.
 - The first `check`/`list` after this version logs one `machine-changed` line per in-file machine: the canonical JSON
   gained keys, so every hash moved (build note 45).
@@ -230,3 +284,7 @@ is no diff at all; the five-state table drawn as a ring with `closed` off to the
 - The engine's own lifecycle declared as a sidecar with no edit to the engine: five states on four `Session` fields,
   checked clean at HEAD and shown unbindable before the worker-restart fix (`0d6e39f^`), with the one remaining engine
   bug (overlapping applies at the engine API) written up for its owner (chapter 6; plumb `state-oracle`).
+- An owner can now hold several machines, each on its own fields (a shared field, send or token name is a named error),
+  and a machine can bind the `let`s of a top-level function, with exact shadowing; plumb's engine is three honest tables
+  (worker, transaction, the Vite hold) instead of one product table, checked clean at 0 errors (chapter 7; spec §14;
+  oracle `0.3.0`).

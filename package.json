@@ -1,6 +1,6 @@
 {
   "name": "@unlocalhosted/oracle",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A deterministic state oracle for coding agents: machines declared as data, checked statically, queried as JSON.",
   "type": "module",
   "bin": { "sm": "src/bin.mjs" },

@@ -23,7 +23,7 @@ test('cli: list names every machine in include, sorted by id, with its summary',
     assert.deepEqual(result.json.machines.map(m => m.id), ['fix-panel', 'walkthrough']);
     assert.deepEqual(result.json.machines[0], {
       cancel: ['close', 'escape', 'unmount'], code: 'fixpanel.js', events: EVENTS, field: '#phase', file: 'fixpanel.js', final: [], flights: ['undo', 'write'], form: 'file',
-      id: 'fix-panel', initial: 'closed', line: 3, owner: 'FixPanel', states: ['closed', 'holding', 'keeping', 'resting', 'undoing', 'writing'],
+      function: null, id: 'fix-panel', initial: 'closed', line: 3, owner: 'FixPanel', states: ['closed', 'holding', 'keeping', 'resting', 'undoing', 'writing'],
     });
     assert.equal(result.stdout, sorted(result.json), 'keys sorted at every level, 2-space indent, trailing newline');
   } finally { remove(root); }

@@ -104,6 +104,6 @@ export function summary(c) {
   for (const s of c.states) for (const t of s.on) events.add(t.event);
   return {
     cancel: c.cancel, events: [...events].sort(cmp), field: c.field, final: c.states.filter(s => s.final).map(s => s.name), flights: c.flights.map(f => f.name),
-    id: c.id, initial: c.initial, owner: c.owner, states: c.states.map(s => s.name),
+    function: c.function, id: c.id, initial: c.initial, owner: c.owner, states: c.states.map(s => s.name),
   };
 }

@@ -1270,6 +1270,117 @@ a flag before this one ran is unknown unless a test in this function re-reads it
 | the old fix panel's flags, flag form | `config/fixpanel-flags/` (the six-flags cut) + two sidecars (without and with `done`) | overlay #1 |
 | queries, `gaps`, `diff`, `--hook`, baseline on a config-bound machine; `--no-cache` byte-identical; editing the sidecar misses the cache | the text-edit sidecar root | |
 
+## 14. Several machines per owner; function-scoped owners
+
+Two limits layer 6 met in the engine (journey, chapter 6). `Session` in `src/session/engine.ts` carries two independent
+machines, the analysis-worker lifecycle and the apply transaction, and 1.3's "two machines may not name the same owner"
+fused them into one five-state product table. The Vite host's hold (`src/hosts/vite.ts`) keeps its state in `let`s
+local to the `plumb()` factory, and 2.1 binds a class or the module's top level only, so nothing could bind it. This
+section lifts both. Sections 1 to 13 stay as they are except where a line below names them.
+
+### 14.1 Several machines on one owner
+
+An owner holds any number of machines. Each is bound to its **own fields**: `field` (the field form and the in-file
+form) or `flags` (the flag form), and, in the in-file form, its `send`. The flight `token` belongs to the **owner**,
+not to a machine (1.2 already ties it to "the owner has any `await`": one owner, one token). 1.3's "Two machines may
+not name the same owner" is replaced by: *two machines may not bind the same field*. `sm/machine-owner-duplicate` is
+retired and never reported.
+
+**Attribution.** A write to a field belongs to the machine that binds it (`field` or one of `flags`); a call of a send
+belongs to the machine whose `send` it is; a method is a writing method of the machines whose fields its body writes
+or whose sends it calls. A write to a field no machine binds is the owner's, as before.
+
+**Per machine** (run once for each machine, over its own fields and send): `sm/single-writer` (writes to *its* field
+outside *its* send), `sm/send-shape`/`sm/send-missing`, `sm/send-literal`/`sm/known-event` (calls of *its* send against
+*its* events), 13.4 and 13.5. A call of machine A's send with an event only B knows is `known-event` on A.
+
+**Per owner** (run once, however many machines): `sm/flight-check` (every owner-field write after an await, as 3.3;
+a send or writing-method call is a write of the machine it belongs to), `sm/timer-handle`, `sm/pointer-pair`,
+`sm/listener-pair`; `sm/mode-flags` is skipped for an owner with any machine. A finding's `machine` is the machine
+that binds the written field (for a writing-method call, the first bound field it writes, sorted), else the owner's one
+machine when it has exactly one, else `null`. Keys (6.2) do not carry the machine, so nothing about them changes.
+
+**The token.** In-file machines on one owner name the same token, or default to the same one (build note 4: the
+default follows the field's spelling, so `#a` and `#b` both default to `#flight`). Config-bound machines that name a
+token must agree; one that names none shares the owner's. The `token-missing` advice (13.3) is reported once per
+owner, at the first of its machines, only when none names a token. `flight-check` runs once, when the owner's token is
+bound. `machine-token-missing` as an in-file error (1.5) is likewise once per owner, at the first machine.
+
+**Declaration order**, for "first" and "later" here: in-file literals in source order, then sidecars by file name.
+
+**Errors** (binding grade, build note 2): reported on the *later* machine, which is then not bound (no lint, as the old
+owner-duplicate did); the earlier one keeps its binding. Both tables stay answerable.
+
+| rule | when | message | fix |
+|---|---|---|---|
+| `sm/machine-field-shared` | a field or flag bound by two machines of one owner; or the owner's token is a field/flag of one of its machines | `` `<field>` is bound by `<other>` and `<id>`; a field holds one machine's state. `` | `` Bind each machine to its own field: one phase (or one set of flags) per concern. `` At the `field`/`flags` entry (the token: the `token` key, or `owner`/`binding` when defaulted) |
+| `sm/machine-send-shared` | in-file: two machines of one owner with the same `send` (named or default) | `` `<send>` is the send of `<other>` and `<id>`; a send writes one machine's field. `` | `` Name a `send` for each machine (`#sendA`, `#sendB`); each looks up its own table. `` At the `send` key, or `owner` when defaulted |
+| `sm/machine-token-differs` | two machines of one owner name (or default to) different tokens | `` `<owner>` has token `<a>` for `<other>` and `<b>` for `<id>`; an owner has one flight token. `` | `` Name the same `token` in both machines (or drop it from one to share the other's). `` At the `token` key, or `owner`/`binding` when defaulted |
+
+`<owner>` is the owner's label: the class name, `module`, or `<function>()` (14.2).
+
+**`list`/`show`**: unchanged in shape; an owner with two machines appears twice, once per id. The canonical JSON
+(1.6, 13.2) is unchanged by 14.1.
+
+### 14.2 Function-scoped owners
+
+A new key, `function` (in-file: top level; sidecar: `binding.function`), names a function declared at the file's top
+level: a `function` declaration, `export function`, `export default function NAME`, or `const`/`let NAME = <function or
+arrow>` (exported or not). It goes with `owner: 'module'`: the function is a scope of the module, and `this` is not
+involved. `function` with a class owner is `sm/machine-binding-shape` in either form, at the `function` key:
+`` `function` goes with `owner: 'module'`; `<owner>` is a class. `` fix: `` Set `owner` to `'module'`, or bind the class
+without `function`. ``
+
+```json
+{ "schema": 1, "id": "vite-hold",
+  "binding": { "file": "src/hosts/vite.ts", "owner": "module", "function": "plumb", "flags": ["held"] }, … }
+```
+
+**Fields** are the `let`/`var` declarators that are **direct statements of the function's body** (any number of
+declarators per statement; `let held: Held | undefined, hotServer …` gives two). Parameters and `const`s are not
+fields (a `const` cannot change; a parameter is the caller's). **Methods** are every function nested in the owner that
+has a name: `function NAME`, `const NAME = <fn>`, and an object literal's `NAME(…) {}` or `NAME: <fn>`. The writing-method
+set (3.3, 13.4) and `send` lookup use them. Key scope (6.2): `<function>` for the owner function's own body,
+`<function>.<name>` for a nested named function (an unnamed nested function takes the nearest enclosing named one).
+The same naming (object-literal methods) now applies to module owners, whose scopes stay `module` and `module.<name>`.
+
+**Shadowing, exactly.** An identifier `x` inside the owner function refers to the field `x` unless a scope between it
+and the owner function declares `x`: a nested function's parameters, its own name (`const f = function x() {}`), a `var`
+anywhere in it outside deeper functions, and a `let`/`const`/`class`/`function` that is a direct statement of its body; a
+block's direct `let`/`const`/`class`/`function`; a `for`/`for…of`/`for…in` head's `let`/`const`; a `catch` clause's
+parameter; a class expression's name inside its body. A shadowed `x` is another variable: not a write, not a test, not a
+call. The same resolution now applies to **module owners**: 2.5's "a parameter or inner declaration shadows the name"
+is made exact (a `let x` in an inner block shadows within that block only, not the whole function). An identifier
+outside the owner function (another top-level `let held`) is never the field.
+
+**Rules**: everything that applies to a module owner applies, with the function's body in place of the module's top
+level: `sm/single-writer` (`x = …` outside `send`, including inside callbacks nested at any depth), `sm/send-shape`/
+`sm/send-missing` (`send` is a nested named function), `sm/send-literal`/`sm/known-event`, `sm/flight-check` (every
+nested function that is async or a then/catch/finally callback, and the owner's own body when it is async),
+`sm/timer-handle`, 13.4's write-site walk (the owner's body is walked once like a function body, then each nested
+function) and 13.5. `token` is a `let` of the function; `hasAsync` for the token advice reads the function.
+
+**Errors**: `sm/machine-owner-missing` when no top-level function of that name exists: `` Owner `<function>()` is not
+declared in this file. `` (sidecar: `…in <code file>.`), fix `` Put the machine in the function's file, or fix
+`function`. `` (sidecar: `` Fix `binding.function` in <sidecar>, or `binding.file`. ``). A function with no `let`/`var`
+still exists as an owner; what it lacks is the field: `sm/machine-field-missing` `` `<function>()` has no field
+`<field>`. `` with fix `` Declare `let <field> = <NAME>.initial;` in `<function>()`. `` (sidecar: as 13.3). Every message
+that names the owner uses the label `<function>()`.
+
+**Canonical JSON** (1.6, 13.2) gains `function` (the name, or `null`) after `owner`; `list`/`show` carry it. Every hash
+moves once (as build note 45): the first `check`/`list` logs one `machine-changed` per machine.
+
+### 14.3 Tests (added to section 9)
+
+`test/owners.test.mjs`, fixtures under `test/fixtures/owners/`:
+
+| what | fixture | source |
+|---|---|---|
+| two sidecars on `Session`: the worker lifecycle (`lost`, `starting`, `closed`) and the transaction (`transaction`); clean but for one token advice; a third sidecar binding `transaction` again is `field-shared` and unbound; `list` shows both with `owner: Session`; writing-method attribution; `--no-cache` byte-identical | `owners/engine-split/engine.ts` + `engine-worker.json`, `engine-transaction.json`, `engine-dup.json` | engine #2, #4, cut from `engine.ts` at plumb `b403f96` |
+| two in-file machines on one class with `#sendA`/`#sendB`: clean; a write of A's field by `#sendB` is `single-writer` on A; `#sendA('x')` with B's event is `known-event` on A; a flight-check write after an await names the right machine; variants: same field (`field-shared`), both default `#send` (`send-shared`), tokens `#run` vs default (`token-differs`) | `owners/two-in-file/{clean,shared-field,shared-send,token-differs}.js` | constructed |
+| the Vite hold as a function-scoped sidecar on `plumb()`'s `held`: binds, token advice only, `list` shows `function: plumb`, `paths vite-hold holding`; against a copy whose `plumb` has no `let held` the binding fails with `` `plumb()` has no field `held` `` | `owners/vite-hold/vite.ts` + `vite-hold.json` | engine #4, cut from `vite.ts` |
+| the in-file form on a function owner: `send` as a nested function; a write outside it in a nested callback is `single-writer` with scope `plumb.releaseHeld`; a parameter named like the field, a `let` in an inner block, a `catch` param and an inner `function` named like it are not writes; a top-level `let` of the same name outside the function is not the field; an async nested function writing after an await with no guard is `flight-check`; `function` with a class owner is `binding-shape` | `owners/function-in-file/{before,after}.js`, `class-owner.js` | constructed |
+
 ## Build notes (layers 1 and 2, 2026-11-07)
 
 Choices made where the spec was ambiguous or met real code. Each keeps the spec's intent; none is silent.
@@ -1504,3 +1615,54 @@ Tests: `test/config.test.mjs` (36), fixtures under `test/fixtures/config/`.
     files).
 47. **Not proven here**: a live hook edit of a sidecar in a Claude Code session; sidecars for plumb's unconverted owners
     (the two above were a bench artifact, not committed); a real-bug fixture for the flag form on a module owner.
+
+## Build notes (section 14, 2026-11-07)
+
+Several machines per owner and function-scoped owners, built from the two limits layer 6 found. `src/scope.mjs` (the
+shadow resolver) is new; `machine.mjs` binds an owner's machines as a group (`bindGroup`); `lint.mjs` runs on an owner's
+group with per-machine sub-contexts. Tests: `test/owners.test.mjs` (5), fixtures under `test/fixtures/owners/`; the
+format fixture `owner-duplicate` became `field-shared`, with `send-shared` and `token-differs` beside it (their `after.js`
+is one class with two clean machines).
+
+48. **Owner groups.** Machines are bound one by one (`bind`: owner found, fields exist), then per owner (`bindGroup`): a
+    field already claimed, a send already taken, a token that differs, each refuse the later machine (`m.bound = false`),
+    and the token check moves out of `bind`. The group key is the owner name, or `module:<function>` for a function
+    owner; a function-scoped machine is not the module's. `tokenOk` is set on every machine of the group alike.
+49. **Lint runs per owner.** `analyze.mjs` groups bound machines by their owner's AST node and `lintFindings` takes the
+    group: `writingMethods` knows every send (a call of `#sendB` writes `#glow`), `flightCheck` and `timerHandle` run
+    once, and each machine's own rules run under `forMachine(ctx, m)`. Owner-level findings carry `machineFor(field)`:
+    the binder of the written field, else the owner's one machine, else null; `ownerFindings` (pointer-pair,
+    listener-pair, mode-flags) use the same one-or-null rule and skip `mode-flags` for any owner with a machine.
+50. **Shadowing is a pre-pass, not a name set.** `shadowedIdentifiers(owner, names)` walks the owner once and marks each
+    identifier that some scope strictly inside the owner (a nested function's params, name, `var`s and direct
+    declarations; a block's direct `let`/`const`/`class`/`function`; a `for` head; a `catch` param; a class expression's
+    name) declares; the owner's own body is skipped (`p === owner.body`), since that is where the fields live. Both
+    `lint.mjs` and `writes.mjs` consult the set through `fieldOf`/`varOf`; the old `declared()`/`ctx.shadow` (function-
+    granular, over-approximate) are gone. Classes get an empty set (`this.#x` is never shadowed).
+51. **Function owners** are found at the top level only (`function f`, `export function f`, `export default function f`,
+    `const f = …`); their fields are the `let`/`var` declarators that are direct statements of the body; their methods are
+    `namedFunctions(fn)`: every nested function with a name, object-literal methods included, first of a name wins. The
+    same `namedFunctions` now serves module owners, so a module's nested `const x = () => { mode = … }` is a writing
+    method called by `x()`. `scopeOf` prefixes with the function's name and skips the owner node itself; the owner's own
+    body is analysed once by `writes.mjs` like any function body, and by `flightCheck` when the function is `async`.
+52. **Labels.** `ownerLabel(t)` is `plumb()` for a function owner, else the owner name; every message that names the
+    owner uses it (`` `plumb()` has no field `held` ``). `sm/machine-owner-missing` for a function sits at the `function`
+    key with the label as detail.
+53. **Version 0.3.0.** The canonical JSON gained `function`, so every hash moved and every cache entry must miss; the
+    version is in the cache key, so a bump is the one honest way (a stale `list` on plumb printed `function: undefined`
+    from 0.2.0 entries before the bump). One `machine-changed` line per machine on the first run, as note 45.
+54. **plumb** (`plumb-wt-sm`, branch `state-oracle`): `engine-session` split into `engine-worker` (`lost`, `starting`,
+    `closed`; 4 states) and `engine-transaction` (`transaction`; `idle`, `applying`, with `applying.on.apply →
+    applying`, the overlap the engine allows, as a row); `vite-hold` on `plumb()`'s `held` (`idle`, `holding`; `cancel:
+    [relinquish]`). `check`: 0 errors, 2 advice (one token note per owner), 20 suppressed, exit 0; `gaps`: none;
+    `--no-baseline --no-cache`: the 20 baseline keys exactly. Timing (`/usr/bin/time`, one run each, load average ~6):
+    `check src/session/engine.ts` 0.06 s warm / 0.17 s `--no-cache`; `src/hosts/vite.ts` 0.05 / 0.07; whole repo 0.08
+    warm. Cached, `--no-cache` and cached-again outputs byte-identical. Controls on temp copies of the real files:
+    `let held` hoisted out of `plumb()` → `` `plumb()` has no field `held` `` (the function scope is real); `close()`
+    also setting `lost` → `flags-combination` on `engine-worker` at `engine.ts:1848` (the walk happens); `close()` also
+    setting `transaction = true` → **nothing**, where chapter 6's product table reported it: a one-flag table fits any
+    value of its flag, so the split trades the cross-concern combination check for two honest tables. Recorded in
+    plumb's `docs/state-machines/engine-findings.md`.
+55. **Not proven here**: the e2e sanity runs (`worker-crash`, `apply-all-*`) and a live hook edit; a function owner whose
+    body is an arrow expression (`const f = () => ({ … })`) has no `let`, so it cannot be an owner, which is right but
+    untested; `var` hoisting from a nested block of the owner function is not a field (spec 14.2 says direct statements).

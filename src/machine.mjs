@@ -9,9 +9,9 @@ import { unwrap, keyName, topLevelClass, walk, isFunction, isStringLiteral } fro
 
 const NAME_RE = /^[a-z][a-zA-Z0-9]*$/;
 const ID_RE = /^[a-z][a-z0-9-]*$/;
-const FILE_KEYS = ['cancel', 'field', 'flights', 'id', 'initial', 'owner', 'send', 'states', 'token'];
+const FILE_KEYS = ['cancel', 'field', 'flights', 'function', 'id', 'initial', 'owner', 'send', 'states', 'token'];
 const CONFIG_KEYS = ['binding', 'cancel', 'flights', 'id', 'initial', 'schema', 'states'];
-const BINDING_KEYS = ['field', 'file', 'flags', 'owner', 'token'];
+const BINDING_KEYS = ['field', 'file', 'flags', 'function', 'owner', 'token'];
 const STATE_KEYS = ['final', 'flight', 'ignores', 'on'];
 const STATE_KEYS_CONFIG = ['final', 'flight', 'ignores', 'is', 'on'];
 const FLIGHT_KEYS = ['ifLeft'];
@@ -27,6 +27,8 @@ const MEANING = {
   'binding.file': 'the code file, repo-relative with /, inside include',
   'binding.owner': "a top-level class in that file, or 'module'",
   'binding.field': "the field that holds the phase as a string ('#name', 'name', or a module-level let), or `binding.flags`: the boolean or nullable fields that encode it",
+  function: "a top-level function whose let/var declarations hold the state (with owner 'module')",
+  'binding.function': "a top-level function in that file whose let/var declarations hold the state (with owner 'module')",
 };
 
 /**
@@ -38,14 +40,14 @@ const MEANING = {
  * }} Machine
  * `file` is where the table is declared (the source for a literal, the sidecar for a config-bound machine); `code` is the
  * file the owner lives in (`binding.file`; the same as `file` for a literal); `text` is a sidecar's text, for the cache key.
- * @typedef {{ id: string, form: 'file' | 'config', owner: string, field: string | null, flags: string[], token: string | null, send: string | null,
+ * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null,
  *   initial: string, cancel: string[],
  *   states: Record<string, { on: Record<string, string>, ignores: string[], flight: string | null, final: boolean, is: Record<string, boolean | null | 'set'> | null }>,
  *   flights: Record<string, { ifLeft: string }>, domains: Record<string, 'boolean' | 'nullable'> }} Table
- * @typedef {{ id: string, form: 'file' | 'config', owner: string, field: string | null, flags: string[], token: string | null, send: string | null, initial: string, cancel: string[],
+ * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null, initial: string, cancel: string[],
  *   states: { name: string, final: boolean, flight: string | null, ignores: string[], is: Record<string, boolean | null | 'set'> | null, on: { event: string, to: string }[] }[],
  *   flights: { name: string, ifLeft: string }[] }} Canonical
- * @typedef {{ kind: 'class' | 'module', name: string, node: Node, fields: Map<string, Node>, methods: Map<string, Node>, lets: Set<string>, hasAsync: boolean }} Owner
+ * @typedef {{ kind: 'class' | 'module' | 'function', name: string, label: string, node: Node, fields: Map<string, Node>, methods: Map<string, Node>, lets: Set<string>, hasAsync: boolean }} Owner
  */
 
 /**
@@ -81,18 +83,18 @@ export function extractMachines(file, parsed, text, options = {}) {
   for (const s of options.sidecars ?? []) {
     machines.push({ ...s, findings: [...s.findings], owner: null, bound: false, tokenOk: false });
   }
-  const byOwner = new Map();
+  // Spec 14.1: an owner holds any number of machines, each on its own fields; the owner's machines are bound together so
+  // shared fields, shared sends and differing tokens are seen, and the token is checked once per owner.
+  /** @type {Map<string, Machine[]>} */
+  const groups = new Map();
   for (const m of machines) {
     if (!m.table) continue;
-    const other = byOwner.get(m.table.owner);
-    if (other) {
-      m.findings.push(fmt(m, m.spans.owner, 'sm/machine-owner-duplicate', m.table.owner, `\`${m.table.owner}\` already has machine \`${other.id}\`.`,
-        m.form === 'file' ? 'One machine per owner. Merge them, or split the owner.' : 'One machine per owner. Remove one declaration, or split the owner.'));
-      continue; // the owner belongs to the first machine; the duplicate is not bound, so no lint runs for it
-    }
-    byOwner.set(m.table.owner, m);
     bind(program, m);
+    if (!m.owner) continue;
+    const key = m.table.function ? `${m.table.owner}:${m.table.function}` : m.table.owner;
+    groups.set(key, [...(groups.get(key) ?? []), m]);
   }
+  for (const group of groups.values()) bindGroup(group);
   for (const m of machines) findings.push(...m.findings);
   return { machines, findings };
 }
@@ -292,20 +294,20 @@ export function readTable(m) {
     if (!(v?.type === 'Literal' && v.value === 1)) shape(m, v ?? top.get('schema').key, 'schema', `\`schema\` is ${v?.type === 'Literal' ? JSON.stringify(v.value) : kindOf(v)}; this sidecar format is schema 1.`, 'Set `schema` to 1.');
   }
   /** @type {Node | null} */
-  let ownerNode = null, fieldNode = null, tokenNode = null, sendNode = null, fileNode = null;
+  let ownerNode = null, fieldNode = null, tokenNode = null, sendNode = null, fileNode = null, fnNode = null;
   /** @type {string[] | null} */
   let flags = null;
   if (!config) {
-    ownerNode = str('owner'); fieldNode = str('field'); tokenNode = str('token'); sendNode = str('send');
+    ownerNode = str('owner'); fieldNode = str('field'); tokenNode = str('token'); sendNode = str('send'); fnNode = str('function');
   } else if (top.has('binding')) {
     const bobj = literal(m, 'binding', top.get('binding').value, 'object');
     if (bobj) {
       const be = entries(m, bobj, BINDING_KEYS);
-      for (const k of ['owner', 'field', 'token']) if (be.has(k)) m.spans[k] = be.get(k).key;
+      for (const k of ['owner', 'field', 'token', 'function']) if (be.has(k)) m.spans[k] = be.get(k).key;
       if (be.has('file')) m.spans.file = be.get('file').key;
       if (be.has('flags')) m.spans.flags = be.get('flags').key;
       const bstr = (/** @type {string} */ k) => (be.has(k) ? literal(m, k, be.get(k).value, 'string') : null);
-      fileNode = bstr('file'); ownerNode = bstr('owner'); fieldNode = bstr('field'); tokenNode = bstr('token');
+      fileNode = bstr('file'); ownerNode = bstr('owner'); fieldNode = bstr('field'); tokenNode = bstr('token'); fnNode = bstr('function');
       if (!be.has('file')) missing('binding.file', bobj);
       if (!be.has('owner')) missing('binding.owner', bobj);
       if (be.has('flags')) {
@@ -326,6 +328,10 @@ export function readTable(m) {
   const flagForm = config && !!flags && !fieldNode;
   const initialNode = str('initial');
   const isModule = ownerNode?.value === 'module';
+  // Spec 14.2: `function` scopes a module owner to one of its top-level functions; a class has no such scope.
+  if (fnNode && ownerNode && !isModule) {
+    shape(m, m.spans.function ?? fnNode, 'function', `\`function\` goes with \`owner: 'module'\`; \`${ownerNode.value}\` is a class.`, "Set `owner` to `'module'`, or bind the class without `function`.");
+  }
   /** @type {string[]} */
   const cancel = [];
   if (top.has('cancel')) {
@@ -492,7 +498,7 @@ export function readTable(m) {
   if (config && (!fileNode || (!fieldNode && !flags))) return;
   const privateField = !!fieldNode && fieldNode.value.startsWith('#');
   m.table = {
-    id: m.id, form: m.form, owner: ownerNode.value, field: fieldNode ? fieldNode.value : null, flags: flagForm ? [...(/** @type {string[]} */ (flags))] : [],
+    id: m.id, form: m.form, owner: ownerNode.value, function: fnNode ? fnNode.value : null, field: fieldNode ? fieldNode.value : null, flags: flagForm ? [...(/** @type {string[]} */ (flags))] : [],
     token: config ? (tokenNode ? tokenNode.value : null) : tokenNode ? tokenNode.value : isModule || !privateField ? 'flight' : '#flight',
     send: config ? null : sendNode ? sendNode.value : isModule || !privateField ? 'send' : '#send',
     initial: initialNode.value, cancel: [...cancel].sort(cmp), states, flights, domains,
@@ -506,7 +512,7 @@ export function readTable(m) {
 /** @param {Table} t @returns {Canonical} */
 export function canonical(t) {
   return {
-    id: t.id, form: t.form, owner: t.owner, field: t.field, flags: [...t.flags].sort(cmp), token: t.token, send: t.send, initial: t.initial, cancel: [...t.cancel].sort(cmp),
+    id: t.id, form: t.form, owner: t.owner, function: t.function, field: t.field, flags: [...t.flags].sort(cmp), token: t.token, send: t.send, initial: t.initial, cancel: [...t.cancel].sort(cmp),
     states: Object.keys(t.states).sort(cmp).map(name => {
       const s = t.states[name];
       return {
@@ -519,71 +525,183 @@ export function canonical(t) {
   };
 }
 
+/** The owner's name as messages say it: the class, `module`, or `plumb()` (spec 14.2). @param {Table} t */
+export function ownerLabel(t) {
+  return t.function ? `${t.function}()` : t.owner;
+}
+
 /**
- * Finds the owner the table names and checks its fields (spec 1.5 owner/field/token rules, 2.1; sidecar rules 13.3).
+ * Finds the owner the table names and checks that its fields exist (spec 1.5 owner/field rules, 2.1; sidecar rules 13.3;
+ * function owners 14.2). The token is the owner's and is checked in `bindGroup`.
  * @param {Node} program the code file's program @param {Machine} m
  */
 export function bind(program, m) {
   const t = /** @type {Table} */ (m.table);
   const config = m.form === 'config';
-  const owner = findOwner(program, t.owner);
+  const owner = findOwner(program, t.owner, t.function);
+  const label = ownerLabel(t);
   if (!owner) {
-    m.findings.push(fmt(m, m.spans.owner, 'sm/machine-owner-missing', t.owner,
-      config ? `Owner \`${t.owner}\` is not declared in ${m.code}.` : `Owner \`${t.owner}\` is not declared in this file.`,
-      config ? `Fix \`binding.owner\` in ${m.file}, or \`binding.file\`.` : 'Put the machine in the owner\'s file, or fix `owner`.'));
+    const where = config ? `in ${m.code}` : 'in this file';
+    const fix = t.function
+      ? (config ? `Fix \`binding.function\` in ${m.file}, or \`binding.file\`.` : 'Put the machine in the function\'s file, or fix `function`.')
+      : (config ? `Fix \`binding.owner\` in ${m.file}, or \`binding.file\`.` : 'Put the machine in the owner\'s file, or fix `owner`.');
+    m.findings.push(fmt(m, (t.function ? m.spans.function : null) ?? m.spans.owner, 'sm/machine-owner-missing', label, `Owner \`${label}\` is not declared ${where}.`, fix));
     return;
   }
   m.owner = owner;
   let ok = true;
   if (t.field !== null && !owner.fields.has(t.field)) {
     ok = false;
-    m.findings.push(fmt(m, m.spans.field, 'sm/machine-field-missing', t.field, `\`${t.owner}\` has no field \`${t.field}\`.`,
-      config ? `Fix \`binding.field\` in ${m.file}: it names a field the owner declares.` : `Declare \`${t.field} = ${m.name}.initial;\` on the owner.`));
+    const declare = t.function ? `Declare \`let ${t.field} = ${m.name}.initial;\` in \`${label}\`.` : `Declare \`${t.field} = ${m.name}.initial;\` on the owner.`;
+    m.findings.push(fmt(m, m.spans.field, 'sm/machine-field-missing', t.field, `\`${label}\` has no field \`${t.field}\`.`,
+      config ? `Fix \`binding.field\` in ${m.file}: it names a field the owner declares.` : declare));
   }
   for (const flag of t.flags) {
     if (owner.fields.has(flag)) continue;
     ok = false;
-    m.findings.push(fmt(m, m.spans[`flags.${flag}`] ?? m.spans.flags, 'sm/machine-field-missing', flag, `\`${t.owner}\` has no field \`${flag}\`.`,
+    m.findings.push(fmt(m, m.spans[`flags.${flag}`] ?? m.spans.flags, 'sm/machine-field-missing', flag, `\`${label}\` has no field \`${flag}\`.`,
       `Fix \`binding.flags\` in ${m.file}: it names a field the owner declares.`));
   }
-  if (t.token !== null && !owner.fields.has(t.token)) {
-    if (m.spans.token) {
-      m.findings.push(fmt(m, m.spans.token, 'sm/machine-field-missing', t.token, `\`${t.owner}\` has no field \`${t.token}\`.`,
-        config ? `Fix \`binding.token\` in ${m.file}: it names a field the owner declares.` : `Declare \`${t.token} = null;\`.`));
-    } else if (owner.hasAsync) {
-      m.findings.push(fmt(m, m.spans.owner, 'sm/machine-token-missing', t.token, `\`${t.owner}\` has async work but no flight token.`,
-        "Declare `#flight = null;` and, if you name it differently, `token: '<name>'` in the machine."));
-    }
-  } else if (t.token === null && owner.hasAsync) {
-    // Spec 13.3: advice for a config-bound machine; the code was not written for the oracle, and the cost is said.
-    m.findings.push(fmt(m, m.spans.binding, 'sm/machine-token-missing', '', `\`${t.owner}\` has async work but no flight token.`,
-      'Name the field a result compares itself to in `binding.token` (or add one to the owner); until then nothing checks a result that lands late.', 'advice'));
+  if (t.token !== null && m.spans.token && !owner.fields.has(t.token)) {
+    m.findings.push(fmt(m, m.spans.token, 'sm/machine-field-missing', t.token, `\`${label}\` has no field \`${t.token}\`.`,
+      config ? `Fix \`binding.token\` in ${m.file}: it names a field the owner declares.` : `Declare \`${t.token} = null;\`.`));
   }
-  m.tokenOk = t.token !== null && owner.fields.has(t.token);
   m.bound = ok;
 }
 
-/** @param {Node} program @param {string} name @returns {Owner | null} */
-export function findOwner(program, name) {
+/**
+ * The machines of one owner, bound together (spec 14.1): a field two machines bind, a send two share, a token that differs,
+ * are errors on the later machine, which is then not bound; the token is the owner's, so it is checked once.
+ * @param {Machine[]} group in declaration order
+ */
+export function bindGroup(group) {
+  const owner = /** @type {Owner} */ (group[0].owner);
+  const label = ownerLabel(/** @type {Table} */ (group[0].table));
+  /** @type {Map<string, Machine>} */
+  const claimed = new Map();
+  /** @type {Map<string, Machine>} */
+  const sends = new Map();
+  /** @type {{ name: string, m: Machine } | null} */
+  let token = null;
+  const shared = (/** @type {Machine} */ m, /** @type {Node} */ at, /** @type {string} */ field, /** @type {Machine} */ other) => {
+    m.findings.push(fmt(m, at, 'sm/machine-field-shared', field, `\`${field}\` is bound by \`${other.id}\` and \`${m.id}\`; a field holds one machine's state.`,
+      'Bind each machine to its own field: one phase (or one set of flags) per concern.'));
+  };
+  for (const m of group) {
+    const t = /** @type {Table} */ (m.table);
+    let ok = m.bound;
+    const own = [...(t.field !== null ? [t.field] : []), ...t.flags];
+    for (const f of own) {
+      const other = claimed.get(f) ?? (token && token.name === f ? token.m : null);
+      if (other) { ok = false; shared(m, m.spans[`flags.${f}`] ?? m.spans.field ?? m.spans.flags ?? m.spans.owner, f, other); }
+    }
+    if (t.send !== null) {
+      const other = sends.get(t.send);
+      if (other) {
+        ok = false;
+        m.findings.push(fmt(m, m.spans.send ?? m.spans.owner, 'sm/machine-send-shared', t.send, `\`${t.send}\` is the send of \`${other.id}\` and \`${m.id}\`; a send writes one machine's field.`,
+          'Name a `send` for each machine (`#sendA`, `#sendB`); each looks up its own table.'));
+      }
+    }
+    if (t.token !== null) {
+      const at = m.spans.token ?? m.spans.owner ?? m.spans.binding;
+      const fieldOwner = claimed.get(t.token) ?? (own.includes(t.token) ? m : null);
+      if (fieldOwner) { ok = false; shared(m, at, t.token, fieldOwner); }
+      else if (token && token.name !== t.token) {
+        ok = false;
+        m.findings.push(fmt(m, at, 'sm/machine-token-differs', t.token, `\`${label}\` has token \`${token.name}\` for \`${token.m.id}\` and \`${t.token}\` for \`${m.id}\`; an owner has one flight token.`,
+          'Name the same `token` in both machines (or drop it from one to share the other\'s).'));
+      } else if (!token) token = { name: t.token, m };
+    }
+    if (ok) {
+      for (const f of own) if (!claimed.has(f)) claimed.set(f, m);
+      if (t.send !== null && !sends.has(t.send)) sends.set(t.send, m);
+    }
+    m.bound = ok;
+  }
+  const tokenOk = token !== null && owner.fields.has(token.name);
+  for (const m of group) m.tokenOk = tokenOk;
+  // One token per owner: when none is declared, the gap is said once, at the first machine. An in-file machine always has a
+  // token name (its default), so the gap is an error there (1.5); sidecars alone make it advice (13.3). A named token that
+  // is missing was `field-missing` already.
+  if (!tokenOk && owner.hasAsync && !group.some(m => m.spans.token)) {
+    const inFile = group.find(m => m.form === 'file');
+    if (inFile) {
+      const t = /** @type {Table} */ (inFile.table);
+      inFile.findings.push(fmt(inFile, inFile.spans.owner, 'sm/machine-token-missing', /** @type {string} */ (t.token), `\`${label}\` has async work but no flight token.`,
+        "Declare `#flight = null;` and, if you name it differently, `token: '<name>'` in the machine."));
+    } else {
+      const first = group[0];
+      first.findings.push(fmt(first, first.spans.binding, 'sm/machine-token-missing', '', `\`${label}\` has async work but no flight token.`,
+        'Name the field a result compares itself to in `binding.token` (or add one to the owner); until then nothing checks a result that lands late.', 'advice'));
+    }
+  }
+}
+
+/** A function's name when it is bound to one: `function f`, `const f = () => …`, an object's `f() {}` / `f: () => …`. @param {Node} node @param {Node | undefined} parent */
+function functionName(node, parent) {
+  if (node.type === 'FunctionDeclaration' && node.id) return node.id.name;
+  if (!parent) return null;
+  if (parent.type === 'VariableDeclarator' && parent.id?.type === 'Identifier' && unwrap(parent.init) === node) return parent.id.name;
+  if (parent.type === 'Property' && !parent.computed && unwrap(parent.value) === node) return keyName(parent.key);
+  return null;
+}
+
+/** Every named function under `root` (first of a name wins), outside the given nodes. @param {Node} root @param {Node[]} skip */
+function namedFunctions(root, skip) {
+  /** @type {Map<string, Node>} */
+  const methods = new Map();
+  walk(root, (node, parents) => {
+    if (node !== root && skip.includes(node)) return false;
+    if (!isFunction(node)) return;
+    const name = functionName(node, parents[parents.length - 1]);
+    if (name && !methods.has(name)) methods.set(name, node);
+  });
+  return methods;
+}
+
+/** The top-level function statement named `name`, or null (spec 14.2). @param {Node} program @param {string} name */
+function topLevelFunction(program, name) {
+  for (const stmt of program.body) {
+    const s = stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration' ? stmt.declaration : stmt;
+    if (!s) continue;
+    if (s.type === 'FunctionDeclaration' && s.id?.name === name) return s;
+    if (s.type === 'VariableDeclaration') {
+      for (const d of s.declarations) {
+        const init = d.init && unwrap(d.init);
+        if (d.id?.type === 'Identifier' && d.id.name === name && init && isFunction(init)) return init;
+      }
+    }
+  }
+  return null;
+}
+
+/** @param {Node} program @param {string} name @param {string | null} [fn] a top-level function of the module (spec 14.2) @returns {Owner | null} */
+export function findOwner(program, name, fn = null) {
+  if (name === 'module' && fn) {
+    const node = topLevelFunction(program, fn);
+    if (!node) return null;
+    /** @type {Map<string, Node>} */
+    const fields = new Map();
+    const body = node.body?.type === 'BlockStatement' ? node.body.body : [];
+    for (const s of body) {
+      if (s.type !== 'VariableDeclaration' || (s.kind !== 'let' && s.kind !== 'var')) continue;
+      for (const d of s.declarations) if (d.id?.type === 'Identifier') fields.set(d.id.name, d);
+    }
+    return { kind: 'function', name: fn, label: `${fn}()`, node, fields, methods: namedFunctions(node, []), lets: new Set(fields.keys()), hasAsync: hasAsync(node) };
+  }
   if (name === 'module') {
     /** @type {Map<string, Node>} */
     const fields = new Map();
-    /** @type {Map<string, Node>} */
-    const methods = new Map();
     for (const stmt of program.body) {
       const s = stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt;
       if (!s) continue;
-      if (s.type === 'VariableDeclaration') {
-        for (const d of s.declarations) {
-          if (d.id?.type !== 'Identifier') continue;
-          if (s.kind === 'let' || s.kind === 'var') fields.set(d.id.name, d);
-          else if (d.init && isFunction(unwrap(d.init))) methods.set(d.id.name, unwrap(d.init));
-        }
+      if (s.type === 'VariableDeclaration' && (s.kind === 'let' || s.kind === 'var')) {
+        for (const d of s.declarations) if (d.id?.type === 'Identifier') fields.set(d.id.name, d);
       }
     }
-    walk(program, node => { if (node.type === 'FunctionDeclaration' && node.id && !methods.has(node.id.name)) methods.set(node.id.name, node); });
     if (!fields.size) return null;
-    return { kind: 'module', name, node: program, fields, methods, lets: new Set(fields.keys()), hasAsync: hasAsync(program) };
+    return { kind: 'module', name, label: 'module', node: program, fields, methods: namedFunctions(program, []), lets: new Set(fields.keys()), hasAsync: hasAsync(program) };
   }
   for (const stmt of program.body) {
     const cls = topLevelClass(stmt);
@@ -600,7 +718,7 @@ export function findOwner(program, name) {
         if (member.value && isFunction(unwrap(member.value))) methods.set(key, unwrap(member.value)); else fields.set(key, member);
       } else if (member.type === 'MethodDefinition' && member.kind === 'method') methods.set(key, member.value);
     }
-    return { kind: 'class', name, node: cls.node, fields, methods, lets: new Set(), hasAsync: hasAsync(cls.node) };
+    return { kind: 'class', name, label: name, node: cls.node, fields, methods, lets: new Set(), hasAsync: hasAsync(cls.node) };
   }
   return null;
 }

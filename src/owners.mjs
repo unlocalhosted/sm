@@ -22,15 +22,20 @@ export function ownerFindings(file, parsed, machines, mode = 'both') {
     const cls = topLevelClass(stmt);
     if (!cls) continue;
     classes.push(cls.node);
-    const m = machines.find(x => x.table?.owner === cls.name && x.canonical) ?? null;
-    const ctx = { file, lines: parsed.lines, isClass: true, owner: { name: cls.name, node: cls.node }, machine: m?.id ?? null, mode };
+    const own = ownerMachines(machines, cls.name);
+    const ctx = { file, lines: parsed.lines, isClass: true, owner: { name: cls.name, node: cls.node }, machine: own.length === 1 ? own[0].id : null, mode };
     out.push(...pointerPair(ctx, cls.node, []), ...listenerPair(ctx, cls.node, []));
-    if (!m) out.push(...modeFlags(ctx, cls.node));
+    if (!own.length) out.push(...modeFlags(ctx, cls.node));
   }
-  const m = machines.find(x => x.table?.owner === 'module' && x.canonical) ?? null;
-  const ctx = { file, lines: parsed.lines, isClass: false, owner: { name: 'module', node: parsed.program }, machine: m?.id ?? null, mode };
+  const own = ownerMachines(machines, 'module');
+  const ctx = { file, lines: parsed.lines, isClass: false, owner: { name: 'module', node: parsed.program }, machine: own.length === 1 ? own[0].id : null, mode };
   out.push(...pointerPair(ctx, parsed.program, classes), ...listenerPair(ctx, parsed.program, classes));
   return out;
+}
+
+/** The valid machines an owner holds (spec 14.1); a function-scoped machine belongs to its function, not to the module. @param {Machine[]} machines @param {string} owner */
+function ownerMachines(machines, owner) {
+  return machines.filter(x => x.canonical && x.table?.owner === owner && !x.table.function);
 }
 
 /** @typedef {{ file: string, lines: number[], isClass: boolean, owner: { name: string, node: Node }, machine: string | null, mode: string }} OwnerCtx */

@@ -5,7 +5,7 @@
 // does not pin down is advice, never an error.
 import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
-import { scopeOf, rebinds, declared } from './lint.mjs';
+import { scopeOf, rebinds } from './lint.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -16,18 +16,21 @@ import { scopeOf, rebinds, declared } from './lint.mjs';
 /**
  * @typedef {{
  *   file: string, lines: number[], m: Machine, t: Table, owner: Owner, isClass: boolean, field: string | null, flags: string[], vars: Set<string>,
- *   writers: Set<string>, scope: string, shadow: Set<string>, out: any[], seen: Set<Node>
+ *   writers: Set<string>, scope: string, shadowed: Set<Node>, out: any[], seen: Set<Node>
  * }} Ctx
  */
 
-/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine} m */
-export function configFindings(file, parsed, m) {
+/**
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine} m
+ * @param {Set<Node>} shadowed identifiers in the owner that are another variable of the same name (spec 14.2)
+ */
+export function configFindings(file, parsed, m, shadowed) {
   const t = /** @type {Table} */ (m.table);
   const owner = /** @type {Owner} */ (m.owner);
   /** @type {Ctx} */
   const ctx = {
     file, lines: parsed.lines, m, t, owner, isClass: owner.kind === 'class', field: t.field, flags: t.flags, vars: new Set(t.field ? [t.field] : t.flags),
-    writers: new Set(), scope: owner.name, shadow: new Set(), out: [], seen: new Set(),
+    writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(),
   };
   ctx.writers = writers(ctx);
   initializers(ctx);
@@ -35,11 +38,13 @@ export function configFindings(file, parsed, m) {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
     if (node !== owner.node && isFunction(node)) analyseFunction(ctx, node, parents);
   });
-  if (!ctx.isClass) {
+  if (owner.kind === 'module') {
     // Module owners: the top-level statements run once, like a function body (`let mode = …; if (x) mode = 'y';`).
     ctx.scope = 'module';
-    ctx.shadow = new Set();
     block(ctx, owner.node.body, new Map());
+  } else if (owner.kind === 'function') {
+    // Function owners (14.2): the owner's own body is walked once like any function body; its nested functions were walked above.
+    analyseFunction(ctx, owner.node, []);
   }
   return ctx.out;
 }
@@ -73,7 +78,7 @@ function varOf(ctx, node) {
   const n = unwrap(node);
   if (!n) return null;
   if (ctx.isClass) { const f = thisMember(n); return f && ctx.vars.has(f) ? f : null; }
-  return n.type === 'Identifier' && ctx.vars.has(n.name) && !ctx.shadow.has(n.name) ? n.name : null;
+  return n.type === 'Identifier' && ctx.vars.has(n.name) && !ctx.shadowed.has(n) ? n.name : null;
 }
 
 /** The method a call invokes on the owner, or null. @param {Ctx} ctx @param {Node} node */
@@ -81,7 +86,7 @@ function calledMethod(ctx, node) {
   if (node.type !== 'CallExpression') return null;
   const callee = unwrap(node.callee);
   if (ctx.isClass) return thisMember(callee);
-  return callee?.type === 'Identifier' && !ctx.shadow.has(callee.name) ? callee.name : null;
+  return callee?.type === 'Identifier' && !ctx.shadowed.has(callee) ? callee.name : null;
 }
 
 /** Methods whose own body assigns one of the variables (spec 13.4: the writing-method set, for these variables alone). @param {Ctx} ctx */
@@ -186,8 +191,6 @@ function report(ctx, node, rule, detail, message, fix, level = 'error') {
 /** @param {Ctx} ctx @param {Node} fn @param {Node[]} parents */
 function analyseFunction(ctx, fn, parents) {
   ctx.scope = scopeOf(/** @type {any} */ (ctx), [...parents, fn]);
-  ctx.shadow = new Set();
-  if (!ctx.isClass) for (const p of [...parents.filter(p => isFunction(p)), fn]) for (const n of declared(p)) ctx.shadow.add(n);
   if (!fn.body) return;
   if (fn.body.type === 'BlockStatement') block(ctx, fn.body.body, new Map());
   else expression(ctx, fn.body, new Map());
