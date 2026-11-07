@@ -22,7 +22,7 @@ test('cli: list names every machine in include, sorted by id, with its summary',
     assert.deepEqual(result.json.invalid, []);
     assert.deepEqual(result.json.machines.map(m => m.id), ['fix-panel', 'walkthrough']);
     assert.deepEqual(result.json.machines[0], {
-      cancel: ['close', 'escape', 'unmount'], events: EVENTS, field: '#phase', file: 'fixpanel.js', final: [], flights: ['undo', 'write'],
+      cancel: ['close', 'escape', 'unmount'], code: 'fixpanel.js', events: EVENTS, field: '#phase', file: 'fixpanel.js', final: [], flights: ['undo', 'write'], form: 'file',
       id: 'fix-panel', initial: 'closed', line: 3, owner: 'FixPanel', states: ['closed', 'holding', 'keeping', 'resting', 'undoing', 'writing'],
     });
     assert.equal(result.stdout, sorted(result.json), 'keys sorted at every level, 2-space indent, trailing newline');
@@ -42,7 +42,7 @@ test('cli: show prints the canonical table with defaults filled in and every lis
     assert.deepEqual(m.flights, [{ ifLeft: 'drop', name: 'undo' }, { ifLeft: 'handOff', name: 'write' }]);
     assert.deepEqual(m.states.map(s => s.name), ['closed', 'holding', 'keeping', 'resting', 'undoing', 'writing']);
     assert.deepEqual(m.states[0], {
-      final: false, flight: null, ignores: ['close', 'escape', 'unmount'], name: 'closed',
+      final: false, flight: null, ignores: ['close', 'escape', 'unmount'], is: null, name: 'closed',
       on: [{ event: 'open', to: 'resting' }, { event: 'openUndoing', to: 'undoing' }, { event: 'openWriting', to: 'writing' }],
     });
     assert.equal(m.states[5].flight, 'write');

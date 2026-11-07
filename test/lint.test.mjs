@@ -264,7 +264,7 @@ test('lint: sm/mode-flags is advice: level advice, exit 0, off for queries unles
     assert.equal(result.code, 0, 'advice never blocks');
     assert.deepEqual(result.json.findings.map(f => [f.rule, f.level, f.line, f.key]), [['sm/mode-flags', 'advice', lineOf(before, 'export class FixPanel {'), 'sm/mode-flags|before.js|FixPanel||1']]);
     assert.equal(result.json.findings[0].message, '`FixPanel` steers on 3 booleans (`#holding`, `#keeping`, `#done`) written from 7 methods; that is a machine without a table.');
-    assert.equal(result.json.findings[0].fix, 'Declare a `@machine` with one `field`, list the states those flags encode, and route every write through `#send`.');
+    assert.equal(result.json.findings[0].fix, 'Declare a `@machine` with one `field`, list the states those flags encode, and route every write through `#send`. Or declare it in `.state/machines/fix-panel.json` with no code change.');
     assert.equal(result.json.findings[0].machine, null);
     assert.deepEqual(result.json.summary, { advice: 1, error: 0 });
     assert.equal(result.stdout, sm(root, ['check', 'before.js', '--advice']).stdout, 'check includes advice by default');

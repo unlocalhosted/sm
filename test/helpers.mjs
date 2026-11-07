@@ -26,6 +26,7 @@ export function repo(files, options = {}) {
     writeFileSync(join(root, '.state', 'config.json'), JSON.stringify(options.config ?? { schema: 1, include: ['*.js', '*.ts'], exclude: [] }));
   }
   for (const [name, source] of Object.entries(files)) {
+    mkdirSync(join(root, name, '..'), { recursive: true });   // `.state/machines/<id>.json` and other nested names
     if (typeof source === 'string') copyFileSync(source, join(root, name));
     else writeFileSync(join(root, name), source.text);
   }

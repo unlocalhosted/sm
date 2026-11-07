@@ -1,20 +1,26 @@
 // @ts-check
-// The per-file cache and the machine index (spec 7.3). Nothing here is needed for correctness: a miss re-analyses the file.
+// The per-file cache and the machine index (spec 7.3, 13.6). Nothing here is needed for correctness: a miss re-analyses the file.
+// A code file's entry is keyed by its contents, the mode, and the texts of the sidecars bound to it, so editing a table misses.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { analyzeFile } from './analyze.mjs';
 import { cmp } from './findings.mjs';
 
-/** @typedef {{ id: string, file: string, line: number, canonical: import('./machine.mjs').Canonical | null, hash: string | null, owner: string | null }} Slim */
-/** @typedef {{ root: string, on: boolean, version: string, configHash: string, dir: string }} Cache */
+/**
+ * @typedef {{ id: string, file: string, line: number, code: string | null, form: 'file' | 'config', canonical: import('./machine.mjs').Canonical | null,
+ *   hash: string | null, owner: string | null }} Slim
+ */
+/** @typedef {{ root: string, on: boolean, version: string, configHash: string, dir: string, mode: string }} Cache */
+/** @typedef {{ mode?: string, sidecars?: import('./machine.mjs').Machine[] }} Extra */
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-/** @param {string} root @param {{ include: string[], exclude: string[] }} config @param {boolean} on */
+/** @param {string} root @param {{ include: string[], exclude: string[], mode?: string }} config @param {boolean} on */
 export function openCache(root, config, on) {
-  const configHash = sha1(JSON.stringify([config.include, config.exclude]));
-  return /** @type {Cache} */ ({ root, on, version: VERSION, configHash, dir: join(root, '.state', 'cache') });
+  const mode = config.mode ?? 'both';
+  const configHash = sha1(JSON.stringify([config.include, config.exclude, mode]));
+  return /** @type {Cache} */ ({ root, on, version: VERSION, configHash, dir: join(root, '.state', 'cache'), mode });
 }
 
 /** @param {string} text */
@@ -23,30 +29,32 @@ export function sha1(text) {
 }
 
 /** The AST-free part of a machine, the shape the cache stores. @param {import('./machine.mjs').Machine} m @returns {Slim} */
-function slim(m) {
-  return { id: m.id, file: m.file, line: m.line, canonical: m.canonical, hash: m.hash, owner: m.table?.owner ?? null };
+export function slim(m) {
+  return { id: m.id, file: m.file, line: m.line, code: m.code, form: m.form, canonical: m.canonical, hash: m.hash, owner: m.table?.owner ?? null };
 }
 
 /**
- * One file's machines and findings, from the cache when its contents match, else analysed and stored.
+ * One file's machines and findings, from the cache when its contents (and its sidecars') match, else analysed and stored.
  * A lint entry serves queries too (callers filter by rule); a query entry is a miss for `check`.
- * @param {Cache} cache @param {string} file @param {string} text @param {boolean} lint
+ * @param {Cache} cache @param {string} file @param {string} text @param {boolean} lint @param {Extra} [extra]
  * @returns {Promise<{ machines: Slim[], findings: any[], entry: string | null }>}
  */
-export async function analyzeCached(cache, file, text, lint) {
+export async function analyzeCached(cache, file, text, lint, extra = {}) {
   const { finish } = await import('./findings.mjs');
+  const options = { lint, mode: extra.mode ?? cache.mode, sidecars: extra.sidecars ?? [] };
   if (!cache.on) {
-    const r = await analyzeFile(file, text, { lint });
+    const r = await analyzeFile(file, text, options);
     return { machines: r.machines.map(slim), findings: finish(r.findings), entry: null };
   }
-  const key = sha1(`${cache.version}\0${cache.configHash}\0${file}\0${text}`);
+  const bound = options.sidecars.map(s => `${s.file}\0${s.text ?? ''}`).join('\0');
+  const key = sha1(`${cache.version}\0${cache.configHash}\0${file}\0${text}\0${bound}`);
   const path = join(cache.dir, `${key}.json`);
   if (existsSync(path)) {
     let hit = null;
     try { hit = JSON.parse(readFileSync(path, 'utf8')); } catch { hit = null; }
     if (hit && hit.hash === key && (hit.lint || !lint)) return { machines: hit.machines, findings: hit.findings, entry: key };
   }
-  const r = await analyzeFile(file, text, { lint });
+  const r = await analyzeFile(file, text, options);
   const value = { findings: finish(r.findings), hash: key, lint, machines: r.machines.map(slim) };
   writeJson(cache, path, value);
   return { machines: value.machines, findings: value.findings, entry: key };

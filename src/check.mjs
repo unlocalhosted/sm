@@ -1,16 +1,18 @@
 // @ts-check
-// `sm check`: format, graph and lint findings for a set of files (spec 5.1, 5.2), through the cache, into the log.
-import { readFileSync, existsSync } from 'node:fs';
+// `sm check`: format, graph and lint findings for a set of files (spec 5.1, 5.2, 13.6), through the cache, into the log.
+// A target is a code file in `include` or a sidecar under `.state/machines/`; a sidecar target covers the code file it binds.
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { UsageError, BASELINE, discover, readBaseline } from './config.mjs';
 import { sortFindings, cmp } from './findings.mjs';
-import { analyzeCached } from './cache.mjs';
 import { checked } from './log.mjs';
+import { collect, loadAll } from './collect.mjs';
+import { isSidecar } from './sidecar.mjs';
 
 /**
  * @param {object} o
- * @param {{ root: string, config: { include: string[], exclude: string[] }, cache: import('./cache.mjs').Cache, log: import('./log.mjs').Log }} o.env
+ * @param {{ root: string, config: { include: string[], exclude: string[], mode: string }, cache: import('./cache.mjs').Cache, log: import('./log.mjs').Log }} o.env
  * @param {string} o.cwd @param {string[]} o.files @param {Record<string, string | boolean>} o.flags
  * @param {typeof import('./config.mjs').includeMatcher} o.includeMatcher @param {typeof import('./config.mjs').relPath} o.relPath
  * @param {typeof import('node:fs').statSync} o.statSync
@@ -18,7 +20,7 @@ import { checked } from './log.mjs';
  */
 export async function check({ env, cwd, files, flags, includeMatcher, relPath, statSync, updateIndex }) {
   const { root, config } = env;
-  const included = await includeMatcher(config);
+  const { included, sidecars, codeMap, orphans } = await loadAll(env);
   /** @type {string[]} */
   let named = files.map(f => relPath(root, cwd, f));
   if (flags.staged || typeof flags['changed-since'] === 'string') {
@@ -32,21 +34,26 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     named.push(...out.split('\n').filter(Boolean));
   }
   named = [...new Set(named)].sort(cmp);
-  const skipped = named.filter(f => !included(f) || !statSync(join(root, f), { throwIfNoEntry: false })?.isFile());
-  const targets = named.length ? named.filter(f => !skipped.includes(f)) : await discover(root, config);
-  /** @type {any[]} */
-  const findings = [];
-  /** @type {import('./cache.mjs').Slim[]} */
-  const machines = [];
-  /** @type {Map<string, string | null>} */
-  const entries = new Map();
-  for (const file of targets) {
-    const text = readFileSync(join(root, file), 'utf8');
-    const result = await analyzeCached(env.cache, file, text, true);
-    findings.push(...result.findings);
-    machines.push(...result.machines);
-    entries.set(file, result.entry);
+  const isFile = (/** @type {string} */ f) => statSync(join(root, f), { throwIfNoEntry: false })?.isFile();
+  const skipped = named.filter(f => !(isSidecar(f) ? sidecars.some(s => s.file === f) : included(f) && isFile(f)));
+  const asked = named.filter(f => !skipped.includes(f));
+  /** @type {Set<string>} */
+  let codeFiles;
+  /** @type {import('./machine.mjs').Machine[]} */
+  let orphanSet;
+  if (named.length) {
+    codeFiles = new Set();
+    orphanSet = [];
+    for (const f of asked) {
+      if (!isSidecar(f)) { codeFiles.add(f); continue; }
+      const s = /** @type {import('./machine.mjs').Machine} */ (sidecars.find(s => s.file === f));
+      if (s.code) codeFiles.add(s.code); else orphanSet.push(s);
+    }
+  } else {
+    codeFiles = new Set(await discover(root, config));
+    orphanSet = orphans;
   }
+  const { machines, findings, entries, covered } = await collect(env, { files: [...codeFiles].sort(cmp), lint: true, codeMap, orphans: orphanSet });
   if (!named.length) {
     /** @type {Map<string, import('./cache.mjs').Slim[]>} */
     const groups = new Map();
@@ -80,7 +87,8 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   }
   if (!flags.advice && flags.advice !== undefined) kept = kept.filter(f => f.level !== 'advice');
   const sorted = sortFindings(kept);
-  checked(env.log, targets, sorted);
+  const targets = named.length ? asked : [...new Set([...codeFiles, ...sidecars.map(s => s.file)])].sort(cmp);
+  checked(env.log, covered, sorted);
   const summary = { advice: sorted.filter(f => f.level === 'advice').length, error: sorted.filter(f => f.level === 'error').length };
   return {
     code: summary.error ? 1 : 0,

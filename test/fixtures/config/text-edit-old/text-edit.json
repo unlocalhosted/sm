@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "text-edit",
+  "binding": { "file": "text-edit.js", "owner": "TextEditor", "flags": ["#edit"] },
+  "initial": "idle",
+  "cancel": ["cancel", "unmount"],
+  "states": {
+    "idle":      { "is": { "#edit": null },  "on": { "start": "resolving" }, "ignores": ["cancel", "unmount"] },
+    "resolving": { "is": { "#edit": null },  "flight": "resolve", "on": { "edit": "editing", "refused": "idle", "gone": "idle" }, "ignores": ["cancel"] },
+    "editing":   { "is": { "#edit": "set" }, "on": { "save": "saving", "cancel": "idle", "unmount": "idle" } },
+    "saving":    { "is": { "#edit": "set" }, "flight": "write", "on": { "saved": "idle", "failed": "error" } },
+    "error":     { "is": { "#edit": "set" }, "on": { "expired": "idle" } }
+  },
+  "flights": { "resolve": { "ifLeft": "drop" }, "write": { "ifLeft": "handOff" } }
+}

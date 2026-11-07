@@ -52,8 +52,13 @@ export function loadConfig(root) {
   const include = Array.isArray(raw.include) ? raw.include.map(String) : [];
   const exclude = Array.isArray(raw.exclude) ? raw.exclude.map(String) : [];
   if (!include.length) throw new UsageError('no-config', '.state/config.json has no `include` patterns.');
-  return { include, exclude };
+  // Spec 13.1: where tables may live. Absent means `both`; anything else is a config error for every command.
+  const mode = raw.mode === undefined ? 'both' : raw.mode;
+  if (!MODES.includes(mode)) throw new UsageError('bad-config', `\`mode\` is ${JSON.stringify(mode)}; it is one of \`in-file\`, \`config\`, \`both\`.`);
+  return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode) };
 }
+
+export const MODES = ['in-file', 'config', 'both'];
 
 /** @param {string} path */
 export function slashes(path) {

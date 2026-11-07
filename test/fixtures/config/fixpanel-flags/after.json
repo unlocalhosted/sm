@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "fix-panel-flags",
+  "binding": { "file": "fixpanel.js", "owner": "FixPanel", "flags": ["#on", "#holding", "#keeping", "#writing", "#undoing", "#done"] },
+  "initial": "closed",
+  "cancel": ["escape", "close"],
+  "states": {
+    "closed":  { "is": { "#on": false, "#holding": false, "#keeping": false, "#writing": false, "#undoing": false, "#done": false },
+                 "on": { "open": "resting" }, "ignores": ["escape", "close"] },
+    "resting": { "is": { "#on": true,  "#holding": false, "#keeping": false, "#writing": false, "#undoing": false, "#done": false },
+                 "on": { "hold": "holding", "undo": "undoing", "close": "closed" }, "ignores": ["escape"] },
+    "holding": { "is": { "#on": true,  "#holding": true,  "#keeping": false, "#writing": false, "#undoing": false, "#done": false },
+                 "on": { "take": "writing", "keep": "keeping", "release": "resting", "escape": "resting", "close": "closed" } },
+    "keeping": { "is": { "#on": true,  "#holding": true,  "#keeping": true,  "#writing": false, "#undoing": false, "#done": false },
+                 "on": { "take": "writing", "release": "resting", "escape": "holding", "close": "closed" } },
+    "writing": { "is": { "#on": true,  "#holding": true,  "#keeping": false, "#writing": true,  "#undoing": false, "#done": false },
+                 "flight": "write", "on": { "landed": "resting", "celebrated": "done", "close": "closed" }, "ignores": ["escape"] },
+    "undoing": { "is": { "#on": true,  "#holding": false, "#keeping": false, "#writing": false, "#undoing": true,  "#done": false },
+                 "flight": "undo", "on": { "landed": "resting", "close": "closed" }, "ignores": ["escape"] },
+    "done":    { "is": { "#on": true,  "#holding": false, "#keeping": false, "#writing": false, "#undoing": false, "#done": true },
+                 "on": { "fold": "resting", "close": "closed" }, "ignores": ["escape"] }
+  },
+  "flights": { "write": { "ifLeft": "handOff" }, "undo": { "ifLeft": "drop" } }
+}

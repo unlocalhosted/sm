@@ -93,18 +93,29 @@ export function git(root, args) {
  * @param {(file: string, text: string) => Promise<{ machines: import('./cache.mjs').Slim[] }>} o.analyze
  */
 export async function diffMachines({ root, ref, files, included, working, analyze }) {
+  const { isSidecar, readSidecar } = await import('./sidecar.mjs');
   const listed = git(root, ['ls-tree', '-r', '--name-only', ref]).split('\n').filter(Boolean);
-  const atRef = listed.filter(f => included(f) && (!files.length || files.includes(f))).sort(cmp);
+  const atRef = listed.filter(f => (included(f) || isSidecar(f)) && (!files.length || files.includes(f))).sort(cmp);
   /** @type {Map<string, Canonical>} */
   const before = new Map();
   for (const file of atRef) {
     const text = git(root, ['show', `${ref}:${file}`]);
+    if (isSidecar(file)) {
+      // A sidecar's table stands on its own (spec 13.6): read it as at the ref, binding aside.
+      const m = await readSidecar(file, text);
+      if (m.canonical && !before.has(m.id)) before.set(m.id, m.canonical);
+      continue;
+    }
     if (!text.includes('@machine')) continue;
-    for (const m of (await analyze(`${file}`, text)).machines) if (m.canonical && !before.has(m.id)) before.set(m.id, m.canonical);
+    for (const m of (await analyze(`${file}`, text)).machines) if (m.canonical && m.form === 'file' && !before.has(m.id)) before.set(m.id, m.canonical);
   }
   /** @type {Map<string, Canonical>} */
   const after = new Map();
-  for (const m of await working()) if (m.canonical && (!files.length || files.includes(m.file)) && !after.has(m.id)) after.set(m.id, m.canonical);
+  for (const m of await working()) {
+    if (!m.canonical || after.has(m.id)) continue;
+    if (files.length && !files.includes(m.file) && !(m.code && files.includes(m.code))) continue;
+    after.set(m.id, m.canonical);
+  }
   const ids = [...new Set([...before.keys(), ...after.keys()])].sort(cmp);
   const out = [];
   for (const id of ids) {

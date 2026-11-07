@@ -16,8 +16,12 @@ import { walk, unwrap, isFunction, keyName, thisMember, isStringLiteral } from '
  * }} Ctx
  */
 
-/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine} m */
-export function lintFindings(file, parsed, m) {
+/**
+ * The lint findings of one bound machine. In-file machines (spec 3): every rule. Config-bound machines (spec 13.3): flight-check
+ * when a token is bound, timer-handle, and the write-site or flag rules of 13.4/13.5 in place of single-writer and the send rules.
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine} m
+ */
+export async function lintFindings(file, parsed, m) {
   const t = /** @type {import('./machine.mjs').Table} */ (m.table);
   const owner = /** @type {Owner} */ (m.owner);
   const events = new Set();
@@ -25,9 +29,13 @@ export function lintFindings(file, parsed, m) {
   /** @type {Ctx} */
   const ctx = {
     file, lines: parsed.lines, m, owner, isClass: owner.kind === 'class', isTs: /\.(ts|tsx|mts|cts)$/.test(file),
-    field: t.field, token: t.token, send: t.send, initial: t.initial, name: m.name, events: [...events].sort(cmp), writers: new Map(),
+    field: t.field ?? '', token: t.token ?? '', send: t.send ?? '\0', initial: t.initial, name: m.name, events: [...events].sort(cmp), writers: new Map(),
   };
   ctx.writers = writingMethods(ctx);
+  if (m.form === 'config') {
+    const { configFindings } = await import('./writes.mjs');
+    return [...(m.tokenOk ? flightCheck(ctx) : []), ...timerHandle(ctx), ...configFindings(file, parsed, m)];
+  }
   return [...singleWriter(ctx), ...sendRules(ctx), ...sendCalls(ctx), ...flightCheck(ctx), ...timerHandle(ctx)];
 }
 
@@ -38,8 +46,8 @@ function report(ctx, node, rule, scope, detail, message, fix) {
   return finding({ rule, file: ctx.file, lines: ctx.lines, node, machine: ctx.m.id, scope, detail, message, fix });
 }
 
-/** The nearest function in which `this` is not the owner's (class owners only). @param {Ctx} ctx @param {Node} node @param {Node[]} parents */
-function rebinds(ctx, node, parents) {
+/** The nearest function in which `this` is not the owner's (class owners only). @param {{ isClass: boolean, owner: { node: Node } }} ctx @param {Node} node @param {Node[]} parents */
+export function rebinds(ctx, node, parents) {
   if (!ctx.isClass) return false;
   const parent = parents[parents.length - 1];
   if (node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration') return parent?.type !== 'MethodDefinition';
@@ -48,7 +56,7 @@ function rebinds(ctx, node, parents) {
 }
 
 /** Names declared by a function (parameters and declarations inside it), for module-owner shadowing. @param {Node} fn */
-function declared(fn) {
+export function declared(fn) {
   const names = new Set();
   const collect = (/** @type {Node} */ pattern) => {
     if (!pattern) return;
@@ -420,7 +428,8 @@ function timerHandle(ctx) {
     const timer = /** @type {string} */ (timerName(call));
     const scope = scopeOf(ctx, parents);
     const method = scope.includes('.') ? scope.slice(scope.indexOf('.') + 1).replace(/^#/, '') : 'own';
-    const handle = ctx.isClass ? (ctx.field.startsWith('#') ? `this.#${method}Timer` : `this.${method}Timer`) : `${method}Timer`;
+    const spelling = ctx.field || ctx.m.table?.flags[0] || '';   // the flag form has no field; its flags say how the owner spells fields
+    const handle = ctx.isClass ? (spelling.startsWith('#') ? `this.#${method}Timer` : `this.${method}Timer`) : `${method}Timer`;
     out.push(report(ctx, call, 'sm/timer-handle', scope, timer, `The ${timer} handle is dropped; it can fire after this owner moved on.`,
       `Store it: \`${handle} = ${timer}(…)\`, and \`${CLEARS[/** @type {'setTimeout'} */ (timer)]}(${handle})\` on the exit path and before starting it again.`));
   };

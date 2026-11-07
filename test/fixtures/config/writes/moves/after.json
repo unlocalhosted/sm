@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "fix-panel",
+  "binding": { "file": "fixpanel.js", "owner": "FixPanel", "field": "#phase", "token": "#flight" },
+  "initial": "closed",
+  "cancel": ["close"],
+  "states": {
+    "closed":  { "on": { "open": "resting" }, "ignores": ["close"] },
+    "resting": { "on": { "hold": "holding", "close": "closed" } },
+    "holding": { "on": { "take": "writing", "release": "resting", "close": "closed" } },
+    "writing": { "flight": "write", "on": { "landed": "resting", "close": "closed" } }
+  },
+  "flights": { "write": { "ifLeft": "drop" } }
+}

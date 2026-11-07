@@ -995,6 +995,281 @@ Kept apart so nothing above depends on it.
 - **MCP wrapper**: `tools/sm/mcp.mjs`, one tool per command, no logic of its own.
 - **Human view** of the log (layer 7).
 
+## 13. Config-bound machines
+
+Owner's words (2026-11-07): "is there no way to achieve the same without changing like code file, config file is fine".
+Sections 1 to 3 require a `/** @machine */` literal in the owner's file and `#send` as the only writer: the table is in
+the code, and the code is shaped around it. This section adds a second place for the table, a **sidecar** under
+`.state/machines/`, and a second way to check the code against it that asks for **no edit to the code**: the writes
+the code already makes are checked where they are. The in-file form (sections 1 to 3) is unchanged and exact; a
+project may use either form, or both, as 13.1 says.
+
+Words: a **config-bound** machine is one declared in a sidecar; an **in-file** machine is one declared as section 1
+says. `form` is `config` or `file`. The **code file** of a config-bound machine is `binding.file`; its **table file**
+is the sidecar.
+
+### 13.1 Mode
+
+`.state/config.json` gains `"mode"`: `"in-file"`, `"config"` or `"both"`. Absent means `both`. Any other value is the
+usage error `bad-config` (exit 2) for every command: `` `mode` is `<value>`; it is one of `in-file`, `config`, `both`. ``
+
+| mode | tables are read from | a sidecar in `.state/machines/` | a `@machine` literal in code | fixes may ask for |
+|---|---|---|---|---|
+| `in-file` | code only (section 1); today's behaviour | `sm/machine-mode` (error, below); not read | as section 1 | `#send`, a literal, a token field |
+| `config` | sidecars only | as 13.2 | `sm/machine-mode` (error); not bound, not listed, no lint | the sidecar, a guard, a handler; never `#send` or a literal |
+| `both` | either, per machine | as 13.2 | as section 1 | both; `sm/mode-flags` names both ways |
+
+`sm/machine-mode` (error, blocking) at line 1 of the sidecar (`in-file` mode): `` `<sidecar>` is not read: `mode` is `in-file`. `` fix: `` Set `mode` to `config` or `both` in .state/config.json, or remove the file. `` At the tagged statement
+(`config` mode): `` Machine `<id>` is declared in code, but `mode` is `config`. `` fix: `` Move the table to `.state/machines/<id>.json` with a `binding`, or set `mode` to `both`. `` Key scope `machine:<id>`.
+
+One id, one declaration: an id declared in a sidecar and in a literal (`both` mode) is `sm/machine-id-duplicate` on
+both, with the other's path in the message (`` Machine id `<id>` is also declared in .state/machines/<id>.json. ``), and
+both leave `list.machines` until one goes, as build note 3 says for two literals. Whole-repo runs only.
+
+### 13.2 The sidecar
+
+`.state/machines/<id>.json`, one machine per file, named after its `id`. JSON, read by parsing (never evaluated; the
+same grammar as 1.2, with JSON's spelling). `.state/machines/` is read whole, sorted by name; nothing else under
+`.state/` is a machine.
+
+```json
+{
+  "schema": 1,
+  "id": "text-edit",
+  "binding": { "file": "overlay/src/text-edit.js", "owner": "TextEditor", "field": "#phase", "token": "#flight" },
+  "initial": "idle",
+  "cancel": ["cancel", "unmount"],
+  "states": {
+    "idle":      { "on": { "start": "resolving" }, "ignores": ["cancel", "unmount"] },
+    "resolving": { "flight": "resolve", "on": { "edit": "editing", "refused": "idle", "unmount": "idle" }, "ignores": ["cancel"] },
+    "editing":   { "on": { "save": "saving", "cancel": "idle", "unmount": "idle" } },
+    "saving":    { "flight": "write", "on": { "saved": "idle", "failed": "error", "unmount": "idle" }, "ignores": ["cancel"] },
+    "error":     { "on": { "dismiss": "idle", "unmount": "idle" }, "ignores": ["cancel"] }
+  },
+  "flights": { "resolve": { "ifLeft": "drop" }, "write": { "ifLeft": "handOff" } }
+}
+```
+
+Top level: `schema` (optional; when present, the number `1`), `id`, `binding`, `initial`, `states`, `cancel`, `flights`,
+with `id`, `initial`, `states`, `cancel`, `flights` exactly as 1.2 (required where 1.2 requires them). `owner`, `field`,
+`token` and `send` do not appear at the top level: the first three live in `binding`, and there is no `send` (the code
+has none; 13.4 checks the writes instead).
+
+`binding` (required):
+
+| key | required | meaning |
+|---|---|---|
+| `file` | yes | the code file, repo-relative with `/`, inside `include` |
+| `owner` | yes | as 1.2's `owner`: a top-level class in that file, or `'module'` |
+| `field` | one of `field`, `flags` | as 1.2's `field`: the one field that holds the phase as a string. **Field form**, 13.4 |
+| `flags` | one of `field`, `flags` | a non-empty array of field names (same shape as `field`) whose values together encode the state. **Flag form**, 13.5 |
+| `token` | no | as 1.2's `token`. No default: a config-bound machine without `token` has no flight checking (13.3) |
+
+In the flag form every state carries `is`: an object with one entry per flag, in any order, whose value is `true`,
+`false`, `null` or the string `"set"` (not null). A flag is **boolean** when every state gives it `true`/`false`, and
+**nullable** when every state gives it `null`/`"set"`; a flag given both kinds is an error. Two states may share a
+combination: the flags are a projection of the state, and the oracle says only what that projection can say (13.5).
+`is` is not allowed in the field form.
+
+Everything else about the table (semantics 1.3, naming 1.4, canonical JSON 1.6, graph checks 4) is the same. The
+canonical JSON (1.6) gains `form` (`file`/`config`), `flags` (sorted; `[]` in the field form) and, per state, `is`
+(`null` in the field form; the flag values with keys sorted, in the flag form); `field` is `null` in the flag form,
+`send` and `token` are `null` when the form has none. The hash covers it all.
+
+### 13.3 Sidecar errors
+
+Positions are inside the sidecar: `file` is the sidecar's path, `line`/`column` the offending key or value. Key scope
+is `machine:<id>` (`machine:<file name>` while `id` cannot be read). Table errors (first grade, build note 2) make the
+machine invalid; binding errors (second grade) leave the table answerable and switch 13.4/13.5 off for that machine.
+
+| rule | when | message | fix |
+|---|---|---|---|
+| `sm/parse` | the file is not JSON | the parser's first message | `` Fix the JSON; nothing in this file was checked. `` |
+| every table rule of 1.5 | as 1.5 | as 1.5 | as 1.5, with the sidecar as the place to edit |
+| `sm/machine-key-missing` | `binding`, `binding.file` or `binding.owner` absent, or neither `field` nor `flags` | `` Machine <id> is missing `binding.<key>`. `` (`binding` itself: `` …missing `binding`. ``) | `` Add `binding.<key>`: <meaning from 13.2>. `` |
+| `sm/machine-key-unknown` | a key not listed in 13.2, at any level (`owner`, `field`, `send` at the top level included) | as 1.5 | as 1.5 |
+| `sm/machine-id-file` | `id` is not the file's name | `` `.state/machines/<name>.json` declares id `<id>`; a sidecar is named after its id. `` | `` Rename the file to `<id>.json`, or set `id` to `<name>`. `` |
+| `sm/machine-binding-shape` | `binding` has both `field` and `flags`; `flags` is empty; `is` in the field form; a state without `is` in the flag form; `is` naming a flag not in `flags`, or missing one; an `is` value other than `true`/`false`/`null`/`"set"`; a flag boolean in one state and nullable in another; `schema` other than `1` | one sentence naming the key: `` `binding` names both `field` and `flags`; a machine has one. `` / `` `binding.flags` is empty. `` / `` `<state>.is` is for the flag form; this machine binds `field`. `` / `` `<state>` has no `is`; in the flag form every state says what each flag is. `` / `` `<state>.is` names `<flag>`, which is not in `binding.flags`. `` / `` `<state>.is` does not say what `<flag>` is. `` / `` `<state>.is.<flag>` is <kind>; a flag is `true`, `false`, `null` or `"set"`. `` / `` `<flag>` is boolean in `<state>` and nullable in `<other>`. `` / `` `schema` is <value>; this sidecar format is schema 1. `` | the one edit that resolves it |
+| `sm/machine-file-missing` (binding) | `binding.file` is not a file under the repo root, or is outside `include` | `` `binding.file` `<file>` <does not exist / is outside `include`>. `` | `` Point `binding.file` at the owner's file (repo-relative), or add it to `include` in .state/config.json. `` |
+| `sm/machine-owner-missing` (binding) | as 1.5, read in the code file | `` Owner `<owner>` is not declared in <code file>. `` | `` Fix `binding.owner` in <sidecar>, or `binding.file`. `` |
+| `sm/machine-owner-duplicate` (binding) | the owner already has a machine (in-file or another sidecar) | as 1.5 | `` One machine per owner. Remove one declaration, or split the owner. `` |
+| `sm/machine-field-missing` (binding) | the owner declares no field named `binding.field`, `binding.token`, or a flag | `` `<owner>` has no field `<name>`. `` | `` Fix `binding.<field / token / flags>` in <sidecar>: it names a field the owner declares. `` |
+| `sm/machine-token-missing` (**advice**) | the owner has `await`/`.then` and `binding` has no `token` | `` `<owner>` has async work but no flight token. `` | `` Name the field a result compares itself to in `binding.token` (or add one to the owner); until then nothing checks a result that lands late. `` |
+
+`token-missing` is advice here, not an error as in 1.5: the point of the form is to check code that was not written
+for the oracle, and such code often has no token. What it costs is said in the fix. When `token` is bound and
+present, `sm/flight-check` (3.3) runs on the code file exactly as for in-file machines, with the bound token. 3.6
+(`timer-handle`) runs for every bound owner. 3.1, 3.2 and 3.8 (`single-writer`, `send-literal`/`known-event`,
+`send-shape`/`send-missing`) do not run for config-bound machines: there is no `send`. 13.4 and 13.5 take their place.
+
+### 13.4 Write-site checking (field form)
+
+The code may assign the phase wherever it likes. Every assignment is a transition the table must know. What the
+oracle reads at each write: the **target** (the assigned value) and the **source** (the state the code is in when it
+writes), both from syntax alone. Never a guess: a source the syntax does not pin down is reported as unknown, as
+advice.
+
+**Applies to**: the bound owner (class or module, 2.1) of a valid, bound config-bound machine in the field form; every
+function lexically inside it (`function` expressions in a class owner are skipped: `this` is another object, as 3.1;
+module owners: every function, minus shadowed names, as 2.5).
+
+**A write** is an `AssignmentExpression` with operator `=` whose target is `this.<field>` (module: `<field>`). The
+field's declaration initializer is also checked (against `initial`). Compound assignment (`+=`), `UpdateExpression`,
+destructuring targets and aliases (`const self = this`) are not reads of the phase the oracle makes: the first two are
+`sm/target-unknown`; the last two are not matched.
+
+**Target**: a string literal, or a conditional whose arms are (recursively) string literals, gives the targets (one
+per arm, as 3.2's `send-literal`). Anything else is unknown.
+
+**Source**: a set of states, or unknown, computed by walking each function body in order with a knowledge value
+*K: field → set of states, or unknown*. K starts unknown at the top of every function (a callback runs later; the
+caller's guards are not its own). Then:
+
+- A **phase test** is `this.<field> === '<s>'` (either side) with `<s>` a string literal, or the same with `!==`. The
+  knowledge a test gives when it is **true** and when it is **false**: `=== 's'` true → `{s}`, false → unknown;
+  `!== 's'` true → unknown, false → `{s}`; `!x` swaps the two; `a && b` true → both (intersection), false →
+  whichever is known of the two when both are, else unknown (union); `a || b` true → union of the two when both are
+  known, false → intersection (both). Any other expression, and any test containing an `await`, gives unknown both
+  ways. Unknown intersected with a set is the set; unknown in a union makes it unknown.
+- `if (t) A else B`: A runs under K ∩ true(t), B (or the fall-through when there is no `else`) under K ∩ false(t);
+  after the `if`, K is the union over the branches that do not **stop** (end in `return`, `throw`, `break` or
+  `continue`, directly or as the last statement of their block). So `if (this.#p !== 'x') return;` leaves K = `{x}` for
+  the rest of the block; `if (this.#p === 'x') { … }` holds `{x}` inside the block and gives nothing after it; an
+  `else` of `=== 'x'` knows nothing.
+- `switch (this.<field>)`: a `case '<s>':` clause runs under `{s}` together with the labels of the empty clauses just
+  before it; a clause reached by falling through from a clause that does not stop, and a `default:`, run under
+  unknown. Any other discriminant: every clause runs under K.
+- `cond ? a : b` as the written value: arm `a` is written under K ∩ true(cond), `b` under K ∩ false(cond).
+- **A write sets K**: after `this.<field> = 'x'`, K = `{x}` (a conditional: the union of its arms); after a write
+  whose target is unknown, K = unknown.
+- **An await resets K**: after an `AwaitExpression` or the head of `for await` in this function body, K = unknown
+  until the next test or write. A guard checked before an await says nothing about the state after it: the state
+  can change while the function is suspended (3.3's reason). A `.then`/`.catch`/`.finally` callback is its own
+  function and starts unknown.
+- **A call that may write resets K**: a call of `this.<m>()` (module: `<m>()`) where `<m>` is a method whose own body
+  assigns the field (the writing-method set of 3.3, computed for the field alone) sets K = unknown. Other calls do
+  not: the oracle does not follow calls, and says so here as a limit (a call that writes the phase through two
+  methods is not seen).
+- Loops: the body of `while (t)`/`for (…; t; …)` runs under true(t) when the body contains a write, an await or a
+  writing call (an iteration starts where the last one left off), else under K ∩ true(t); the body of `do`,
+  `for…of`, `for…in` and `for (;;)` runs under unknown when it contains such an effect, else under K. After any loop,
+  `switch` or `try` statement that contains an effect, K = unknown; otherwise K passes through. A `catch` or
+  `finally` body starts unknown when its `try` block contains an effect, else under K (an exception can come from
+  anywhere after an await).
+- A write nested inside a larger expression (an argument, a condition) is checked under K as it stands at the start
+  of its statement, and K is unknown after that statement.
+
+**Rules** (fix texts name the sidecar or the guard; never `#send`, never a literal in code):
+
+| rule | level | when | message | fix |
+|---|---|---|---|---|
+| `sm/write-state` | error | a target is not a state | `` `<field>` is set to `'<x>'`, which is not a state of `<id>` (states: <sorted list>). `` | `` Add `<x>` to `states` in <sidecar>, or set one of <list>. `` |
+| `sm/write-initial` | error | the declaration initializer is a string literal other than `initial` | `` `<field>` starts as `'<x>'`, but `<id>` starts in `<initial>`. `` | `` Set `initial` to `<x>` in <sidecar>, or initialize the field with `'<initial>'`. `` |
+| `sm/write-transition` | error | the source is a known set and a state `<s>` in it has no event in `on` whose target is the written state `<x>` | `` `<field>` goes from `<s>` to `<x>`, but no event of `<s>` leads there. `` | `` Add an event to `<s>.on` that points at `<x>` in <sidecar>, or guard this write with the state it belongs to. `` |
+| `sm/source-unknown` | advice | the target is a state and the source is unknown | `` `<field>` is set to `'<x>'` with no guard that says which state it leaves. `` | `` Wrap the write in `if (this.<field> === '<from>')`, or make an earlier `if (this.<field> !== '<from>') return;` the last thing before it (no await between), so the transition can be checked. `` |
+| `sm/target-unknown` | advice | the assigned value is not a string literal (or conditional of literals), or the operator is not `=`, or an update; the initializer is not a string literal | `` `<field>` is set to something that is not a state name the oracle can read. `` | `` Assign a string literal state name, one per branch, so the write can be checked. `` |
+
+One `write-transition` per missing `(s, x)` pair, keyed `<rule>|<file>|<Owner.method>|<s>-><x>|<n>`; `write-state`
+and the advice rules are keyed by `<x>` (or empty when there is no literal). The source is never widened to make a
+pair pass and never narrowed to make one fail: `{a, b} → x` needs both `a.on` and `b.on` to reach `x`.
+
+**Fail** (a cut of the fix panel's old `MOVES`/`#to` shape, written with the field form; the table declares
+`resting.on.hold → holding` and `holding.on.release → resting` only):
+
+```js
+hold(g) {
+  if (this.#phase !== 'resting') return;
+  this.#held = g;
+  this.#phase = 'holding';                 // from {resting}: resting → holding is in the table; clean
+}
+async take() {
+  if (this.#phase !== 'holding') return;
+  this.#phase = 'writing';                 // sm/write-transition: holding → writing is not in the table (writing is a state)
+  await this.#host.applyAll(this.#held);
+  this.#phase = 'resting';                 // sm/source-unknown (advice): the guard was before the await
+}
+close() { this.#phase = 'closd'; }         // sm/write-state: 'closd' is not a state
+```
+
+**Pass**: `take` after the table says `holding: { on: { take: 'writing' } }` and the code re-reads the phase after the
+await (`if (this.#phase !== 'writing') return; this.#phase = 'resting'` with `writing.on.landed → resting`): the
+source is `{writing}` again, from the guard after the await.
+
+**What this form checks that `#send` checked, and what it does not**: every literal target is a state (as
+`known-event` did for events); every known transition is in the table (as the `#send` lookup did at runtime); what
+`#send` guaranteed by construction, that an unguarded write cannot happen, is here advice (`source-unknown`): the
+code is not required to change, so the oracle names the places it cannot see rather than failing them.
+
+### 13.5 Flag-combination form (advice only)
+
+For owners whose state is a set of booleans (3.7's `mode-flags`, overlay #1 before `190efd1`) or nullable fields (the
+old words editor's `#edit`), with no phase field to bind. `binding.flags` names the fields; each state's `is` names
+the combination it is. **Every rule here is advice**: the flags are a projection, and an unknown flag makes any
+combination possible, so nothing here can be exact enough to block.
+
+**Rule `sm/flags-combination`** (advice). The same walk as 13.4, with one knowledge value per flag (*K: flag → set of
+values, or unknown*); a flag's domain is `{true, false}` (boolean) or `{null, set}` (nullable), as the table declares
+it (13.2). Tests: `this.<flag>` as a condition is true → `{true}`/`{set}`, false → `{false}`/`{null}`; `=== null` /
+`!== null` / `=== true` / `=== false` and their `!==` mirrors give the single value or its complement in the two-value
+domain; `!`, `&&`, `||` as 13.4. Writes: `this.<flag> = true|false` sets `{true}`/`{false}`; `= null`/`= undefined`
+sets `{null}`; an object, array, `new`, function, template or string/number literal sets `{set}`; any other value
+(an identifier, a call, a member) makes the flag unknown. Awaits, writing calls, loops and `try` as 13.4.
+
+A **write group** is a maximal run of consecutive statements in one block each of which is an assignment (or a
+sequence of assignments) to flags. After the group, K is compared with every state's `is`: a state **fits** when, for
+every flag K knows, the state's value for it is in K's set. When no state fits, one finding at the group's first
+statement (span: first to last):
+
+`` After this write the flags are <flag = value, …>, a combination no state of `<id>` has. `` fix: `` Add the state this combination is to `states` in <sidecar> (with its `is`), or set the flag this write forgot. `` Key `sm/flags-combination|<file>|<Owner.method>|<flags written, sorted, comma-joined>|<n>`.
+
+Also, once per machine, the declaration initializers: the flags' initial values (read as writes are) are compared with
+`initial`'s `is`; when `initial` does not fit, the same rule at the first flag's initializer: `` The fields start as <flag = value, …>, which is not `<initial>`'s combination. ``
+
+**Fail** (the six-flags cut of overlay #1, `test/fixtures/mode-flags/fixpanel-six-flags/before.js`, with a sidecar whose
+states are `closed resting holding keeping writing undoing` and no `done`): `celebrate() { this.#done = true; this.#holding = false; … }` → `` After this write the flags are `#done = true`, `#holding = false`, a combination no state of `fix-panel-flags` has. `` **Pass**: the sidecar gains `done: { is: { "#on": true, "#holding": false, "#done": true, … } }`.
+
+Limits, stated: a flag written through a local or a parameter (`this.#on = on`) is unknown, so a group that only
+writes such values never reports; the group is judged at its end, so a transient combination inside it is not
+reported; flags written in two different methods are two groups and are never combined; what another method did to
+a flag before this one ran is unknown unless a test in this function re-reads it.
+
+### 13.6 Everything else works the same
+
+- **Queries**: `list`, `show`, `on`, `paths`, `gaps` answer for config-bound machines exactly as for in-file ones.
+  `list`/`show` entries carry `form`, `code` (the code file) and, as before, `file`/`line`: for a config-bound machine
+  `file` is the sidecar and `line` the line of its `id`; for an in-file machine `code` equals `file`. Graph findings
+  (section 4) are reported in the sidecar, at the state's key.
+- **`check`**: a whole-repo `check` covers every sidecar; `check <code file>` covers that file and the sidecars bound
+  to it (their findings come too: a table error explains why a lint did not run); `check .state/machines/<id>.json`
+  is a legal target (not in `include`, yet never `skipped`) that covers the sidecar and the code file it binds.
+  `--hook` with a sidecar `file_path` behaves the same, so an agent editing a table gets the answer. The `files` list
+  names what was asked for. Findings in a sidecar have the sidecar as `file`, so the baseline and the log work by the
+  same keys; a `check` of a code file covers its sidecars for alignment (6.1).
+- **`diff <ref>`**: sidecars at the ref (`git show <ref>:.state/machines/<id>.json`) are compared with the working
+  tree's; `files…` may name sidecars or code files. A sidecar with table errors at either side counts as absent there,
+  as build note 28 says for literals.
+- **Cache** (7.3): a code file's entry is keyed by its contents **and** the texts of the sidecars bound to it and the
+  mode, so editing a table misses the cache for its code file and nothing stale is served. The index maps an id to
+  its code file; the fast path (`show`/`on`/`paths`) reads the sidecars (a handful of small files) and the one code file.
+- **Baseline, log, keys**: unchanged. `machine-changed` lines name the sidecar for config-bound machines.
+- **`sm/mode-flags`** (3.7) names the sidecar as the way out: in `config` mode its fix is `` Declare the states those
+  flags encode in `.state/machines/<kebab-cased class>.json` with `binding.flags` (13.5), or bind one phase field there (13.4); the code need not change. ``; in `both` mode 3.7's fix is followed by `` Or declare it in `.state/machines/<kebab-cased class>.json` with no code change. ``; in `in-file` mode it is 3.7's text alone.
+- **Determinism**: sidecars are read in sorted order; every answer keeps 5.3.
+
+### 13.7 Tests (added to section 9)
+
+`test/config.test.mjs`, fixtures under `test/fixtures/config/`. Each case is the real CLI on a temp root with a
+`.state/machines/` directory:
+
+| what | fixture | source |
+|---|---|---|
+| sidecar errors: every row of 13.3 | `config/sidecar/<rule>/` (one sidecar + a code file each) | constructed |
+| `mode`: `in-file` refuses a sidecar, `config` refuses a literal and never says `#send`, `both` takes either, an id in both is `id-duplicate`, an unknown mode is `bad-config` | `config/mode/` | constructed |
+| write-site: `write-state`, `write-initial`, `write-transition`, `source-unknown`, `target-unknown`; guards: `===` block, `!==` early return, `switch`, `&&`/`||` chains, after an await, a writing call; module owner | `config/writes/<name>/before.js` + sidecar, `after.js` | the fix panel's `MOVES`/`#to` shape (`190efd1`), the clean-up's `stop()`/`#read` (overlay #2), constructed |
+| the old words editor, unedited, with a sidecar | `config/text-edit-old/text-edit.js` (cut of `190efd1^:overlay/src/text-edit.js`) + `.state/machines/text-edit.json` | overlay #3 |
+| the old fix panel's flags, flag form | `config/fixpanel-flags/` (the six-flags cut) + two sidecars (without and with `done`) | overlay #1 |
+| queries, `gaps`, `diff`, `--hook`, baseline on a config-bound machine; `--no-cache` byte-identical; editing the sidecar misses the cache | the text-edit sidecar root | |
+
 ## Build notes (layers 1 and 2, 2026-11-07)
 
 Choices made where the spec was ambiguous or met real code. Each keeps the spec's intent; none is silent.
@@ -1180,3 +1455,52 @@ baseline). Tests: `test/loop.test.mjs`, which pipes PostToolUse JSON into the re
     `listener-pair` 7 (craft-record 2, elementcard 2, gravity 1, history 2), `pointer-pair` 1 (scrub). plumb had no
     `CLAUDE.md`; one was created holding 8.3's State section alone.
 37. **Not proven here**: one real edit in a live Claude Code session (the owner's to try); the CI step on GitHub.
+
+## Build notes (layer 6: config-bound machines, 2026-11-07)
+
+Section 13 built: `src/sidecar.mjs` (the sidecar reader), `src/writes.mjs` (13.4 and 13.5), `src/collect.mjs` (one pass over
+code files with their sidecars, shared by `check` and the queries); `machine.mjs` reads both forms through one `readTable`.
+Tests: `test/config.test.mjs` (36), fixtures under `test/fixtures/config/`.
+
+38. **A sidecar is read twice, on purpose.** `JSON.parse` first, so anything JSON refuses (a comment, a trailing comma, a
+    single quote) is `sm/parse` even though oxc would accept it; then oxc on `(` + text + `)` for positions, every node's
+    offsets shifted back by one. The same `readTable` then reads the literal; the only differences are the key lists
+    (`binding` and `schema` in, `owner`/`field`/`token`/`send` out, `is` per state) and the fix texts, which name the
+    sidecar.
+39. **The token advice sits at the `binding` key**, not at `owner`, and `tokenOk` (bound and declared) gates `flight-check`
+    alone; a missing token never switches the write rules off.
+40. **Knowledge** is a map from variable to a set of values; an absent variable is unknown. Meet (both hold) intersects,
+    and an empty intersection is dead code, which knows nothing, so the variable is dropped rather than kept empty; join
+    (either holds) unions and drops a variable unknown on either side. In the flag form `== null` / `!= null` count like
+    the strict forms and the identifier `undefined` reads as `null`, because that is how such code is written; the field
+    form takes `===`/`!==` with a string literal only.
+41. **Where knowledge is given up**: after a `switch`, a loop or a `try` that contains an effect (a write to the variable,
+    an await, a call of a method that writes it) K is unknown; `break` and `continue` end a clause or body like `return`
+    does; the `else` of `=== 's'` and the body of `!== 's'` know nothing (no complements in the field form, by the spec's
+    "never guess"; the two-value flag domains are the exception, where the complement is the other value).
+42. **Flag groups** are judged once, at their end, and only when K knows at least one flag; a group whose values are all
+    non-literal is never judged. The key's detail is the written flags, sorted and comma-joined, so a group that grows by
+    one flag opens a new key (accepted: the group changed).
+43. **`list.invalid` holds error-level format findings only.** Build note 2 said "any format finding"; the config-bound
+    token note is advice (13.3) and must not make a sidecar read as invalid. `list`/`show` carry `form` and `code`; a
+    sidecar's `line` is its `id` key's line; `show.flags` is `[]` and `states[].is` is `null` outside the flag form.
+44. **Targets and the index.** The index maps an id to its *code* file (analysing it with its sidecars yields the
+    machine), so the fast path loads the sidecars (a few small files) and one code file. `check <sidecar>` resolves to
+    the code file it binds and the answer's `files` echoes the targets as named; a whole-repo `files` lists the sidecar
+    paths too (the bench's mirror copies them). A sidecar given as a target that does not exist is `skipped`.
+45. **Cache and hashes.** The cache key adds the mode and the texts of the bound sidecars; the package version is 0.2.0 so
+    every old entry misses. The canonical JSON of in-file machines gained `form`, `flags` and `is` (13.2), so every hash
+    moved: the first `check`/`list` after the upgrade logs one `machine-changed` line per machine, with the diff summary
+    empty of states and transitions (`table changed (<hash> → <hash>)` where the old entry is gone).
+46. **Corpus proof.** The real worktree (read only): `check --no-baseline --no-cache` → error 20, the same key set as
+    `.state/baseline.json`; with the baseline → 0, suppressed 20. A temporary copy with two sidecars (`blueprint`,
+    field form on `Blueprint.#state`; `api-batcher`, flag form on the module's `let batched`) binds both; it adds two real
+    `timer-handle` errors in `blueprint.js` (an owner with a machine now, so 3.6 applies to it), the token advice for
+    both, and `target-unknown` for `#set(state)` (a non-literal write). Timings (`npm run bench -- --root <copy>`, medians
+    of 20 after 2 warm-ups; the machine was under load average 16, and the Node start-up floor read 51.1 ms against 30.9
+    in build note 29): `sm on` 70.6; `sm check` fixture 67.3; corpus (259 files incl. 2 sidecars, 49,116 lines): `list`
+    126.9; `check src/session/engine.ts` 104.6 warm / 161.7 `--no-cache`; whole repo 1137.9 cold, 97.5 warm, 736.9
+    `--no-cache`. Under the 2 s budget; the `--no-cache` figure rose with the floor, not with the sidecars (two small
+    files).
+47. **Not proven here**: a live hook edit of a sidecar in a Claude Code session; sidecars for plumb's unconverted owners
+    (the two above were a bench artifact, not committed); a real-bug fixture for the flag form on a module owner.

@@ -3,11 +3,12 @@
 // `sm`: the state oracle's command line (spec section 5). All answers are sorted JSON on stdout.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { UsageError, BASELINE, findRoot, loadConfig, discover, withMachines, includeMatcher, relPath, readBaseline } from './config.mjs';
+import { UsageError, BASELINE, findRoot, loadConfig, discover, includeMatcher, relPath, readBaseline } from './config.mjs';
 import { sortFindings, cmp } from './findings.mjs';
 import { openCache, analyzeCached, readIndex, writeIndex, cachedTable, clearCache } from './cache.mjs';
 import { openLog, asked, machineChanged, flush } from './log.mjs';
 import { tableDiff, summarize } from './diff.mjs';
+import { collect, loadAll, filesWithMachines } from './collect.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
 const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline']);
@@ -45,30 +46,22 @@ function emit(value) {
 }
 
 /** @typedef {import('./cache.mjs').Slim} Slim */
-/** @typedef {{ root: string, config: { include: string[], exclude: string[] }, cache: import('./cache.mjs').Cache, log: import('./log.mjs').Log }} Env */
+/** @typedef {{ root: string, config: { include: string[], exclude: string[], mode: string }, cache: import('./cache.mjs').Cache, log: import('./log.mjs').Log }} Env */
 
 /**
- * Every machine in `include`, with the per-file findings (format, graph; lint too when a cached `check` served the file).
+ * Every machine in `include` and in `.state/machines/`, with the per-file findings (format, graph; lint too when a cached
+ * `check` served the file). `invalid` groups the format findings by the file they are in (a code file or a sidecar).
  * @param {Env} env
  */
 async function loadMachines(env) {
   const files = await discover(env.root, env.config);
-  /** @type {Slim[]} */
-  const machines = [];
+  const { codeMap, orphans } = await loadAll(env);
+  const { machines, findings, entries } = await collect(env, { files: filesWithMachines(env.root, files, codeMap), lint: false, codeMap, orphans });
   /** @type {Map<string, any[]>} */
   const invalid = new Map();
-  /** @type {any[]} */
-  const findings = [];
-  /** @type {Map<string, string | null>} */
-  const entries = new Map();
-  for (const { file, text } of withMachines(env.root, files)) {
-    const result = await analyzeCached(env.cache, file, text, false);
-    machines.push(...result.machines);
-    findings.push(...result.findings);
-    entries.set(file, result.entry);
-    const format = result.findings.filter(f => f.rule.startsWith('sm/machine-') || f.rule === 'sm/parse');
-    if (format.length) invalid.set(file, sortFindings(format));
-  }
+  // Error-level format findings only: a config-bound machine's advisory token note (13.3) does not make its sidecar invalid.
+  for (const f of findings) if ((f.rule.startsWith('sm/machine-') || f.rule === 'sm/parse') && f.level === 'error') invalid.set(f.file, [...(invalid.get(f.file) ?? []), f]);
+  for (const [file, list] of invalid) invalid.set(file, sortFindings(list));
   duplicateIds(machines, invalid);
   machines.sort((a, b) => cmp(a.id, b.id) || cmp(a.file, b.file) || a.line - b.line);
   return { machines, invalid, findings, entries };
@@ -105,15 +98,15 @@ export function updateIndex(env, machines, entries, whole) {
   const next = whole ? {} : { ...old };
   if (!whole) for (const [id, e] of Object.entries(old)) if (entries.has(e.file)) delete next[id];
   for (const m of [...machines].sort((a, b) => cmp(a.id, b.id))) {
-    if (!m.canonical || !m.hash) continue;
-    const entry = entries.get(m.file);
+    if (!m.canonical || !m.hash || !m.code) continue;
+    const entry = entries.get(m.code);   // the index names the code file: analysing it (with its sidecars) yields the machine
     if (!entry) continue;
     const was = old[m.id];
     if (was && was.hash !== m.hash) {
       const table = cachedTable(env.cache, was, m.id);
       machineChanged(env.log, m, table ? summarize(tableDiff(table, m.canonical)) : `table changed (${was.hash.slice(0, 8)} → ${m.hash.slice(0, 8)})`);
     }
-    next[m.id] = { entry, file: m.file, hash: m.hash };
+    next[m.id] = { entry, file: m.code, hash: m.hash };
   }
   writeIndex(env.cache, next);
 }
@@ -141,7 +134,8 @@ async function oneMachine(env, id) {
     const abs = join(env.root, hit.file);
     const included = await includeMatcher(env.config);
     if (included(hit.file) && statSync(abs, { throwIfNoEntry: false })?.isFile()) {
-      const result = await analyzeCached(env.cache, hit.file, readFileSync(abs, 'utf8'), false);
+      const { codeMap } = await loadAll(env);   // a handful of small files; the machine may be declared in one of them
+      const result = await analyzeCached(env.cache, hit.file, readFileSync(abs, 'utf8'), false, { mode: env.config.mode, sidecars: codeMap.get(hit.file) ?? [] });
       const m = result.machines.find(x => x.id === id && x.canonical);
       if (m) {
         updateIndex(env, result.machines, new Map([[hit.file, result.entry]]), false);
@@ -236,7 +230,7 @@ async function run(env, command, args, flags, cwd, argv) {
     updateIndex(env, machines, entries, true);
     emit({
       command, schema: 1,
-      machines: machines.filter(m => m.canonical).map(m => ({ ...summary(/** @type {any} */ (m.canonical)), file: m.file, line: m.line })),
+      machines: machines.filter(m => m.canonical).map(m => ({ ...summary(/** @type {any} */ (m.canonical)), code: m.code, file: m.file, form: m.form, line: m.line })),
       invalid: [...invalid].sort((a, b) => cmp(a[0], b[0])).map(([file, findings]) => ({ file, findings })),
     });
     return 0;
@@ -259,7 +253,7 @@ async function run(env, command, args, flags, cwd, argv) {
     }
     const m = await oneMachine(env, args[0]);
     const c = /** @type {import('./machine.mjs').Canonical} */ (m.canonical);
-    if (command === 'show') { emit({ command, machine: { ...c, file: m.file, line: m.line }, schema: 1 }); return 0; }
+    if (command === 'show') { emit({ command, machine: { ...c, code: m.code, file: m.file, line: m.line }, schema: 1 }); return 0; }
     if (!args[1]) throw new UsageError('unknown-state', `\`${command}\` needs a state. States: ${c.states.map(s => s.name).join(', ')}.`);
     requireState(c, args[1]);
     if (command === 'on') {

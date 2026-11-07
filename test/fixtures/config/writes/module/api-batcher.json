@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "api-batcher",
+  "binding": { "file": "api.js", "owner": "module", "field": "mode", "token": "run" },
+  "initial": "batched",
+  "states": {
+    "batched": { "on": { "refused": "direct" } },
+    "direct":  { "on": { "serverRestarted": "batched" } }
+  }
+}

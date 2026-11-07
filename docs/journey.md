@@ -1,0 +1,175 @@
+# Journey: the state oracle
+
+The story of this project as it happened, in plain words, for the owner to turn into posts and media. Every claim here is
+checked against a commit or a file; numbers name their source. Unfinished work is in **Open gaps** at the end.
+References behind each chapter: `docs/references.md`.
+
+Words: a **machine** is a table of states, events and transitions; the **oracle** (`sm`) is the command-line tool that
+reads such tables and checks code against them; a **finding** is one error or one piece of advice it reports, with a
+file, a line, a message and one fix; **plumb** is React Plumber, the app the oracle was built for.
+
+## 1. Two questions nobody had asked the code (2026-11-07)
+
+**The itch.** React Plumber's overlay had grown a dozen panels, editors and drags, each steering on booleans and string
+fields set from many places. Bugs came as interleavings: Esc during a write, a read landing after stop, a drag with no
+way out. The owner shared two prompts as the way in: *"find all of the implicit state machines in my app"* and *"find
+every invariant my app relies on but doesn't explicitly enforce"*.
+
+**How we found it.** A read-only audit of `overlay/src` and the engine produced `docs/state-machines/overlay.md` (27
+machines) and `docs/state-machines/engine.md` (21 machines) in plumb: 48 implicit machines, each with its states, its
+worst risk and a confidence mark. Row 1: the fix panel, about 12 states encoded in six booleans, "Esc while `#writing`
+leaves Blueprint; the write then finishes into a closed panel". Row 3: the words editor, "`saving`/`error` swallow every
+key (incl. Esc)". Row 16: the API batcher's `batched = false`, "a permanent latch after one non-OK batch". The second
+prompt produced the invariants documents (plumb commits `fcb6bee`, `d03077e`, `37e6744`).
+
+**The system behind it.** Agents write most of the code, and an agent reasons badly about state × event × async
+interleaving when the state is spread over flags. The bugs fell into six kinds (brief, "Problem"): impossible flag
+combinations, missing exits, late results, one fact in two places, leaked listeners and timers, untested interleavings.
+
+**Media hooks.** The two audit tables side by side; the "worst risk" column alone is a story.
+
+## 2. Five hand conversions, each with its proof
+
+**The itch.** Before building a tool, prove the shape by hand on the worst rows.
+
+**What we did.** On plumb's `explicit-machines` branch: `190efd1` "the fix panel is one machine; Esc mid-write leaves
+Blueprint and stays left"; `78bee38` "the words editor is one machine; no dead keys while the words are saved";
+`2d49db8` "clean-up runs one at a time; Esc during Apply's show writes nothing, Enter twice writes once"; `630d16f` "a
+reader answer counts only for the reading that asked"; `87fb314` "every drag has a way out; pointercancel puts it
+back". Each carries a browser test of the behaviour it names.
+
+**What we learned.** Three shapes recurred: one phase field written in one place; a token captured before an `await`
+and compared after it; a table of what each state does with Esc, close and unmount. The later spec (section 2) is these
+three, made exact. One dead end: `190efd1`'s `const mine = this.#phase === 'writing'` as the late-result guard; the spec
+rejects a phase comparison as a guard because a state can be left and re-entered while the work is out (spec 3.3,
+build note 16 records where the phase check is still right).
+
+## 3. What exists, and why none of it fit
+
+**How we found it.** `docs/research.md`: XState v5, pstack's `statechart` skill, Zag, ESLint's `require-atomic-updates`,
+typescript-eslint, oxlint, Semgrep, CodeQL, Infer, fast-check, Quint, the Stately MCP.
+
+**What we chose and why.** XState was rejected as a runtime: it would cover the missing-exit and late-result bugs, but
+by rewriting each owner around an actor, and `@xstate/graph` answers questions only once the machine is an XState object
+in a module you can import and run. pstack's `statechart` is a prompt-plus-script bundle: the agent writes a TLA+ model
+and TLC checks it deterministically, but the model is the LLM's and nothing ties it to the code, so it cannot say
+whether the code drifted; it also needs a JVM and seconds to minutes per run. No linter checks plain-class code for the
+audit's kinds 2, 3 and 5; the typed ones cost about a build per run.
+
+**The owner's push.** Deterministic (same input, same bytes, no LLM inside), agent-facing (JSON with `rule, file, line,
+message, fix`), fast (under 100 ms per file, under 2 s per repo), and blocking rules with no known false positives
+(brief, "Goals and budgets"). That became the design: the table is plain data in the source file, read by parsing alone;
+the checks are static; the tool answers questions.
+
+## 4. Layers 1 to 5: the oracle, one proven layer at a time
+
+Each layer was committed alone with its proof in the message (spec section 10). Numbers are from the commit messages.
+
+- **Layer 1, `4786a33`** (plumb, `tools/sm/`): the `@machine` format, 20 format errors, 5 graph checks,
+  `list/show/on/paths/gaps/check` as sorted JSON. Proof: 36 tests, each spawning the real CLI on fixtures cut from the
+  audit's bugs. Timings (median of 20): `sm on` 53.4 ms against a 100 ms target; whole repo (253 files) 419.8 ms with no
+  cache against 2 s.
+- **Layer 2, `26e3b62`**: the core lint: `single-writer`, `send-shape`, `known-event`, `flight-check` (a write after an
+  await with no check that this run is still current), `sm/parse`. Proof: 50 tests; fixtures are overlay #2, #4, #7, #16
+  and engine #1, cut to the owner; `before` yields exactly the documented findings, `after` is clean; the repo check is
+  byte-identical with and without the cache. 14 build notes record where the spec met real code.
+- **Layer 3, `276bfc8`**: the fix panel, the words editor and the clean-up declare their tables (6, 5 and 9 states);
+  `#send` is the only writer; flights carry a token. A refactor: nothing the person sees changes. Found on the way: the
+  rule's "after an await" test was wider than the spec (it matched a write inside the await) and was tightened with a
+  fixture. Not proven: the three browser tests, because the laptop was under 1 GB free with swap in use (build note 21).
+- **The move, `6e59eeb`** (this repo): the tool becomes its own package; plumb keeps `.state/config.json` and its
+  tables and points `npm run sm` at `../oracle` (plumb `645a294`). Proof: 51 tests pass here; `check` and `list` over
+  plumb are byte-identical before and after.
+- **Layer 4, `0170a8f`**: `pointer-pair`, `listener-pair`, `timer-handle`, `mode-flags` (advice), `diff <ref>`, the
+  log (drift → aligned by a stable key), the cache and the index. Proof: 71 tests; every blocking finding on the real
+  corpus (257 files, 49k lines) checked by hand: 12 dropped timers in the three machine owners, scrub's drag with no
+  cancel, four leaked window listeners, no false matches. Timings: whole repo 683.6 ms cold, 77.2 warm, 641.1 with no
+  cache; `sm on` 44.1 ms.
+- **Layer 5, `0b7ff19`**: `check --hook` for Claude Code's post-edit hook (findings on stderr, exit 2; silence when
+  clean), `baseline write/show`, and `check` applying the baseline so old debt passes and only new findings fail.
+  Plumb's wiring in `fa9ae7c`: the hook script, the first baseline of 20 keys, a CI step, a one-line `CLAUDE.md`. Proof:
+  76 tests; a scratch copy with one new anonymous `keydown` listener fails with exactly that key, suppressed 20.
+
+**Media hooks.** The six timing lines across layers 1, 2 and 4 as one chart (the budget line at 100 ms and 2 s); a
+terminal clip of an edit, the hook's JSON, the fix, silence.
+
+## 5. The second place for a table: config-bound machines (2026-11-07)
+
+**The itch.** Layers 1 to 5 require the table to be a `/** @machine */` literal in the owner's file and the code to
+change state only through `#send`. The owner: *"is there no way to achieve the same without changing like code file,
+config file is fine"*, and then: *"support both. mode"*. The point of the tool is to check code agents already wrote;
+asking every owner to be rewritten first is the cost that keeps it from being used.
+
+**How we found it.** The owner's words, against the audit: 45 of the 48 machines are still implicit. Converting them all
+by hand is the layer-3 work times fifteen.
+
+**The system behind it.** `#send` bought two things: every target is a literal the oracle can read, and every write
+goes through the table's lookup. The second was exactness by construction. Without `#send`, the code's own writes have
+to be read where they are, and the source state of each write has to come from the guards around it, which the syntax
+does not always pin down.
+
+**What we tried, what we chose and why.** Three forms were weighed. (1) Bind the sidecar to a `send` the code already
+has: no old owner has one, so it changes nothing. (2) Infer the machine from the code: the brief's non-goal, and the
+inference would be a guess the oracle cannot stand behind. (3) Read every assignment to the bound field and compute its
+source from the guards with a small, exact lattice: a test gives knowledge when true and when false; `&&`, `||`, `!`,
+`if`/`else`, early returns, `switch` labels, a second write in the same block, all compose; an `await` or a call to a
+method that writes the field resets what is known (spec 13.4). Where the source is known, a transition the table lacks
+is an error; where it is not, the oracle says so as advice and never guesses. For owners with no phase field at all (the
+old fix panel's six booleans, the old words editor's nullable `#edit`) a **flag form** declares each state as a
+combination of fields, advice only (13.5). A **mode** (`in-file`, `config`, `both`) says where tables may live (13.1).
+Chosen: (3) with the flag form, because it is the only one that checks code with zero edits and stays honest about what
+it cannot see.
+
+**The fix and the proof.** Spec section 13 (written first), then `src/sidecar.mjs`, `src/writes.mjs`, `src/collect.mjs`
+and the plumbing; `npm test` → 112 tests, 112 pass (36 new, every one the real CLI on a temp root). The proof the owner
+asked for: the words editor **as it was before any conversion** (`git show 190efd1^:overlay/src/text-edit.js`, cut to
+the class, no edit to its logic) with a sidecar in the flag form on `#edit`. The oracle reports `` `saving` does not
+decide what `cancel` does `` (and the same for `unmount`, and for `error` and `resolving`): the audit's row 3, "keys dead
+while saving", found from a table and an unedited file. It also reports the three dropped timers the converted editor
+later stored, and advises that the owner has async work but no token. The old fix panel's six flags in the flag form:
+`celebrate()` leaves `#done = true, #holding = false`, a combination no state had; adding `done` to the sidecar clears it.
+The real corpus still yields exactly its 20 baseline keys (`check --no-baseline`: error 20, the same key set; with the
+baseline: 0, suppressed 20). A copy of the corpus with two sidecars (Blueprint's `#state` in the field form, the API
+batcher's `batched` flag on a module owner) binds both and adds two real dropped-timer errors in `blueprint.js`, an
+owner that now has a machine. Timings (bench, median of 20, on a machine under load average 16, whose Node start-up
+floor read 51.1 ms against 30.9 ms in layer 4): `sm on` 70.6 ms; `sm check` on one file 67.3; corpus `list` 126.9;
+`engine.ts` 104.6 warm / 161.7 no cache; whole repo 1137.9 cold, 97.5 warm, 736.9 no cache. Under the 2 s budget; the
+no-cache figure rose from 641.1 with the floor.
+
+**Media hooks.** Before/after of one sidecar beside the unedited editor and the five cancel-gap lines; the lattice as a
+small diagram (true/false knowledge through `if`, `||`, `await`); the flags fixture's one advice line turning into a
+new state.
+
+## Open gaps
+
+- One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
+  (build notes 37, 47).
+- The CI step in plumb has not run on GitHub (nothing pushed; `ORACLE_TOKEN` to add).
+- Layer 3's three browser proofs (Esc while a fix is written, words being saved, Esc during the clean-up show) were
+  not run for lack of memory (build note 21).
+- Plumb's 45 unconverted owners have no sidecars yet; the two used for timing were a temporary copy, not committed.
+- `source-unknown` is advice: an unguarded write to the phase is reported, not blocked. The in-file form remains the
+  only one that blocks it, by construction.
+- The flag form sees literal values only; a flag set from a parameter (`this.#on = on`) is unknown to it.
+- Neither form follows a write through two method calls (spec 13.4's stated limit).
+- Spec layers 6 (engine owners in TS) and 7 (a human view of the log) are not built.
+- The first `check`/`list` after this version logs one `machine-changed` line per in-file machine: the canonical JSON
+  gained keys, so every hash moved (build note 45).
+
+## Shipped · 2026-W45
+
+- A deterministic state oracle, `sm`, as its own package: tables declared as plain data, read by parsing alone, checked
+  statically, queried as sorted JSON with documented exit codes (chapters 3–4; commits `4786a33`…`0b7ff19`).
+- Twenty format rules and five graph checks that turn "missing Esc/close/unmount" and "a latch with no way home" into
+  file:line errors with one fix each (layer 1).
+- Lint rules for the audit's bug kinds: a phase written outside its one writer, an unknown event, a result landing after
+  the state moved on, a drag without `pointercancel`, a window listener never removed, a timer handle dropped (layers 2,
+  4).
+- Three real owners converted and proven clean: the fix panel, the words editor, the clean-up (layer 3).
+- `diff <ref>`, a log of drift and alignment keyed so line shifts do not reopen findings, a cache and index that make
+  one-file answers 40–70 ms (layer 4).
+- The agent loop: a post-edit hook that shows the agent only the findings its edit introduced, over a committed baseline
+  of accepted debt (layer 5; plumb `fa9ae7c`).
+- Config-bound machines: a table in `.state/machines/<id>.json` checks code that never changed for the oracle; the
+  code's own writes are read where they stand; a flag form for owners with no phase field; a project `mode` to choose
+  where tables live. Proven on the pre-conversion words editor, which it faults for dead keys while saving (chapter 5).

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "lamp",
+  "binding": { "file": "code.js", "owner": "Lamp", "field": "#phase", "token": "#run" },
+  "initial": "off",
+  "cancel": ["escape"],
+  "states": {
+    "off":     { "on": { "turnOn": "warming" }, "ignores": ["escape"] },
+    "warming": { "on": { "lit": "on", "escape": "off" } },
+    "on":      { "on": { "dim": "dim", "reset": "warming", "escape": "off" } },
+    "dim":     { "on": { "brighten": "on", "cool": "off", "escape": "off" } }
+  }
+}
