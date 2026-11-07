@@ -1,0 +1,18 @@
+{
+  "name": "@unlocalhosted/oracle",
+  "version": "0.1.0",
+  "description": "A deterministic state oracle for coding agents: machines declared as data, checked statically, queried as JSON.",
+  "type": "module",
+  "bin": { "sm": "src/bin.mjs" },
+  "files": ["src"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "bench": "node src/bench/cli.mjs"
+  },
+  "dependencies": {
+    "oxc-parser": "0.153.0",
+    "picomatch": "4.0.7",
+    "tinyglobby": "0.2.17"
+  }
+}
