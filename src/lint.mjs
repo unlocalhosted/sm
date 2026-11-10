@@ -220,8 +220,10 @@ function sendRules(ctx) {
   const stmt = parents[parents.length - 1];
   if (stmt?.type !== 'ExpressionStatement') return bad();
   let holder = parents[parents.length - 2];
+  // a block may go on after the assignment (what leaving a state means for the owner, such as ending its scope): the
+  // assignment is its first statement, and it is still the only one to the field (checked above)
   if (holder?.type === 'BlockStatement') {
-    if (holder.body.length !== 1) return bad();
+    if (holder.body[0] !== stmt) return bad();
     holder = parents[parents.length - 3];
   }
   if (holder?.type !== 'IfStatement' || unwrap(holder.test)?.type !== 'Identifier' || unwrap(holder.test).name !== id) return bad();

@@ -252,6 +252,18 @@ nothing.
 - **Proof:** the test suite passes in the renamed folder, and plumb's `npm run sm -- check` through `../sm` gives the
   same output as before the rename.
 
+## 9. A transition may end what the state started (2026-11-10)
+- **The itch:** in plumb, the three owners that declared a machine still held 12 of the oracle's 20 findings, all
+  dropped timer handles. A table names the states; it doesn't own the timers and listeners a state started.
+- **How we found it:** plumb got a `Scope` (one object that owns a state's listeners, timers and frames, and ends
+  them together). The natural place to end it is the transition itself, inside `#send`. `sm/send-shape` refused that:
+  it allowed only the bare assignment.
+- **What we chose:** the assignment may be the first statement of a block; what follows it says what leaving a state
+  means for the owner. The lookup and the single assignment to the field are checked as before. The other option, a
+  second method wrapping `#send`, would have hidden every event name from `sm/known-event`.
+- **The fix and the proof:** fixture `send-shape/with-scope` must pass; `npm test` 120 of 120. Spec 3.8 says it.
+- **Not done:** on branch `send-ends-scope`, not merged or pushed; plumb's CI reads the pushed repository.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try

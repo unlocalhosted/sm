@@ -587,7 +587,8 @@ Fix: the canonical body from 2.2 (module: 2.5), as text.
 **`sm/send-shape`** matches a `send` method where any of these fails: it has exactly one parameter; it contains
 exactly one assignment to `field`, of the form `this.<field> = <id>`; `<id>` is declared in the same body as
 `const <id> = <NAME>.states[this.<field>].on[<param>]` with optional `?.` at each of the three steps; that assignment
-is the consequent of `if (<id>)`. Message: `` `<send>` must look up the next state in the table and assign it once. ``
+is the consequent of `if (<id>)`, or the first statement of a block that is (the statements after it say what leaving
+a state means for the owner, such as ending the state's scope; they cannot assign `field`, which has one assignment). Message: `` `<send>` must look up the next state in the table and assign it once. ``
 Fix: the canonical body.
 
 ### 3.9 `sm/parse` (error)
