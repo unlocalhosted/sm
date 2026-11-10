@@ -262,7 +262,7 @@ nothing.
   means for the owner. The lookup and the single assignment to the field are checked as before. The other option, a
   second method wrapping `#send`, would have hidden every event name from `sm/known-event`.
 - **The fix and the proof:** fixture `send-shape/with-scope` must pass; `npm test` 120 of 120. Spec 3.8 says it.
-- **Not done:** on branch `send-ends-scope`, not merged or pushed; plumb's CI reads the pushed repository.
+- **Shipped:** merged to `master` and pushed on 2026-11-10 (0.3.1), so plumb's CI reads it.
 
 ## Open gaps
 
@@ -312,3 +312,7 @@ nothing.
   and a machine can bind the `let`s of a top-level function, with exact shadowing; plumb's engine is three honest tables
   (worker, transaction, the Vite hold) instead of one product table, checked clean at 0 errors (chapter 7; spec §14;
   oracle `0.3.0`).
+
+## Shipped · 2026-W46
+- A machine's `#send` can end what the state it leaves had started (its scope) on the same line as the transition, and
+  the oracle still checks the lookup and the single assignment. [Chapter 9](#9-a-transition-may-end-what-the-state-started-2026-11-10)
