@@ -1925,6 +1925,67 @@ one. The edit hook blocks on an edited system file as on a table.
 cache). On plumb: eleven machines promise their answers are taken and their waits end; `fix-flow` found Apply in Changes
 and a clean-up step writing the same files at once (fixed in the code, then said with `unless` links).
 
-**Limits**: the links are claims about the code (sm checks their names, not that the code makes them); `bound` keeps
+**Limits**: the links are claims about the code (sm checks their names here; section 17 checks them against recorded runs); `bound` keeps
 the search finite, so a promise holds for every run that starts up to `bound` flights per machine; answers the code
 sends after an await are read one call deep (15.2).
+
+## 17. Checking recorded runs against the tables (2026-11-29)
+
+Sections 15 and 16 prove the tables: every order of events the model allows keeps its promises. They do not show that
+the code moves the way the model says. A link (`blueprint.leave` → `fix-panel.close`) is a claim, and so is a flight's
+list of answers. A run of the real code settles it: record each step the machines take, then ask everystate whether that
+run is a behaviour of the model (`everystate conform`).
+
+### 17.1 Recording a run
+
+`instrument(file, text, { endpoint })` (`src/trace.mjs`) returns the file with one call beside the single assignment in
+each machine's send (3.8): `this.#f = next` becomes `(__smStep(id, this, this.#f, event, next), this.#f = next)`. The
+recorder goes at the start of line 1, so no line moves. A machine whose send has anything but one assignment to its
+field is left as it is, and so is a config-bound machine (13): its writes stand anywhere in the code, and recording them
+is not built.
+
+A step is `{ run, seq, tick, t, m, inst, from, ev, to }`. `run` is one page load. `tick` is the task the step happened
+in: a step and the steps its own code takes before the task ends share one. `inst` is which copy of the owner took it;
+a function's `let`s have none and are 0. The page keeps every step in `globalThis.__smRuns` and, given an endpoint,
+posts them there in batches as JSON arrays.
+
+### 17.2 `sm conform <runs.jsonl…>`
+
+The files are JSON Lines, one step or one array of steps per line. For each run, every valid system that one of its
+machines took a step in is checked, and so is every machine that took a step and is in no system checked for that run.
+The model is the one in 16.4, with three changes for a run:
+
+- **No bound.** A run is as long as it is.
+- **A `Renew` step per machine.** An owner made again starts its machines over. The step is recorded when a new copy
+  takes its first step. Two copies of one owner taking steps in turns cannot be followed: the model holds one copy. That
+  model is reported as `unchecked` with the reason, and the run's other models are still checked.
+- **One observation per step, with nothing unrecorded between them.** An observation gives every machine's state after
+  the step and the step itself (`last`: machine, state left, event, state entered). A step that a `then` link sets off
+  is part of the same observation when the code took it in the same task, before or after. An answer the code drops at
+  its guard is not recorded and need not be: in the model it has not landed yet. Allowing unrecorded steps would let
+  the checker go out of a state and back, and hide a broken link.
+
+Output: `{ command, results: [{ run, steps, unknown, checks: [{ kind: "machine" | "system", id, file, status:
+"conforms" | "differs" | "unchecked" | "error", steps, observations?, at?, step?, before?, why?, fix?, reason?,
+message? }] }], summary: { runs, steps, conforms, differs, unchecked, errors, unreadable }, schema: 1 }`; exit 1 when a
+run differs or a check could not run. For a run that differs, `step` is the recorded step the model cannot take,
+`before` the steps that led to it, and `why` the reason in the tables' words:
+
+- a step the model takes moves another machine too, by a `then` link, and the code did not take that step in the same
+  task;
+- an `only` or `unless` link forbids the step, given the states the run held;
+- the state has no such edge (the code bypassed the table);
+- an answer to a flight came with no flight in the air (sent without the await the model reads, or sent twice).
+
+Each reason comes with a `fix`, the one change that would make the run and the tables agree.
+
+### 17.3 Recording plumb
+
+Recording is for development and tests only. With `PLUMBER_SM_TRACE=<folder>`, plumber serves the overlay's files
+through `instrument` (sm is read from `PLUMBER_SM`, by default `../sm` beside the plumb checkout). It also appends the
+steps the page posts to `<folder>/runs.jsonl`, and takes them from the same machine only. `PLUMB_SM_TRACE=1
+scripts/test-remote.sh …` sends sm with the run, records every browser test and brings the runs back to
+`.test-logs-remote/sm-runs/`.
+
+**Limits**: only in-file machines with a send are recorded, so the engine's sidecars (13) and the session's own
+machines are not yet. A run checks the steps it took: a link or answer the run never reached is not tested by it.

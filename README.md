@@ -6,7 +6,7 @@ changed for the oracle. `sm` reads those declarations by parsing alone, checks t
 questions about them as JSON: the same input always gives the same output, with no LLM inside.
 
 ```sh
-sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | diff <ref> | baseline write|show
+sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | diff <ref> | baseline write|show
 ```
 
 A project opts in with `.state/config.json` (which files to read, and `mode`: `in-file`, `config` or `both`). See
@@ -61,6 +61,32 @@ A broken promise, as `sm check` (and the edit hook) reports it:
 promise's line. Every mistake in a table or a system names the closest valid name and the one edit that fixes it.
 Verdicts are kept until the model changes, so an edit that leaves it alone is checked at once. Spec section 16 has every
 kind, link and rule; section 15 the late-answer check every table with a flight gets for free.
+
+## Recorded runs
+
+`prove` shows that the tables keep their promises. `conform` shows that the code moves the way the tables say. Record
+the steps a real run takes (`instrument` in `src/trace.mjs` adds one call beside each machine's state assignment), then
+check them:
+
+```sh
+sm conform runs.jsonl
+```
+
+Each run is checked against the same model `prove` uses, by everystate's trace conformance. Here the fix panel closed
+one task after Blueprint left, though the link says the two happen together:
+
+```json
+{
+  "id": "fix-flow",
+  "status": "differs",
+  "step": ["blueprint: on --leave--> leaving"],
+  "before": ["blueprint: off --enter--> entering", "blueprint: entering --shown--> on", "fix-panel: closed --open--> resting"],
+  "why": "in the model, `blueprint.leave` also moves `fix-panel` to `closed` (the run left it in `resting`), by the link `blueprint.leave` → `fix-panel.close`; the code did not take that step in the same task",
+  "fix": "Take the linked step in the same task as this one (no await or timer between them), or, if the code means them to be apart, change the link to say so."
+}
+```
+
+Spec section 17 has the step format, what each kind of difference means and how plumb records its browser tests.
 
 - `docs/brief.md`: the problem and the decision. `docs/research.md`: the prior art it was chosen against.
 - `docs/journey.md`: how the project came about, layer by layer, with proofs. `docs/references.md`: every reference
