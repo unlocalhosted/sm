@@ -159,9 +159,10 @@ function ownerImplicit(file, parsed, machines, mode, name) {
       `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`));
   }
 
-  // booleans set to a literal from two or more places and read as a condition
+  // booleans set to a literal from two or more places and read as a condition; a guard that lives inside one
+  // synchronous call (set, then reset before the call returns) is no state between events, so it is left out
   const isBool = (/** @type {Node | null | undefined} */ v) => v?.type === 'Literal' && typeof v.value === 'boolean';
-  const booleans = candidates.filter(f => {
+  const booleans = candidates.filter(f => !callScoped(f)).filter(f => {
     const lits = f.writes.filter(w => isBool(w.value));
     const values = new Set(lits.map(w => w.value.value));
     if (isBool(f.init)) values.add(/** @type {Node} */ (f.init).value);
@@ -182,6 +183,35 @@ function ownerImplicit(file, parsed, machines, mode, name) {
       `\`${ref(f.name)}\` is set true before an await and false after it${besideText}: an in-flight state with no table and no token, so a second call or a close while it waits is decided by accident.`));
   }
   return out;
+}
+
+/**
+ * True when a boolean is a guard for one synchronous call: it starts false, and every write of `true` is undone by a
+ * write of `false` in the same function before it can return (in the `finally` of a `try` around it, or later in the same
+ * block with no await, `return` or `throw` between). No other event ever sees it set.
+ * @param {Field} f
+ */
+function callScoped(f) {
+  const init = f.init;
+  if (!(init?.type === 'Literal' && init.value === false)) return false;
+  const trues = f.writes.filter(w => w.value?.type === 'Literal' && w.value.value === true);
+  const falses = f.writes.filter(w => w.value?.type === 'Literal' && w.value.value === false);
+  if (!trues.length || falses.length < trues.length) return false;
+  return trues.every(t => falses.some(fl => {
+    if (fl.fn !== t.fn || fl.node.start <= t.node.start) return false;
+    // in the finally of a try whose block holds the true write
+    const tryOf = fl.parents.findLast(p => p.type === 'TryStatement' && p.finalizer && fl.parents.includes(p.finalizer));
+    if (tryOf && t.node.start >= tryOf.block.start && t.node.end <= tryOf.block.end) return true;
+    // later in the same statement list, nothing between that leaves or waits
+    const block = t.parents.findLast(p => p.type === 'BlockStatement' || p.type === 'StaticBlock' || p.type === 'Program');
+    if (!block || !fl.parents.includes(block)) return false;
+    let leaves = false;
+    walk(block, (n) => {
+      if (n !== block && isFunction(n)) return false;
+      if (n.start > t.node.end && n.end < fl.node.start && ['AwaitExpression', 'ReturnStatement', 'ThrowStatement', 'YieldExpression'].includes(n.type)) leaves = true;
+    });
+    return !leaves;
+  }));
 }
 
 /** True when a boolean is set true, then awaited past, then set false in the same function or a then/finally callback of it. @param {Field} f */

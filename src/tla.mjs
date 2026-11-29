@@ -112,10 +112,9 @@ Handles(s, e) == \\E t \\in States : <<s, e, t>> \\in Edges
 Target(s, e)  == CHOOSE t \\in States : <<s, e, t>> \\in Edges
 IsFlight(s)   == \\E p \\in Flying : p[1] = s
 FlightAt(s)   == CHOOSE f \\in {p[2] : p \\in Flying} : <<s, f>> \\in Flying
-HomeOf(f)     == CHOOSE s \\in States : <<s, f>> \\in Flying
-\\* What an answer may say: the events out of its flight's state, but for the cancel events${answers ? ', that the code sends after an await' : ' (the code was not read)'}.
+\\* What an answer may say: the events out of the state that started it, but for the cancel events${answers ? ', that the code sends after an await' : ' (the code was not read)'}.
 Late    == ${answers ? set(answers) : '{x[2] : x \\in Edges}'}
-Answers(f)    == ({e[2] : e \\in {x \\in Edges : x[1] = HomeOf(f)}} \\ Cancel) \\cap Late
+Answers(h)    == ({e[2] : e \\in {x \\in Edges : x[1] = h}} \\ Cancel) \\cap Late
 \\* What the person or the code may send at any moment: events out of a state with no flight, and the cancel events.
 Pushed        == {e[2] : e \\in {x \\in Edges : ~IsFlight(x[1])}} \\cup Cancel
 
@@ -126,7 +125,7 @@ Move(e, t, kind, f) ==
       r     == IF bump THEN run + 1 ELSE run
   IN /\\ state' = t
      /\\ run' = r
-     /\\ air' = IF start THEN air \\cup {<<FlightAt(t), r>>} ELSE air
+     /\\ air' = IF start THEN air \\cup {<<FlightAt(t), r, t>>} ELSE air   \\* <<flight, token, the state that started it>>
      /\\ last' = [kind |-> kind, from |-> state, event |-> e, to |-> t, flight |-> f]
 
 Init == state = ${q(c.initial)} /\\ run = 0 /\\ air = {} /\\ last = [kind |-> "init", from |-> "", event |-> "", to |-> ${q(c.initial)}, flight |-> ""]
@@ -135,17 +134,17 @@ Push(e) == /\\ e \\in Pushed /\\ Handles(state, e) /\\ Move(e, Target(state, e),
 
 \\* An answer lands. The code's guard lets it through when its token is the current one; the table then decides.
 Land(p, e) ==
-  /\\ p \\in air /\\ e \\in Answers(p[1])
+  /\\ p \\in air /\\ e \\in Answers(p[3])
   /\\ IF p[2] = run /\\ Handles(state, e)
      THEN /\\ LET t == Target(state, e) IN
              /\\ state' = t
              /\\ run' = IF HasToken /\\ IsFlight(t) THEN run + 1 ELSE run
-             /\\ air' = (air \\ {p}) \\cup (IF IsFlight(t) THEN {<<FlightAt(t), IF HasToken THEN run + 1 ELSE run>>} ELSE {})
-             /\\ last' = [kind |-> IF state = HomeOf(p[1]) THEN "landed" ELSE "stale", from |-> state, event |-> e, to |-> t, flight |-> p[1]]
+             /\\ air' = (air \\ {p}) \\cup (IF IsFlight(t) THEN {<<FlightAt(t), IF HasToken THEN run + 1 ELSE run, t>>} ELSE {})
+             /\\ last' = [kind |-> IF state = p[3] THEN "landed" ELSE "stale", from |-> state, event |-> e, to |-> t, flight |-> p[1]]
      ELSE /\\ air' = air \\ {p} /\\ UNCHANGED <<state, run>>
           /\\ last' = [kind |-> "dropped", from |-> state, event |-> e, to |-> state, flight |-> p[1]]
 
-Next == (\\E e \\in Pushed : Push(e)) \\/ (\\E p \\in air, e \\in UNION {Answers(f) : f \\in {x[2] : x \\in Flying}} : Land(p, e))
+Next == (\\E e \\in Pushed : Push(e)) \\/ (\\E p \\in air, e \\in UNION {Answers(x[1]) : x \\in Flying} : Land(p, e))
 Spec == Init /\\ [][Next]_vars
 
 TypeOK      == state \\in States /\\ run \\in Nat
