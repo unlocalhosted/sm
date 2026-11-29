@@ -6,10 +6,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { analyzeFile } from './analyze.mjs';
 import { cmp } from './findings.mjs';
+import { position } from './machine.mjs';
 
 /**
  * @typedef {{ id: string, file: string, line: number, code: string | null, form: 'file' | 'config', canonical: import('./machine.mjs').Canonical | null,
- *   hash: string | null, owner: string | null }} Slim
+ *   hash: string | null, owner: string | null, promiseLines?: Record<string, number> }} Slim
  */
 /** @typedef {{ root: string, on: boolean, version: string, configHash: string, dir: string, mode: string }} Cache */
 /** @typedef {{ mode?: string, sidecars?: import('./machine.mjs').Machine[] }} Extra */
@@ -30,7 +31,9 @@ export function sha1(text) {
 
 /** The AST-free part of a machine, the shape the cache stores. @param {import('./machine.mjs').Machine} m @returns {Slim} */
 export function slim(m) {
-  return { id: m.id, file: m.file, line: m.line, code: m.code, form: m.form, canonical: m.canonical, hash: m.hash, owner: m.table?.owner ?? null };
+  // where each promise is written, so a broken one is reported at its own line (spec 16.5)
+  const promiseLines = Object.fromEntries(Object.entries(m.spans ?? {}).filter(([k]) => /^promises\.[^.]+$/.test(k)).map(([k, n]) => [k.slice(9), position(m.lines, n.start)]));
+  return { id: m.id, file: m.file, line: m.line, code: m.code, form: m.form, canonical: m.canonical, hash: m.hash, owner: m.table?.owner ?? null, promiseLines };
 }
 
 /**

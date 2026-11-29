@@ -53,6 +53,17 @@ export function distance(a, b) {
   return prev[n];
 }
 
+/**
+ * What to suggest for a name that is not there: the one clearly closest (a typo), else the three nearest.
+ * @param {string} name @param {string[]} names
+ */
+export function closest(name, names) {
+  if (!names.length) return [];
+  const best = Math.min(...names.map(n => distance(name, n)));
+  const near = names.filter(n => distance(name, n) === best).sort(cmp);
+  return best <= Math.max(2, Math.floor(name.length / 3)) && near.length === 1 ? near : nearest(name, names);
+}
+
 /** The three names nearest to `name`, ties by name. @param {string} name @param {string[]} names */
 export function nearest(name, names) {
   return [...names].sort((a, b) => distance(name, a) - distance(name, b) || cmp(a, b)).slice(0, 3);

@@ -4,17 +4,19 @@
 import { createHash } from 'node:crypto';
 import { finding, camel, kebab, listed, cmp } from './findings.mjs';
 import { unwrap, keyName, topLevelClass, walk, isFunction, isStringLiteral } from './parse.mjs';
+// promises.mjs reads promises with this file's helpers; the two import each other, used only at call time
+import { readPromises, canonicalPromises } from './promises.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 
 const NAME_RE = /^[a-z][a-zA-Z0-9]*$/;
 const ID_RE = /^[a-z][a-z0-9-]*$/;
-const FILE_KEYS = ['cancel', 'field', 'flights', 'function', 'id', 'initial', 'owner', 'send', 'states', 'token'];
-const CONFIG_KEYS = ['binding', 'cancel', 'flights', 'id', 'initial', 'schema', 'states'];
+const FILE_KEYS = ['cancel', 'field', 'flights', 'function', 'id', 'initial', 'owner', 'promises', 'send', 'states', 'token'];
+const CONFIG_KEYS = ['binding', 'cancel', 'flights', 'id', 'initial', 'promises', 'schema', 'states'];
 const BINDING_KEYS = ['field', 'file', 'flags', 'function', 'owner', 'queue', 'serialCalls', 'token'];
 const STATE_KEYS = ['final', 'flight', 'ignores', 'on'];
 const STATE_KEYS_CONFIG = ['final', 'flight', 'ignores', 'is', 'on'];
-const FLIGHT_KEYS = ['ifLeft'];
+const FLIGHT_KEYS = ['ifLeft', 'timeout'];
 const REQUIRED_FILE = ['id', 'owner', 'field', 'initial', 'states'];
 const REQUIRED_CONFIG = ['id', 'binding', 'initial', 'states'];
 const MEANING = {
@@ -23,6 +25,7 @@ const MEANING = {
   field: "the phase field: '#name' (JS private), 'name' (public or TS private), or a module-level let name when owner is 'module'",
   initial: 'a state name',
   states: 'state name → { on, ignores, flight, final }',
+  promises: "promise name → one of { answered, oneAtATime, settles, tla } (spec 16.1)",
   binding: 'the code it describes: { file, owner, field (or flags), token }',
   'binding.file': 'the code file, repo-relative with /, inside include',
   'binding.owner': "a top-level class in that file, or 'module'",
@@ -43,10 +46,11 @@ const MEANING = {
  * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null,
  *   initial: string, cancel: string[],
  *   states: Record<string, { on: Record<string, string>, ignores: string[], flight: string | null, final: boolean, is: Record<string, boolean | null | 'set'> | null }>,
- *   flights: Record<string, { ifLeft: string }>, domains: Record<string, 'boolean' | 'nullable'> }} Table
+ *   flights: Record<string, { ifLeft: string, timeout: string | null }>, domains: Record<string, 'boolean' | 'nullable'>,
+ *   queue: string[], serialCalls: boolean, promises: import('./promises.mjs').Promise_[] }} Table
  * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null, initial: string, cancel: string[],
  *   states: { name: string, final: boolean, flight: string | null, ignores: string[], is: Record<string, boolean | null | 'set'> | null, on: { event: string, to: string }[] }[],
- *   flights: { name: string, ifLeft: string }[] }} Canonical
+ *   flights: { name: string, ifLeft: string, timeout: string | null }[], promises: { name: string, kind: string, refs: string[], expr: string | null, why: string | null }[] }} Canonical
  * @typedef {{ kind: 'class' | 'module' | 'function', name: string, label: string, node: Node, fields: Map<string, Node>, methods: Map<string, Node>, lets: Set<string>, hasAsync: boolean }} Owner
  */
 
@@ -186,7 +190,7 @@ export function position(lines, offset) {
  * @param {Machine} m @param {Node} obj @param {string[] | null} allowed
  * @returns {Map<string, { key: Node, value: Node }>}
  */
-function entries(m, obj, allowed) {
+export function entries(m, obj, allowed) {
   /** @type {Map<string, { key: Node, value: Node }>} */
   const out = new Map();
   for (const p of obj.properties) {
@@ -225,7 +229,7 @@ function entries(m, obj, allowed) {
  * The value as a string, string[] or object node, or null with a not-literal finding.
  * @param {Machine} m @param {string} key @param {Node} value @param {'string' | 'array' | 'object' | 'boolean'} want
  */
-function literal(m, key, value, want) {
+export function literal(m, key, value, want) {
   const v = unwrap(value) ?? value;
   const kind = kindOf(v);
   const ok = (want === 'string' && isStringLiteral(v)) || (want === 'array' && v.type === 'ArrayExpression') || (want === 'object' && v.type === 'ObjectExpression')
@@ -469,7 +473,9 @@ export function readTable(m) {
             "Set `ifLeft` to `'drop'` (discard it) or `'handOff'` (give it to the host)."));
           continue;
         }
-        flights[name] = { ifLeft: ifLeft.value };
+        const timeout = ff.has('timeout') ? literal(m, 'timeout', ff.get('timeout').value, 'string') : null;
+        if (timeout) m.spans[`flights.${name}.timeout`] = timeout;
+        flights[name] = { ifLeft: ifLeft.value, timeout: timeout ? timeout.value : null };
       }
     }
   }
@@ -491,6 +497,27 @@ export function readTable(m) {
         `\`${name}\` has flight \`${s.flight}\`, but \`flights.${s.flight}\` is not declared.`, `Add \`flights: { ${s.flight}: { ifLeft: 'drop' } }\` (or \`'handOff'\`).`));
     }
   }
+  // spec 16.2: a flight's timeout is the event the code sends when its answer takes too long; every state that runs the
+  // flight takes it (else a slow answer leaves that state waiting with nothing to say)
+  for (const [name, f] of Object.entries(flights)) {
+    if (!f.timeout) continue;
+    const homes = Object.entries(states).filter(([, s]) => s.flight === name);
+    for (const [home, s] of homes) if (!(f.timeout in s.on)) {
+      m.findings.push(fmt(m, m.spans[`flights.${name}.timeout`], 'sm/machine-timeout-unhandled', `${name}:${home}`,
+        `Flight \`${name}\` times out with \`${f.timeout}\`, but \`${home}\` (which runs it) has no \`${f.timeout}\` in its \`on\`.`,
+        `Add \`${f.timeout}: '<state>'\` to \`${home}.on\`: where the person is taken when the answer takes too long.`));
+    }
+  }
+  /** @type {import('./promises.mjs').Promise_[]} */
+  let promises = [];
+  if (top.has('promises')) {
+    const stateNames0 = Object.keys(states);
+    promises = readPromises(m, top.get('promises').value, {
+      system: false, machines: [],
+      states: () => stateNames0, flights: () => Object.keys(flights),
+      flightStates: () => stateNames0.filter(n => states[n].flight),
+    });
+  }
   for (const name of Object.keys(flights)) {
     if (!Object.values(states).some(s => s.flight === name)) {
       m.findings.push(fmt(m, m.spans[`flights.${name}`], 'sm/machine-flight-unused', name, `Flight \`${name}\` belongs to no state.`,
@@ -506,7 +533,7 @@ export function readTable(m) {
     id: m.id, form: m.form, owner: ownerNode.value, function: fnNode ? fnNode.value : null, field: fieldNode ? fieldNode.value : null, flags: flagForm ? [...(/** @type {string[]} */ (flags))] : [],
     token: config ? (tokenNode ? tokenNode.value : null) : tokenNode ? tokenNode.value : isModule || !privateField ? 'flight' : '#flight',
     send: config ? null : sendNode ? sendNode.value : isModule || !privateField ? 'send' : '#send',
-    initial: initialNode.value, cancel: [...cancel].sort(cmp), states, flights, domains, queue, serialCalls,
+    initial: initialNode.value, cancel: [...cancel].sort(cmp), states, flights, domains, queue, serialCalls, promises,
   };
   if (config && fileNode) m.code = fileNode.value;
   if (config && idNode) m.line = position(m.lines, idNode.start);
@@ -526,7 +553,8 @@ export function canonical(t) {
         on: Object.keys(s.on).sort(cmp).map(event => ({ event, to: s.on[event] })),
       };
     }),
-    flights: Object.keys(t.flights).sort(cmp).map(name => ({ name, ifLeft: t.flights[name].ifLeft })),
+    flights: Object.keys(t.flights).sort(cmp).map(name => ({ name, ifLeft: t.flights[name].ifLeft, timeout: t.flights[name].timeout ?? null })),
+    promises: canonicalPromises(t.promises ?? []),
   };
 }
 

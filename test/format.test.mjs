@@ -12,7 +12,7 @@ const cases = [
   { name: 'key-missing', rule: 'sm/machine-key-missing', at: 'export const LAMP = {', key: 'sm/machine-key-missing|before.js|machine:lamp|initial|1',
     message: 'Machine lamp is missing `initial`.' },
   { name: 'key-unknown', rule: 'sm/machine-key-unknown', at: "persist: 'session'", key: 'sm/machine-key-unknown|before.js|machine:lamp|persist|1',
-    message: '`persist` is not a machine key (allowed here: `cancel`, `field`, `flights`, `function`, `id`, `initial`, `owner`, `send`, `states`, `token`).' },
+    message: '`persist` is not a machine key (allowed here: `cancel`, `field`, `flights`, `function`, `id`, `initial`, `owner`, `promises`, `send`, `states`, `token`).' },
   { name: 'key-duplicate', rule: 'sm/machine-key-duplicate', at: "initial: 'on'", key: 'sm/machine-key-duplicate|before.js|machine:lamp|initial|1',
     message: '`initial` appears twice.' },
   { name: 'id-shape', rule: 'sm/machine-id-shape', at: "id: 'Lamp'", key: 'sm/machine-id-shape|before.js|machine:Lamp|Lamp|1',

@@ -220,6 +220,12 @@ async function main(argv) {
   }
 }
 
+/** The repo's systems, read against its valid machines (spec 16.3). @param {Env} env @param {any[]} machines */
+async function systemsOf(env, machines) {
+  const { loadSystems } = await import('./systems.mjs');
+  return loadSystems(env.root, machines.filter(m => m.canonical).map(m => m.canonical));
+}
+
 /** @param {Env} env @param {string} command @param {string[]} args @param {Record<string, string | boolean>} flags @param {string} cwd @param {string[]} argv */
 async function run(env, command, args, flags, cwd, argv) {
   const { summary, on, paths } = await import('./graph.mjs');
@@ -230,7 +236,8 @@ async function run(env, command, args, flags, cwd, argv) {
     updateIndex(env, machines, entries, true);
     emit({
       command, schema: 1,
-      machines: machines.filter(m => m.canonical).map(m => ({ ...summary(/** @type {any} */ (m.canonical)), code: m.code, file: m.file, form: m.form, line: m.line })),
+      machines: machines.filter(m => m.canonical).map(m => ({ ...summary(/** @type {any} */ (m.canonical)), code: m.code, file: m.file, form: m.form, line: m.line, promises: (m.canonical?.promises ?? []).map(p => p.name) })),
+      systems: (await systemsOf(env, machines)).map(s => ({ id: s.id, file: s.file, about: s.about, machines: s.machines, links: s.links.length, promises: s.promises.map(p => p.name), valid: s.valid, findings: s.findings.length })),
       invalid: [...invalid].sort((a, b) => cmp(a[0], b[0])).map(([file, findings]) => ({ file, findings })),
     });
     return 0;
@@ -244,6 +251,16 @@ async function run(env, command, args, flags, cwd, argv) {
     const graph = sortFindings(findings.filter(f => f.rule.startsWith('sm/graph-') && ids.includes(f.machine)));
     emit({ command, findings: graph, schema: 1 });
     return graph.length ? 1 : 0;
+  }
+  if (command === 'show' && args[0]) {
+    // a system by its id (spec 16.3): what it puts together, how, and what it promises
+    const { machines } = await loadMachines(env);
+    const sys = (await systemsOf(env, machines)).find(s => s.id === args[0]);
+    if (sys && !machines.some(m => m.canonical && m.id === args[0])) {
+      asked(env.log, argv, args[0]);
+      emit({ command, schema: 1, system: { id: sys.id, file: sys.file, about: sys.about, bound: sys.bound, machines: sys.machines, links: sys.links.map(({ line, ...l }) => l), promises: sys.promises, valid: sys.valid, findings: sys.findings } });
+      return 0;
+    }
   }
   if (command === 'show' || command === 'on' || command === 'paths') {
     asked(env.log, argv, args[0] ?? null);
@@ -278,11 +295,15 @@ async function run(env, command, args, flags, cwd, argv) {
     asked(env.log, argv, args[0] ?? null);
     const { machines, entries } = await loadMachines(env);
     updateIndex(env, machines, entries, true);
-    for (const id of args) machineById(machines, id);
+    const systems = await systemsOf(env, machines);
+    for (const id of args) if (!machines.some(m => m.canonical && m.id === id) && !systems.some(s => s.id === id)) {
+      throw new UsageError('unknown-machine', `No machine or system \`${id}\`. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}. Systems: ${systems.map(s => s.id).join(', ') || '(none)'}.`);
+    }
     const { prove } = await import('./tla.mjs');
-    const results = await prove(root, machines, args);
-    const failed = results.filter(r => r.status !== 'ok' && r.status !== 'skipped');
-    emit({ command, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, failed: failed.length } });
+    const results = await prove(root, machines, args, systems);
+    const count = (/** @type {string} */ st) => results.flatMap(r => r.checks ?? []).filter(c => c.status === st).length;
+    const failed = results.filter(r => r.status === 'broken' || r.status === 'error' || r.status === 'invalid');
+    emit({ command, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, kept: count('kept'), broken: count('broken'), errors: count('error'), invalid: results.filter(r => r.status === 'invalid').length } });
     return failed.length ? 1 : 0;
   }
   if (command === 'diff') {

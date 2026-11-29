@@ -25,7 +25,7 @@ test('implicit-machine: a string phase and a boolean held across an await, each 
     assert.deepEqual(r.json.findings, []);
     const p = sm(fixed, ['prove']);
     assert.equal(p.code, 0, p.stdout);
-    assert.deepEqual(p.json.results.map(x => [x.machine, x.status, x.answers, x.bumps]), [['upload', 'ok', ['sent'], ['cancel', 'send', 'sent']]]);
+    assert.deepEqual(p.json.results.map(x => [x.id, x.status, x.answers, x.bumps]), [['upload', 'kept', ['sent'], ['cancel', 'send', 'sent']]]);
   } finally { remove(fixed); }
 });
 
@@ -38,7 +38,7 @@ test('stale-answer: cancel keeps the token, so the late answer lands in done; ch
     assert.equal(r.json.findings[0].message, 'A late answer can move `upload` from a state it does not belong to: starts in `idle`; `send` in `idle` → `sending`; `cancel` in `sending` → `idle`; `resume` in `idle` → `done`; the late send answer `sent` lands in `done`, which it does not belong to, and is taken there as if it were new.');
     const p = sm(root, ['prove', 'upload']);
     assert.equal(p.code, 1);
-    assert.equal(p.json.results[0].property, 'NoStaleMove');
+    assert.deepEqual(p.json.results[0].checks.map(c => [c.name, c.status]), [['noLateMove', 'broken']]);
     assert.equal(sm(root, ['check', 'upload.js', '--no-prove']).code, 0, '--no-prove skips the model');
   } finally { remove(root); }
 });

@@ -9,6 +9,7 @@ import { sortFindings, cmp } from './findings.mjs';
 import { checked } from './log.mjs';
 import { collect, loadAll } from './collect.mjs';
 import { isSidecar } from './sidecar.mjs';
+import { isSystem } from './systems.mjs';
 
 /**
  * @param {object} o
@@ -35,7 +36,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   }
   named = [...new Set(named)].sort(cmp);
   const isFile = (/** @type {string} */ f) => statSync(join(root, f), { throwIfNoEntry: false })?.isFile();
-  const skipped = named.filter(f => !(isSidecar(f) ? sidecars.some(s => s.file === f) : included(f) && isFile(f)));
+  const skipped = named.filter(f => !(isSidecar(f) ? sidecars.some(s => s.file === f) : isSystem(f) ? isFile(f) : included(f) && isFile(f)));
   const asked = named.filter(f => !skipped.includes(f));
   /** @type {Set<string>} */
   let codeFiles;
@@ -45,6 +46,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     codeFiles = new Set();
     orphanSet = [];
     for (const f of asked) {
+      if (isSystem(f)) continue; // a system is checked below, with the machines it names
       if (!isSidecar(f)) { codeFiles.add(f); continue; }
       const s = /** @type {import('./machine.mjs').Machine} */ (sidecars.find(s => s.file === f));
       if (s.code) codeFiles.add(s.code); else orphanSet.push(s);
@@ -71,20 +73,41 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     }
   }
   updateIndex(env, machines, entries, !named.length);
-  // Spec 15: the machines of the checked files that start flights are model-checked by everystate; a late answer that can
-  // move a state it does not belong to is an error at the machine.
+  // Spec 15 and 16: the machines of the checked files that start flights or make promises, and the systems they are in
+  // (or that were named), are checked by everystate. A late answer that moves a state it does not belong to is
+  // sm/stale-answer; a promise that breaks is sm/promise-broken at the promise's own line, with the story.
   if (!flags['no-prove']) {
     const { prove } = await import('./tla.mjs');
-    const flying = machines.filter(m => m.canonical && m.code && codeFiles.has(m.code) && m.canonical.states.some(s => s.flight));
-    if (flying.length) {
-      for (const r of await prove(root, flying, flying.map(m => m.id))) {
-        if (!r.machine || (r.status !== 'invariant' && r.status !== 'error')) continue;
-        const m = /** @type {import('./cache.mjs').Slim} */ (flying.find(x => x.id === r.machine));
-        const message = r.status === 'invariant'
-          ? `A late answer can move \`${r.machine}\` from a state it does not belong to: ${r.story.join('; ')}.`
-          : `everystate could not check \`${r.machine}\`: ${r.message ?? 'no result'}.`;
-        findings.push({ rule: 'sm/stale-answer', level: 'error', file: m.file, line: m.line, column: 1, endLine: m.line, endColumn: 1, machine: r.machine,
-          key: `sm/stale-answer|${m.file}|machine:${r.machine}|${r.machine}|1`, message, fix: r.fix ?? 'Run `sm prove ' + r.machine + '` and read its result.' });
+    const { loadSystems } = await import('./systems.mjs');
+    const { filesWithMachines } = await import('./collect.mjs');
+    const every = named.length
+      ? (await collect(env, { files: filesWithMachines(root, await discover(root, config), codeMap), lint: false, codeMap, orphans })).machines
+      : machines;
+    const systems = await loadSystems(root, every.filter(m => m.canonical).map(m => /** @type {import('./machine.mjs').Canonical} */ (m.canonical)));
+    const mine = new Set(machines.filter(m => m.code && codeFiles.has(m.code)).map(m => m.id));
+    const inScope = systems.filter(s => !named.length || named.includes(s.file) || s.machines.some(id => mine.has(id)));
+    for (const s of inScope) findings.push(...s.findings);
+    const checking = machines.filter(m => m.canonical && mine.has(m.id) && (m.canonical.states.some(st => st.flight) || m.canonical.promises?.length));
+    const ids = [...checking.map(m => m.id), ...inScope.map(s => s.id)];
+    if (ids.length) {
+      for (const r of await prove(root, every, ids, inScope)) {
+        for (const ch of r.checks ?? []) {
+          if (ch.status === 'kept') continue;
+          const owner = r.kind === 'system' ? `system:${r.id}` : `machine:${r.id}`;
+          const story = ch.story?.length ? `: ${ch.story.join('; ')}.` : '.';
+          const said = ch.why ? ` (${ch.why})` : '';
+          const base = { level: 'error', file: ch.file, line: ch.line, column: 1, endLine: ch.line, endColumn: 1, machine: r.kind === 'machine' ? r.id : null };
+          if (ch.status === 'error') {
+            findings.push({ ...base, rule: 'sm/promise-error', key: `sm/promise-error|${ch.file}|${owner}|${ch.name}|1`,
+              message: `everystate could not check \`${ch.name}\` of \`${r.id}\`: ${ch.message}`, fix: ch.kind === 'tla' ? 'Fix the TLA+ expression (spec 16.4 lists the names it can use).' : `Run \`sm prove ${r.id}\` and read its result.` });
+          } else if (ch.kind === 'builtin') {
+            findings.push({ ...base, rule: 'sm/stale-answer', key: `sm/stale-answer|${ch.file}|${owner}|${r.id}|1`,
+              message: `A late answer can move ${r.kind === 'system' ? `a machine of \`${r.id}\`` : `\`${r.id}\``} from a state it does not belong to${story}`, fix: ch.fix });
+          } else {
+            findings.push({ ...base, rule: 'sm/promise-broken', key: `sm/promise-broken|${ch.file}|${owner}|${ch.name}|1`,
+              message: `\`${r.id}\` breaks its promise \`${ch.name}\`${said}${story}`, fix: ch.fix });
+          }
+        }
       }
     }
   }
