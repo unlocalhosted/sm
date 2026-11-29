@@ -1,0 +1,89 @@
+// @ts-check
+// Spec 17.1, recording a run: the code as it runs says each step its machines take, so a run can be checked against the
+// tables (`sm conform`, spec 17.2).
+//
+// `instrument(file, text)` returns the file with one call beside each machine's single assignment in its send (the one
+// place a phase changes, spec 3.8): the machine, the owner, the state left, the event and the state entered. Nothing
+// else changes, and every line stays where it was (the recorder goes at the start of line 1), so a stack trace or a
+// finding still points at the right line. The recorder keeps each step in `globalThis.__smRuns` and, given an endpoint,
+// posts them there in batches.
+//
+// A step is `{ run, seq, tick, t, m, inst, from, ev, to }`: `run` is one page load, `seq` the order, `tick` the task the
+// step happened in (steps of one task happened together), `inst` which copy of the owner (an owner made twice is two
+// copies; a function's own `let`s have none and are 0).
+import { analyzeFile } from './analyze.mjs';
+import { walk, unwrap, isFunction, thisMember } from './parse.mjs';
+
+/** @typedef {import('./parse.mjs').Node} Node */
+/** @typedef {import('./machine.mjs').Machine} Machine */
+
+/**
+ * The recorder, as source: a function of the endpoint (or null) that returns the call each step makes. Runs in the page.
+ * A tick ends at the next task, so a step and the steps its own code set off before yielding share one.
+ */
+export const RECORDER = `(endpoint) => {
+  const run = globalThis.crypto?.randomUUID?.() ?? String(Math.random()).slice(2);
+  const copies = new WeakMap(); let copy = 0, seq = 0, tick = 0, open = false, buf = [], timer = 0;
+  const ch = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+  if (ch) ch.port1.onmessage = () => { open = false; };
+  const flush = () => {
+    timer = 0;
+    if (!endpoint || !buf.length) return;
+    const body = JSON.stringify(buf); buf = [];
+    try { fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 }).catch(() => {}); } catch {}
+  };
+  if (endpoint && typeof addEventListener === 'function') addEventListener('pagehide', flush);
+  const runs = (globalThis.__smRuns ??= []);
+  return (m, self, from, ev, to) => {
+    if (!open) { open = true; tick++; if (ch) ch.port2.postMessage(0); else setTimeout(() => { open = false; }, 0); }
+    let inst = 0;
+    if (self && typeof self === 'object') { inst = copies.get(self); if (!inst) copies.set(self, inst = ++copy); }
+    const step = { run, seq: seq++, tick, t: Math.round(globalThis.performance?.now() ?? 0), m, inst, from, ev, to };
+    runs.push(step);
+    if (endpoint) { buf.push(step); if (!timer) timer = setTimeout(flush, 250); }
+  };
+}`;
+
+/**
+ * The file with every machine's send recording its steps, or the text unchanged when it has none. `endpoint` is where the
+ * page posts its steps (null: kept in the page only).
+ * @param {string} file repo-relative path @param {string} text @param {{ endpoint?: string | null }} [options]
+ * @returns {Promise<{ text: string, machines: string[] }>}
+ */
+export async function instrument(file, text, options = {}) {
+  const { machines, parsed } = await analyzeFile(file, text);
+  if (!parsed) return { text, machines: [] };
+  /** @type {{ start: number, end: number, with: string }[]} */
+  const edits = [];
+  const done = [];
+  for (const m of machines) {
+    const t = m.table, owner = m.owner;
+    if (!m.canonical || !m.bound || !owner || !t || !t.send || !t.field) continue;
+    const fn = owner.methods.get(t.send);
+    const param = fn?.params?.[0];
+    if (!fn?.body || param?.type !== 'Identifier') continue;
+    const isClass = owner.kind === 'class';
+    /** @type {Node[]} */
+    const assigns = [];
+    walk(fn.body, (node) => {
+      if (node !== fn.body && isFunction(node)) return false;
+      if (node.type !== 'AssignmentExpression' || node.operator !== '=') return;
+      const left = unwrap(node.left);
+      const name = isClass ? thisMember(left) : left?.type === 'Identifier' ? left.name : null;
+      if (name === t.field) assigns.push(node);
+    });
+    // the send the oracle checked has one; anything else is not recorded rather than guessed at
+    if (assigns.length !== 1) continue;
+    const a = assigns[0];
+    const left = text.slice(a.left.start, a.left.end), right = text.slice(a.right.start, a.right.end);
+    edits.push({ start: a.start, end: a.end, with: `(__smStep(${JSON.stringify(m.id)}, ${isClass ? 'this' : 'null'}, ${left}, ${param.name}, ${right}), ${left} = ${right})` });
+    done.push(m.id);
+  }
+  if (!edits.length) return { text, machines: [] };
+  let out = text;
+  for (const e of edits.sort((x, y) => y.start - x.start)) out = out.slice(0, e.start) + e.with + out.slice(e.end);
+  const endpoint = options.endpoint == null ? 'null' : JSON.stringify(options.endpoint);
+  // one recorder per page, shared by every file; on line 1, so no line moves
+  const head = `const __smStep = (globalThis.__smTrace ??= (${RECORDER.replace(/\n\s*/g, ' ')})(${endpoint}));`;
+  return { text: head + out, machines: done.sort() };
+}

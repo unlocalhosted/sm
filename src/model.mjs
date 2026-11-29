@@ -29,8 +29,10 @@ export const field = (id) => id.replace(/-/g, '_');
 /**
  * The module and one configuration per check. Refs in `promises` are `machine.name`.
  * @param {string} name module name @param {Member[]} members @param {Link[]} links @param {Promise_[]} promises @param {number} bound
+ * @param {{ renew?: boolean }} [opts] renew: a machine's owner may be made again, which starts it over (spec 17.2; for a recorded
+ *   run only: a check of promises never assumes it)
  */
-export function buildModel(name, members, links, promises, bound) {
+export function buildModel(name, members, links, promises, bound, opts = {}) {
   const F = new Map(members.map(m => [m.id, field(m.id)]));
   const L = [];
   L.push(`---- MODULE ${name} ----`);
@@ -146,6 +148,11 @@ export function buildModel(name, members, links, promises, bound) {
       L.push(`${to} == ${and([`st.${f} \\in ${set(homes)}`, `Handles_${f}(st.${f}, ${q(e)})`, move(m.id, e, '"timeout"', q(fl.name), 'air')])}`);
       actions.push(lose, to); fair.push(to);
     }
+  }
+  if (opts.renew) for (const m of members) {
+    const f = fid(m.id), a = `Renew_${f}`;
+    L.push(`${a} == ${and([`st' = [st EXCEPT !.${f} = ${q(m.c.initial)}]`, `run' = [run EXCEPT !.${f} = @ + 1]`, 'UNCHANGED air', `last' = [m |-> ${q(f)}, kind |-> "renew", from |-> st.${f}, event |-> "", to |-> ${q(m.c.initial)}, flight |-> ""]`])}`);
+    actions.push(a);
   }
   L.push(`Next == ${actions.length ? actions.join(' \\/\n    ') : 'FALSE'}`);
   L.push(`Spec == Init /\\ [][Next]_vars${fair.map(a => ` /\\ WF_vars(${a})`).join('')}`);

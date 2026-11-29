@@ -12,7 +12,7 @@ import { collect, loadAll, filesWithMachines } from './collect.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
 const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove'];
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -305,6 +305,21 @@ async function run(env, command, args, flags, cwd, argv) {
     const failed = results.filter(r => r.status === 'broken' || r.status === 'error' || r.status === 'invalid');
     emit({ command, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, kept: count('kept'), broken: count('broken'), errors: count('error'), invalid: results.filter(r => r.status === 'invalid').length } });
     return failed.length ? 1 : 0;
+  }
+  if (command === 'conform') {
+    asked(env.log, argv, null);
+    if (!args.length) throw new UsageError('bad-args', '`conform` needs the recorded runs: sm conform <runs.jsonl…> (spec 17).');
+    const texts = args.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
+    const { machines, entries } = await loadMachines(env);
+    updateIndex(env, machines, entries, true);
+    const systems = await systemsOf(env, machines);
+    const { readRuns, conform } = await import('./conform.mjs');
+    const { runs, bad } = readRuns(texts);
+    const results = await conform(root, machines, systems, runs);
+    const all = results.flatMap(r => r.checks);
+    const count = (/** @type {string} */ st) => all.filter(c => c.status === st).length;
+    emit({ command, results, schema: 1, summary: { runs: results.length, steps: results.reduce((n, r) => n + r.steps, 0), conforms: count('conforms'), differs: count('differs'), unchecked: count('unchecked'), errors: count('error'), unreadable: bad } });
+    return count('differs') || count('error') ? 1 : 0;
   }
   if (command === 'diff') {
     asked(env.log, argv, null);
