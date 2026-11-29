@@ -63,13 +63,63 @@ export async function factsOf(root, c, code) {
   /** @type {Map<string, ReturnType<typeof own>>} */
   const facts = new Map();
   for (const [name, fn] of owner.methods) facts.set(name, own(fn));
-  const bumps = new Set(); const answers = new Set();
+  const answers = new Set();
   for (const f of facts.values()) {
-    if (f.bumps || [...f.calls].some(n => facts.get(n)?.bumps)) for (const e of f.sends) bumps.add(e);
     for (const e of f.late) answers.add(e);
     for (const n of f.lateCalls) for (const e of facts.get(n)?.sends ?? []) answers.add(e);
   }
-  return { bumps: [...bumps].sort(cmp), answers: [...answers].sort(cmp) };
+  // Spec 16.2: an event changes the token only when every place that sends it changes it on the same path: a statement
+  // that always runs beside the send (in the send's own block or a block around it, not in a branch the send is not in,
+  // nor in a callback), or a call of a method that always changes it. A send on a path that leaves the token as it was
+  // (the fix panel's close) is not a bump, however many other paths in the method change it.
+  const tokenWrite = (/** @type {Node} */ n) => !!token && ((n.type === 'UpdateExpression' && field(n.argument) === token) || (n.type === 'AssignmentExpression' && field(n.left) === token));
+  /** Writes the token whenever it runs: not inside a branch, a short-circuit, or a function. @param {Node} node @param {Set<string>} always */
+  const writesAlways = (node, always) => {
+    let hit = false;
+    walk(node, (n) => {
+      if (hit) return false;
+      if (n !== node && (isFunction(n) || n.type === 'ConditionalExpression' || n.type === 'IfStatement' || n.type === 'SwitchStatement' || n.type === 'TryStatement'
+        || n.type === 'ForStatement' || n.type === 'ForOfStatement' || n.type === 'ForInStatement' || n.type === 'WhileStatement' || n.type === 'DoWhileStatement')) return false;
+      if (n.type === 'LogicalExpression') { walk(n.left, (m) => { if (tokenWrite(m)) hit = true; }); return false; }
+      if (tokenWrite(n)) hit = true;
+      if (n.type === 'CallExpression' && always.has(callee(n) ?? '')) hit = true;
+    });
+    return hit;
+  };
+  const bodyOf = (/** @type {Node} */ fn) => fn.body?.type === 'BlockStatement' ? fn.body.body : fn.body ? [fn.body] : [];
+  /** @type {Set<string>} methods that always change the token */
+  const always = new Set();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [name, fn] of owner.methods) if (!always.has(name) && bodyOf(fn).some((st) => writesAlways(st, always))) { always.add(name); changed = true; }
+  }
+  /** @type {Map<string, boolean>} event → every send of it changes the token */
+  const sentWithBump = new Map();
+  for (const [, fn] of owner.methods) {
+    walk(fn, (n, parents) => {
+      if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
+      if (n.type !== 'CallExpression' || callee(n) !== send) return;
+      const events = literalsOf(unwrap(n.arguments[0]));
+      if (!events.length) return;
+      // the blocks around the send, inside its own function: a statement beside it in any of them that always writes
+      const chain = [...parents, n];
+      let fnIndex = -1;
+      for (let i = chain.length - 1; i >= 0; i--) if (isFunction(chain[i])) { fnIndex = i; break; }
+      let bumped = false;
+      for (let i = fnIndex + 1; i < chain.length && !bumped; i++) {
+        const b = chain[i];
+        const list = b.type === 'BlockStatement' || b.type === 'StaticBlock' ? b.body : null;
+        if (!list) continue;
+        const inside = chain[i + 1];
+        for (const st of list) if (st !== inside && writesAlways(st, always)) { bumped = true; break; }
+      }
+      // the send's own statement: `this.#run++; this.#send(…)` written on one line as two statements is covered above; a
+      // sequence (`this.#run++, this.#send(…)`) is not
+      for (const e of events) sentWithBump.set(e, (sentWithBump.get(e) ?? true) && bumped);
+    });
+  }
+  const bumps = [...sentWithBump].filter(([, b]) => b).map(([e]) => e);
+  return { bumps: bumps.sort(cmp), answers: [...answers].sort(cmp) };
 }
 
 /** The string values an event argument can have: a literal, or either side of `a ? 'x' : 'y'` / `a || 'x'`. @param {Node} n @returns {string[]} */

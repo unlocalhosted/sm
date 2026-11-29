@@ -11,7 +11,8 @@
 //     "machines": ["blueprint", "fix-panel", "cleanup"],
 //     "links": [
 //       { "when": "blueprint.leave", "then": ["fix-panel.close"] },        // the same step moves the others too
-//       { "when": "cleanup.read", "only": ["fix-panel.resting"] }          // this event happens only while …
+//       { "when": "cleanup.read", "only": ["fix-panel.resting"] },         // this event happens only while …
+//       { "when": "changes.apply", "unless": ["cleanup.writing"] }         // … or never while
 //     ],
 //     "promises": { "oneWriterAtATime": { "never": ["fix-panel.writing", "cleanup.writing"] } },
 //     "bound": 2                                                           // flights each machine starts, at most
@@ -25,7 +26,7 @@ import { closest as nearest, listed, cmp, finish } from './findings.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
-/** @typedef {{ when: string, then: string[], only: string[], line: number }} Link */
+/** @typedef {{ when: string, then: string[], only: string[], unless: string[], line: number }} Link */
 /**
  * @typedef {{ id: string, file: string, line: number, about: string | null, machines: string[], links: Link[],
  *   promises: import('./promises.mjs').Promise_[], promiseLines: Record<string, number>, bound: number, findings: any[], valid: boolean }} System
@@ -33,7 +34,7 @@ import { closest as nearest, listed, cmp, finish } from './findings.mjs';
 
 export const SYSTEMS_DIR = '.state/systems';
 const KEYS = ['about', 'bound', 'id', 'links', 'machines', 'promises', 'schema'];
-const LINK_KEYS = ['only', 'then', 'when'];
+const LINK_KEYS = ['only', 'then', 'unless', 'when'];
 
 /** @param {string} rel */
 export function isSystem(rel) { return /^\.state\/systems\/[^/]+\.json$/.test(rel); }
@@ -151,14 +152,17 @@ export async function readSystem(path, text, machines) {
       const where = `links[${i}]`;
       const when = le.has('when') ? literal(m, 'when', le.get('when').value, 'string') : null;
       if (!when) { if (!le.has('when')) m.findings.push(fmt(m, node, 'sm/system-link', where, 'A link says `when`: the event (`<machine>.<event>`) that sets it off.', 'Add `"when": "<machine>.<event>"`.')); continue; }
-      const thenN = le.get('then'), onlyN = le.get('only');
-      if (!!thenN === !!onlyN) {
-        m.findings.push(fmt(m, node, 'sm/system-link', where, thenN ? 'A link says `then` or `only`, not both.' : 'A link says what `when` does: `then` (other machines move in the same step) or `only` (it happens only while these states hold).',
-          thenN ? 'Split it into two links.' : 'Add `"then": ["<machine>.<event>"]` or `"only": ["<machine>.<state>"]`.'));
+      const thenN = le.get('then'), onlyN = le.get('only'), unlessN = le.get('unless');
+      const said = [thenN && 'then', onlyN && 'only', unlessN && 'unless'].filter(Boolean);
+      if (said.length !== 1) {
+        m.findings.push(fmt(m, node, 'sm/system-link', where, said.length ? `A link says one of \`then\`, \`only\` or \`unless\`; this says ${said.map(x => `\`${x}\``).join(' and ')}.`
+          : 'A link says what `when` does: `then` (other machines move in the same step), `only` (it happens only while these states hold) or `unless` (never while they hold).',
+          said.length ? 'Split it into one link each.' : 'Add `"then": ["<machine>.<event>"]`, `"only": ["<machine>.<state>"]` or `"unless": ["<machine>.<state>"]`.'));
         continue;
       }
       const w = ref({ value: when.value, node: when }, 'event', where);
-      const list = literal(m, thenN ? 'then' : 'only', (thenN ?? onlyN).value, 'array');
+      const kindN = /** @type {'then' | 'only' | 'unless'} */ (said[0]);
+      const list = literal(m, kindN, /** @type {any} */ (le.get(kindN)).value, 'array');
       if (!w || !list) continue;
       /** @type {string[]} */
       const good = [];
@@ -168,7 +172,7 @@ export async function readSystem(path, text, machines) {
         if (thenN && r.machine === w.machine) { m.findings.push(fmt(m, it.node, 'sm/system-link', `${where}:${it.value}`, `\`${it.value}\` is the same machine as \`when\`; a machine takes one event at a time.`, 'Link it to another machine.')); continue; }
         good.push(it.value);
       }
-      if (good.length === list.length) sys.links.push({ when: when.value, then: thenN ? good : [], only: onlyN ? good : [], line: position(lines, node.start) });
+      if (good.length === list.length) sys.links.push({ when: when.value, then: kindN === 'then' ? good : [], only: kindN === 'only' ? good : [], unless: kindN === 'unless' ? good : [], line: position(lines, node.start) });
     }
   }
   if (top.has('promises')) {

@@ -9,15 +9,17 @@
 //
 // Names in a hand-written `tla` promise: st.<machine> (its state), run.<machine>, air (the answers: <<machine, flight,
 // run, state that started it>>), last ([m, kind, from, event, to, flight]); a machine id's dashes are underscores.
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { createHash, } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { runModel } from './tla.mjs';
 import { cmp } from './findings.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
 /** @typedef {import('./promises.mjs').Promise_} Promise_ */
 /** @typedef {{ id: string, c: Canonical, facts: { bumps: string[], answers: string[] | null } }} Member */
-/** @typedef {{ when: string, then: string[], only: string[] }} Link */
+/** @typedef {{ when: string, then: string[], only: string[], unless?: string[] }} Link */
 
 const q = (/** @type {string} */ s) => JSON.stringify(s);
 const set = (/** @type {string[]} */ xs) => `{${xs.map(q).join(', ')}}`;
@@ -53,6 +55,8 @@ export function buildModel(name, members, links, promises, bound) {
     L.push(`Edges_${f} == {${c.states.flatMap(s => s.on.map(o => `<<${q(s.name)}, ${q(o.event)}, ${q(o.to)}>>`)).join(', ')}}`);
     L.push(`States_${f} == ${set(c.states.map(s => s.name))}`);
     L.push(`Handles_${f}(s, e) == \\E t \\in States_${f} : <<s, e, t>> \\in Edges_${f}`);
+    // a state that ignores an event on purpose (its code hands a late answer elsewhere, as \`ifLeft\` says)
+    L.push(`Declines_${f} == {${c.states.flatMap(s => s.ignores.map(e => `<<${q(s.name)}, ${q(e)}>>`)).join(', ')}}`);
     L.push(`Target_${f}(s, e) == CHOOSE t \\in States_${f} : <<s, e, t>> \\in Edges_${f}`);
     L.push(`Flying_${f} == {${flying.map(s => `<<${q(s.name)}, ${q(/** @type {string} */ (s.flight))}>>`).join(', ')}}`);
     L.push(`IsFlight_${f}(s) == \\E p \\in Flying_${f} : p[1] = s`);
@@ -64,6 +68,7 @@ export function buildModel(name, members, links, promises, bound) {
     L.push(`Answers_${f}(h) == ${flying.length ? `CASE ${flying.map(s => `h = ${q(s.name)} -> ${set(answersFrom(s.name))}`).join(' [] ')} [] OTHER -> {}` : '{}'}`);
     L.push(`Pushed_${f} == ${set([...pushed].filter(e => allEvents.includes(e)).sort(cmp))}`);
     L.push(`Timed_${f} == ${set(timeouts.map(x => x.name))}`);
+    L.push(`PhaseChecked_${f} == ${set(c.flights.filter(x => x.checksPhase).map(x => x.name))}`);
   }
   const ids = members.map(m => m.id);
   // every conjunction ends its lines with /\ (a line that starts with /\ is a bullet to TLA+, and must line up)
@@ -87,11 +92,13 @@ export function buildModel(name, members, links, promises, bound) {
     walk(mid, e);
     return out;
   };
-  const guardOf = (/** @type {string} */ mid, /** @type {string} */ e) => links.filter(l => l.when === `${mid}.${e}` && l.only.length).map(l => {
+  // `only`: for each machine named, its state is one of those listed for it; `unless`: none of the listed states holds
+  const guardOf = (/** @type {string} */ mid, /** @type {string} */ e) => links.filter(l => l.when === `${mid}.${e}` && (l.only.length || l.unless?.length)).map(l => {
     /** @type {Map<string, string[]>} */
     const by = new Map();
-    for (const r of l.only) { const [om, os] = [r.slice(0, r.indexOf('.')), r.slice(r.indexOf('.') + 1)]; by.set(om, [...(by.get(om) ?? []), os]); }
-    return [...by].map(([om, ss]) => `st.${fid(om)} \\in ${set(ss)}`).join(' /\\ ');
+    const refs = l.only.length ? l.only : /** @type {string[]} */ (l.unless);
+    for (const r of refs) { const [om, os] = [r.slice(0, r.indexOf('.')), r.slice(r.indexOf('.') + 1)]; by.set(om, [...(by.get(om) ?? []), os]); }
+    return [...by].map(([om, ss]) => `${l.only.length ? '' : '~'}(st.${fid(om)} \\in ${set(ss)})`).join(' /\\ ');
   });
   /** The TLA+ for moving `mid` by `e` (it handles it) and everything linked, with `kind` and `flight` for `last`. */
   const move = (/** @type {string} */ mid, /** @type {string} */ e, /** @type {string} */ kind, /** @type {string} */ flightExpr, /** @type {string} */ airBase) => {
@@ -125,8 +132,10 @@ export function buildModel(name, members, links, promises, bound) {
     for (const e of answers) {
       const a = `Land_${f}_${e}`;
       const taken = move(m.id, e, `IF st.${f} = p[4] THEN "landed" ELSE "stale"`, 'p[2]', '(air \\ {p})');
-      const left = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> IF p[3] = run.${f} THEN "ignored" ELSE "dropped", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);
-      L.push(`${a} == \\E p \\in air : ${and([`p[1] = ${q(f)}`, `${q(e)} \\in Answers_${f}(p[4])`, `IF p[3] = run.${f} /\\ Handles_${f}(st.${f}, ${q(e)})\n    THEN (${taken})\n    ELSE (${left})`])}`);
+      // the code checks the phase: an answer whose state was left goes where ifLeft says, and moves nothing
+      const handed = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> "orphaned", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);
+      const left = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> IF p[3] # run.${f} THEN "dropped" ELSE IF <<st.${f}, ${q(e)}>> \\in Declines_${f} THEN "declined" ELSE "ignored", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);
+      L.push(`${a} == \\E p \\in air : ${and([`p[1] = ${q(f)}`, `${q(e)} \\in Answers_${f}(p[4])`, `IF p[2] \\in PhaseChecked_${f} /\\ st.${f} # p[4]\n    THEN (${handed})\n    ELSE IF p[3] = run.${f} /\\ Handles_${f}(st.${f}, ${q(e)})\n    THEN (${taken})\n    ELSE (${left})`])}`);
       actions.push(a); fair.push(a);
     }
     for (const fl of c.flights.filter(x => x.timeout)) {
@@ -191,6 +200,8 @@ export function storyOf(trace, fields, looped) {
       : `${w}the late ${fl} answer \`${ev}\` lands in \`${from}\`, which it does not belong to, and moves it to \`${to}\``;
     else if (k === 'ignored') line = `${w}the ${fl} answer \`${ev}\` lands in \`${from}\`, which does not take it: it is lost`;
     else if (k === 'dropped') line = `${w}a late ${fl} answer \`${ev}\` is dropped in \`${from}\``;
+    else if (k === 'orphaned') line = `${w}the ${fl} answer \`${ev}\` arrives in \`${from}\`, after its state was left: it goes where \`ifLeft\` says`;
+    else if (k === 'declined') line = `${w}the ${fl} answer \`${ev}\` lands in \`${from}\`, which declines it on purpose`;
     else if (k === 'lost') line = `${w}the ${fl} answer never comes`;
     else if (k === 'timeout') line = `${w}${fl} takes too long: \`${ev}\` in \`${from}\` → \`${to}\``;
     else line = `${k}`;
@@ -203,6 +214,19 @@ export function storyOf(trace, fields, looped) {
   }
   if (looped && out.length) out.push('and from there it can go round for ever without leaving');
   return out;
+}
+
+// A verdict depends only on the model's text, its configuration and the checker: it is kept under their hash in
+// .state/cache/models, so an edit that leaves the model as it was answers at once (a system took 8 s to check).
+const CHECKER = (() => { try { return JSON.parse(readFileSync(join(dirname(createRequire(import.meta.url).resolve('everystate')), '..', 'package.json'), 'utf8')).version; } catch { return '?'; } })();
+/** @param {string} cacheDir @param {string[]} parts @param {() => any} run */
+function cached(cacheDir, parts, run) {
+  const key = createHash('sha1').update([CHECKER, ...parts].join('\0')).digest('hex');
+  const path = join(cacheDir, `${key}.json`);
+  if (existsSync(path)) { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { /* run it again */ } }
+  const r = run();
+  if (r.status === 'ok' || r.status === 'invariant' || r.status === 'liveness') { mkdirSync(cacheDir, { recursive: true }); writeFileSync(path, JSON.stringify(r)); }
+  return r;
 }
 
 /**
@@ -218,7 +242,7 @@ export function checkModel(dir, name, members, links, promises, bound) {
     writeFileSync(join(dir, cfg), ch.text);
     const mod = ch.own ? `${name}_${ch.name}` : name;
     if (ch.own) writeFileSync(join(dir, `${mod}.tla`), ch.own);
-    const r = runModel(dir, mod, cfg);
+    const r = cached(join(dir, '..', 'cache', 'models'), [module, ch.text, ch.own ?? ''], () => runModel(dir, mod, cfg));
     if (r.distinct != null) distinct = Math.max(distinct ?? 0, r.distinct);
     const base = { name: ch.name, kind: ch.kind, why: ch.why };
     if (r.status === 'ok') return { ...base, status: 'kept' };

@@ -57,6 +57,7 @@ export async function lintFindings(file, parsed, group) {
     } else out.push(...singleWriter(mctx), ...sendRules(mctx), ...sendCalls(mctx));
   }
   if (group.some(m => m.form === 'file') || ctx.tokenOk) out.push(...flightCheck(ctx));
+  out.push(...phaseClaims(ctx));
   out.push(...timerHandle(ctx));
   return out;
 }
@@ -529,6 +530,52 @@ function queuedCode(ctx) {
     const name = member ? nameOf.get(member) : null;
     return !!name && queuedMethods.has(name) && (fn === member || fn === bodyOf(member));
   };
+}
+
+// ---------- 3.11 flight-phase ----------
+
+/**
+ * A flight that says `checksPhase` (spec 16.2) promises that the code compares the phase with the flight's state before it
+ * sends an answer, so an answer whose state was left goes where `ifLeft` says. The claim lets the model treat such an
+ * answer as handed over, so it is checked: every function that sends one of the flight's answers after an await must
+ * compare the phase field with one of the flight's states (`this.#phase === 'writing'`) before that send.
+ * @param {Ctx} ctx
+ */
+function phaseClaims(ctx) {
+  const out = [];
+  for (const m of ctx.machines) {
+    const t = /** @type {import('./machine.mjs').Table} */ (m.table);
+    if (!t.field) continue;
+    for (const [flight, f] of Object.entries(t.flights)) {
+      if (!f.checksPhase) continue;
+      const homes = Object.entries(t.states).filter(([, s]) => s.flight === flight).map(([n]) => n);
+      const answers = new Set(homes.flatMap(h => Object.keys(t.states[h].on)).filter(e => !t.cancel.includes(e)));
+      const send = t.send ?? (ctx.isClass ? '#send' : 'send');
+      walkOwner(ctx, ctx.owner.node, (node, parents) => {
+        if (node.type !== 'CallExpression' || calledMethod(ctx, node) !== send) return;
+        const sent = literals(node.arguments[0]).filter(e => answers.has(e));
+        if (!sent.length) return;
+        let fn = null;
+        for (let i = parents.length - 1; i >= 0; i--) if (isFunction(parents[i])) { fn = parents[i]; break; }
+        if (!fn) return;
+        let awaited = false, compared = false;
+        walk(fn, (n) => {
+          if (n !== fn && isFunction(n)) return false;
+          if (n.start >= node.start) return false;
+          if (n.type === 'AwaitExpression') awaited = true;
+          if (n.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(n.operator)) {
+            for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) { const lit = unwrap(b); if (fieldOf(ctx, a) === t.field && isStringLiteral(lit) && homes.includes(lit.value)) compared = true; }
+          }
+        });
+        if (!awaited && !thenCallback(fn, parents.slice(0, parents.indexOf(fn)))) return;
+        if (compared) return;
+        out.push(report(ctx, node, 'sm/flight-phase', scopeOf(ctx, parents), `${flight}:${sent.join(',')}`,
+          `\`flights.${flight}\` says \`checksPhase\`, but this sends \`${sent.join('`, `')}\` without comparing \`${t.field}\` with ${homes.map(h => `'${h}'`).join(' or ')} first.`,
+          `Before the send: \`if (${ctx.isClass ? 'this.' : ''}${t.field} !== '${homes[0]}') { /* left: ${f.ifLeft === 'handOff' ? 'hand it to the host' : 'drop it'} */ return; }\`. Or remove \`checksPhase\` from the flight.`, m.id));
+      });
+    }
+  }
+  return out;
 }
 
 // ---------- 3.6 timer-handle ----------

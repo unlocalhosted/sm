@@ -16,7 +16,7 @@ const CONFIG_KEYS = ['binding', 'cancel', 'flights', 'id', 'initial', 'promises'
 const BINDING_KEYS = ['field', 'file', 'flags', 'function', 'owner', 'queue', 'serialCalls', 'token'];
 const STATE_KEYS = ['final', 'flight', 'ignores', 'on'];
 const STATE_KEYS_CONFIG = ['final', 'flight', 'ignores', 'is', 'on'];
-const FLIGHT_KEYS = ['ifLeft', 'timeout'];
+const FLIGHT_KEYS = ['checksPhase', 'ifLeft', 'timeout'];
 const REQUIRED_FILE = ['id', 'owner', 'field', 'initial', 'states'];
 const REQUIRED_CONFIG = ['id', 'binding', 'initial', 'states'];
 const MEANING = {
@@ -46,11 +46,11 @@ const MEANING = {
  * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null,
  *   initial: string, cancel: string[],
  *   states: Record<string, { on: Record<string, string>, ignores: string[], flight: string | null, final: boolean, is: Record<string, boolean | null | 'set'> | null }>,
- *   flights: Record<string, { ifLeft: string, timeout: string | null }>, domains: Record<string, 'boolean' | 'nullable'>,
+ *   flights: Record<string, { ifLeft: string, timeout: string | null, checksPhase: boolean }>, domains: Record<string, 'boolean' | 'nullable'>,
  *   queue: string[], serialCalls: boolean, promises: import('./promises.mjs').Promise_[] }} Table
  * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null, initial: string, cancel: string[],
  *   states: { name: string, final: boolean, flight: string | null, ignores: string[], is: Record<string, boolean | null | 'set'> | null, on: { event: string, to: string }[] }[],
- *   flights: { name: string, ifLeft: string, timeout: string | null }[], promises: { name: string, kind: string, refs: string[], expr: string | null, why: string | null }[] }} Canonical
+ *   flights: { name: string, ifLeft: string, timeout: string | null, checksPhase: boolean }[], promises: { name: string, kind: string, refs: string[], expr: string | null, why: string | null }[] }} Canonical
  * @typedef {{ kind: 'class' | 'module' | 'function', name: string, label: string, node: Node, fields: Map<string, Node>, methods: Map<string, Node>, lets: Set<string>, hasAsync: boolean }} Owner
  */
 
@@ -475,7 +475,11 @@ export function readTable(m) {
         }
         const timeout = ff.has('timeout') ? literal(m, 'timeout', ff.get('timeout').value, 'string') : null;
         if (timeout) m.spans[`flights.${name}.timeout`] = timeout;
-        flights[name] = { ifLeft: ifLeft.value, timeout: timeout ? timeout.value : null };
+        // spec 16.2: the code compares the phase with the flight's state after its guard, so a result that lands after the
+        // state was left goes where ifLeft says even when the token did not change (lint 3.11 checks the code does)
+        const checksPhase = ff.has('checksPhase') ? literal(m, 'checksPhase', ff.get('checksPhase').value, 'boolean')?.value === true : false;
+        if (checksPhase) m.spans[`flights.${name}.checksPhase`] = ff.get('checksPhase').key;
+        flights[name] = { ifLeft: ifLeft.value, timeout: timeout ? timeout.value : null, checksPhase };
       }
     }
   }
@@ -553,7 +557,7 @@ export function canonical(t) {
         on: Object.keys(s.on).sort(cmp).map(event => ({ event, to: s.on[event] })),
       };
     }),
-    flights: Object.keys(t.flights).sort(cmp).map(name => ({ name, ifLeft: t.flights[name].ifLeft, timeout: t.flights[name].timeout ?? null })),
+    flights: Object.keys(t.flights).sort(cmp).map(name => ({ name, ifLeft: t.flights[name].ifLeft, timeout: t.flights[name].timeout ?? null, checksPhase: !!t.flights[name].checksPhase })),
     promises: canonicalPromises(t.promises ?? []),
   };
 }

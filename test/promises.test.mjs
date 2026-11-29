@@ -226,7 +226,7 @@ test('system: the notice outlives a cancelled upload until cancel hides it too, 
   } finally { remove(root2); }
 });
 
-test('system mistakes: an unknown machine, state or event names the nearest; a link says then or only; check reads it on its own', () => {
+test('system mistakes: an unknown machine, state or event names the nearest; a link says one thing; check reads it on its own', () => {
   const bad = system({
     machines: ['upload', 'notise'],
     links: [{ when: 'upload.sned', then: ['notice.show'] }, { when: 'upload.send', then: ['upload.cancel'], only: ['upload.idle'] }],
@@ -240,7 +240,7 @@ test('system mistakes: an unknown machine, state or event names the nearest; a l
     const msgs = r.json.findings.map(f => `${f.rule}: ${f.message} | ${f.fix}`);
     assert.ok(msgs.includes('sm/system-machine-unknown: No machine has id `notise`. | Use `notice`, or declare the machine first (`sm list` names every one).'), msgs.join('\n'));
     assert.ok(msgs.some(m => m.startsWith('sm/system-ref: `upload` has no event `sned`') && m.includes('Use `upload.send`')), msgs.join('\n'));
-    assert.ok(msgs.some(m => m.startsWith('sm/system-link: A link says `then` or `only`, not both.')), msgs.join('\n'));
+    assert.ok(msgs.some(m => m.startsWith('sm/system-link: A link says one of `then`, `only` or `unless`; this says `then` and `only`.')), msgs.join('\n'));
     assert.ok(msgs.some(m => m.startsWith('sm/promise-ref: `upload` has no state `idel`') && m.includes('Use `idle`')), msgs.join('\n'));
     assert.ok(r.json.findings.every(f => f.file === '.state/systems/upload-notice.json' && f.line > 1 && f.key.includes('|system:upload-notice|')));
     const p = sm(root, ['prove', 'upload-notice']);
@@ -261,5 +261,51 @@ test('hook: editing a system or a promised table blocks on a broken promise, wit
       assert.match(r.stderr, /breaks its promise `noticeOnlyWhileSending`/);
       assert.match(r.stderr, /upload-notice\.json/);
     }
+  } finally { remove(root); }
+});
+
+test('unless: an event that never happens while a state holds; the notice may show only when the upload is not idle', () => {
+  const sys = system({
+    links: [{ when: 'upload.send', then: ['notice.show'] }, { when: 'upload.sent', then: ['notice.hide'] }, { when: 'upload.cancel', then: ['notice.hide'] },
+      { when: 'notice.show', unless: ['upload.idle', 'upload.done'] }],
+    promises: { noticeOnlyWhileSending: { never: ['upload.idle', 'notice.shown'] } },
+  });
+  const root = repo({ 'upload.js': text(upload({ states: SAFE })), 'notice.js': text(NOTICE), '.state/systems/upload-notice.json': text(sys) });
+  try {
+    const p = sm(root, ['prove', 'upload-notice']);
+    assert.equal(p.code, 0, p.stdout);
+    assert.deepEqual(sm(root, ['show', 'upload-notice']).json.system.links.at(-1), { when: 'notice.show', then: [], only: [], unless: ['upload.idle', 'upload.done'] });
+  } finally { remove(root); }
+});
+
+test('checksPhase: a flight whose code compares the phase after its guard hands a late answer over; a claim the code does not keep is a finding', () => {
+  // close keeps the token: without checksPhase the answer lands in idle and is lost; the code below checks the phase first
+  const phased = upload({ states: SAFE, bumps: false, flights: "{ send: { ifLeft: 'handOff', checksPhase: true } }", promises: "{ sentTaken: { answered: 'send' } }" })
+    .replace("    if (run !== this.#run) return;\n    this.#send('sent');", "    if (run !== this.#run) return;\n    if (this.#status !== 'sending') { this.handOff?.(); return; }\n    this.#send('sent');");
+  const root = repo({ 'upload.js': text(phased) });
+  try {
+    const r = sm(root, ['check', 'upload.js']);
+    assert.equal(r.code, 0, r.stdout);
+    assert.equal(sm(root, ['prove', 'upload']).json.results[0].checks.find(c => c.name === 'sentTaken').status, 'kept');
+  } finally { remove(root); }
+  const claimed = upload({ states: SAFE, bumps: false, flights: "{ send: { ifLeft: 'handOff', checksPhase: true } }" });
+  const root2 = repo({ 'upload.js': text(claimed) });
+  try {
+    const r = sm(root2, ['check', 'upload.js']);
+    assert.equal(r.code, 1);
+    const f = r.json.findings.find(x => x.rule === 'sm/flight-phase');
+    assert.equal(f.message, "`flights.send` says `checksPhase`, but this sends `sent` without comparing `#status` with 'sending' first.");
+    assert.match(f.fix, /^Before the send: `if \(this\.#status !== 'sending'\)/);
+  } finally { remove(root2); }
+});
+
+test('a verdict is kept until the model changes: the second prove of an unchanged system reads it back', () => {
+  const sys = system({ links: [{ when: 'upload.send', then: ['notice.show'] }], promises: { p: { never: ['upload.done', 'notice.hidden'] } } });
+  const root = repo({ 'upload.js': text(upload({ states: SAFE })), 'notice.js': text(NOTICE), '.state/systems/upload-notice.json': text(sys) });
+  try {
+    const first = sm(root, ['prove']);
+    const t0 = performance.now(); const second = sm(root, ['prove']); const ms = performance.now() - t0;
+    assert.equal(second.stdout, first.stdout);
+    assert.ok(ms < 1500, `${ms} ms`);
   } finally { remove(root); }
 });

@@ -39,7 +39,7 @@ test('cli: show prints the canonical table with defaults filled in and every lis
     assert.equal(m.line, 3);
     assert.equal(m.send, '#send', 'the default send is filled in');
     assert.equal(m.token, '#flight');
-    assert.deepEqual(m.flights, [{ ifLeft: 'drop', name: 'undo', timeout: null }, { ifLeft: 'handOff', name: 'write', timeout: null }]);
+    assert.deepEqual(m.flights, [{ checksPhase: false, ifLeft: 'drop', name: 'undo', timeout: null }, { checksPhase: false, ifLeft: 'handOff', name: 'write', timeout: null }]);
     assert.deepEqual(m.promises, []);
     assert.deepEqual(m.states.map(s => s.name), ['closed', 'holding', 'keeping', 'resting', 'undoing', 'writing']);
     assert.deepEqual(m.states[0], {
@@ -244,12 +244,12 @@ test('cli: the cache serves repeated runs byte for byte, the index answers one-f
     assert.deepEqual(Object.keys(index), ['fix-panel', 'walkthrough']);
     assert.equal(index['fix-panel'].file, 'fixpanel.js');
     assert.ok(existsSync(join(cacheDir, `${index['fix-panel'].entry}.json`)));
-    const entries = readdirSync(cacheDir).filter(n => n !== 'index.json');
+    const entries = readdirSync(cacheDir).filter(n => n !== 'index.json' && n !== 'models'); // models: the checker's verdicts (spec 16.5)
     assert.equal(entries.length, 2, 'one entry per file');
     const warm = sm(root, ['check']);
     assert.equal(warm.stdout, cold.stdout);
     assert.equal(sm(root, ['check', '--no-cache']).stdout, cold.stdout);
-    assert.deepEqual(readdirSync(cacheDir).filter(n => n !== 'index.json'), entries, 'a warm run writes nothing new');
+    assert.deepEqual(readdirSync(cacheDir).filter(n => n !== 'index.json' && n !== 'models'), entries, 'a warm run writes nothing new');
     // the index points `on` at one file: move the machine's file and the index miss falls back to the scan
     renameSync(join(root, 'fixpanel.js'), join(root, 'panel.js'));
     const moved = sm(root, ['on', 'fix-panel', 'holding', 'escape']);
@@ -261,7 +261,7 @@ test('cli: the cache serves repeated runs byte for byte, the index answers one-f
     writeFileSync(join(root, 'panel.js'), readFileSync(join(root, 'panel.js'), 'utf8').replace("escape: 'resting', close: 'closed', unmount: 'closed' } },\n    keeping", "escape: 'keeping', close: 'closed', unmount: 'closed' } },\n    keeping"));
     assert.equal(sm(root, ['on', 'fix-panel', 'holding', 'escape']).json.to, 'keeping');
     // a corrupt entry is a miss, not a failure
-    for (const name of readdirSync(cacheDir)) if (name !== 'index.json') writeFileSync(join(cacheDir, name), '{ not json');
+    for (const name of readdirSync(cacheDir)) if (name !== 'index.json' && name !== 'models') writeFileSync(join(cacheDir, name), '{ not json');
     const healed = sm(root, ['check']);
     assert.equal(healed.code, cold.code, healed.stdout);
     assert.deepEqual(healed.json.summary, cold.json.summary);
