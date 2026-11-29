@@ -51,3 +51,60 @@ test('queue: writes inside the owner queue and a counter bracket need no token; 
     assert.deepEqual(r.json.findings.map(f => [f.rule, f.key]), [['sm/flight-check', 'sm/flight-check|store.ts|Store.tick|count|1']]);
   } finally { remove(root); }
 });
+
+test('implicit-machine: a numbered phase is a machine; a counter is not', () => {
+  const src = `export class Tour {
+  #step = 0;
+  #seen = 0;
+  next() { if (this.#step === 0) this.#step = 1; else if (this.#step === 1) this.#step = 2; this.#seen++; }
+  back() { this.#step = 0; }
+  done() { return this.#seen > 3; }
+}
+`;
+  const root = repo({ 'tour.js': { text: src } });
+  try {
+    const r = sm(root, ['check', 'tour.js']);
+    assert.deepEqual(r.json.findings.map(f => [f.rule, f.key]), [['sm/implicit-machine', 'sm/implicit-machine|tour.js|Tour|phase:#step|1']]);
+    assert.equal(r.json.findings[0].message, '`Tour.#step` is a numbered machine without a table: it holds `0`, `1`, `2`, is written from 3 places and steered on by comparing it with `0`, `1`.');
+  } finally { remove(root); }
+});
+
+test('implicit-machine: flags kept in an object (directly or through an alias) are a machine; one method toggling one is not', () => {
+  const src = `export class Step {
+  #rn = null;
+  #el = null;
+  plan() { this.#rn = { plan: 1, open: false, busy: false }; }
+  open() { this.#rn.open = true; }
+  close() { const rn = this.#rn; rn.open = false; }
+  async go() { const rn = this.#rn; if (!rn || rn.busy) return; rn.busy = true; await fetch('/'); rn.busy = false; }
+  html() { return this.#rn?.open ? 'open' : 'closed'; }
+  flash() { this.#el.hidden = false; this.#el.hidden = true; if (this.#el.hidden) return; }
+}
+`;
+  const root = repo({ 'step.js': { text: src } });
+  try {
+    const r = sm(root, ['check', 'step.js']);
+    assert.deepEqual(r.json.findings.map(f => f.key), ['sm/implicit-machine|step.js|Step|nested:#rn:open|1']);
+    assert.match(r.json.findings[0].message, /^`Step\.#rn` keeps a machine in its object: `\.open` is set from 2 methods and steered on\.$/);
+  } finally { remove(root); }
+});
+
+test('owner-unused: a machine whose class nothing creates, in a file the repo uses, is advice; created once, it is not', () => {
+  const lamp = `/** @machine */
+export const LAMP = { id: 'lamp', owner: 'Lamp', field: '#phase', initial: 'off', states: { off: { on: { flip: 'on' } }, on: { on: { flip: 'off' } } } };
+export class Lamp {
+  #phase = LAMP.initial;
+  #send(event) { const next = LAMP.states[this.#phase]?.on?.[event]; if (next) this.#phase = next; return !!next; }
+  flip() { this.#send('flip'); }
+}
+`;
+  // lamp.js is used (its LAMP table is imported), the Lamp class never is
+  const root = repo({ 'lamp.js': { text: lamp }, 'app.js': { text: "import { LAMP } from './lamp.js';\nexport const first = LAMP.initial;\n" } });
+  try {
+    const r = sm(root, ['check']);
+    assert.equal(r.code, 0, 'advice never blocks');
+    assert.deepEqual(r.json.findings.map(f => [f.rule, f.level, f.message]), [['sm/owner-unused', 'advice', 'Nothing in the code creates `Lamp` (no `new Lamp`), so machine `lamp` describes code that never runs.']]);
+  } finally { remove(root); }
+  const used = repo({ 'lamp.js': { text: lamp }, 'app.js': { text: "import { Lamp } from './lamp.js';\nexport const lamp = new Lamp();\n" } });
+  try { assert.deepEqual(sm(used, ['check']).json.findings, []); } finally { remove(used); }
+});

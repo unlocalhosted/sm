@@ -622,8 +622,29 @@ function) whose first parameter is assigned to the field in its own body. `this.
 **Fail** `test/fixtures/implicit/upload/before.js` (phase `#status`, latch `#busy`); the old fix panel's six flags.
 **Pass** `after.js` of both. On plumb at `8f1cd81c`: 17 findings, all in the baseline.
 
-**Limits**: numeric phases (`#step = 0..4`) are not read; a write through a second method call is not followed; a
-nullable field (`#drag = null` / `= {…}`) is not a flag.
+Two more shapes (2026-11-29, measured on plumb before they were added):
+
+- **numbered phase**: a field whose initializer is a number, written with two or more numbers from two or more places,
+  compared (`===`, `!==`) with a number it holds, and never counted (`++`, `+=`: a counter is no phase). Key detail
+  `phase:<field>`. Message: `` `<Owner.field>` is a numbered machine without a table<beside>: it holds `0`, `1`, …, is written from <n> places and steered on by comparing it with … ``
+- **flags in an object**: a property of an owner field's object (`this.#dk.busy`, or through an alias, `const dk =
+  this.#dk; dk.busy = true`) set to two or more literals from two or more methods and read as a condition: the field
+  keeps a machine in its properties (a step's `{ plan, open, busy, done, err }`; a panel's `hidden`). One finding per
+  field. Key detail `nested:<field>:<props sorted>`. Message: `` `<Owner.field>` keeps a machine in its object<beside>: `.busy`, `.open` are set from <n> methods and steered on. ``
+- A field that only holds an object or `null` is not flagged: on plumb, of six such fields three were modes and three
+  were results waiting to be shown, which a reading of the code cannot tell apart. The modes among them showed through
+  the flags they kept (the second shape).
+
+**Limits**: a write through a second method call is not followed.
+
+### 3.12 `sm/owner-unused` (advice)
+
+A machine whose class nothing uses, in a file the repo does use: the class's file is imported somewhere in `include`,
+and no import names the class, nothing writes `new <Owner>` or `extends <Owner>`, and no custom element is defined with
+it. Its table describes code that never runs (plumb's spacing layer, found by a person before this rule). A one-file
+repo, or a library whose classes are made by its users, is not reported: its file is not imported. Message:
+`` Nothing in the code creates `<Owner>` (no `new <Owner>`), so machine `<id>` describes code that never runs. `` Fix:
+`` Remove `<Owner>` and its table, or create it where it belongs. ``
 
 ## 4. Graph checks
 

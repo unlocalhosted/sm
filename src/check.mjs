@@ -111,6 +111,31 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
       }
     }
   }
+  // Spec 3.12, sm/owner-unused (advice): a machine whose class nothing creates describes code that never runs (plumb's
+  // spacing layer, found by a person). Read from the text of every included file: `new Owner`, `extends Owner`, or a
+  // custom element defined with it.
+  {
+    const classOwned = machines.filter(m => m.canonical && m.owner && m.owner !== 'module' && m.code && (!named.length || codeFiles.has(m.code)));
+    if (classOwned.length) {
+      const { readFileSync } = await import('node:fs');
+      const { basename } = await import('node:path');
+      const texts = (await discover(root, config)).map(f => { try { return readFileSync(join(root, f), 'utf8'); } catch { return ''; } }).join('\n');
+      for (const m of classOwned) {
+        const o = /** @type {string} */ (m.owner).replace(/[$]/g, '\\$');
+        // only a live file's unused class: the file is imported somewhere (a one-file repo, or a library's class made by
+        // its users, is not this), and the class is never named in an import, created, extended or registered
+        const stem = basename(/** @type {string} */ (m.code)).replace(/\.(m?[jt]sx?|cjs)$/, '').replace(/[.$]/g, '\\$&');
+        const imports = [...texts.matchAll(new RegExp(`import\\s+([^;]*?)\\s+from\\s+['"][^'"]*\\b${stem}(?:\\.[mc]?[jt]sx?)?['"]`, 'g'))].map(x => x[1]);
+        if (!imports.length) continue;
+        if (imports.some(clause => new RegExp(`\\b${o}\\b|\\*`).test(clause))) continue;
+        if (new RegExp(`\\bnew\\s+${o}\\b|\\bextends\\s+${o}\\b|\\.define\\([^)]*\\b${o}\\b`).test(texts)) continue;
+        findings.push({ rule: 'sm/owner-unused', level: 'advice', file: m.file, line: m.line, column: 1, endLine: m.line, endColumn: 1, machine: m.id,
+          key: `sm/owner-unused|${m.file}|machine:${m.id}|${m.owner}|1`,
+          message: `Nothing in the code creates \`${m.owner}\` (no \`new ${m.owner}\`), so machine \`${m.id}\` describes code that never runs.`,
+          fix: `Remove \`${m.owner}\` and its table, or create it where it belongs.` });
+      }
+    }
+  }
   // The baseline (spec 8.2): `--baseline <path>` names one; otherwise the committed `.state/baseline.json` applies when it
   // exists, so existing debt passes and only new findings fail; `--no-baseline` shows everything.
   let suppressed = 0;

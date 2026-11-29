@@ -18,7 +18,7 @@ import { shadowedIdentifiers } from './scope.mjs';
 /**
  * @typedef {{ name: string, decl: Node | null, init: Node | null,
  *   writes: { node: Node, value: Node, site: Node, fn: Node | null, parents: Node[] }[],
- *   compared: Set<string>, tested: number }} Field
+ *   compared: Set<string>, comparedNum: Set<number>, tested: number, counted: boolean }} Field
  */
 
 /** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode */
@@ -55,7 +55,7 @@ function ownerImplicit(file, parsed, machines, mode, name) {
   /** @type {Map<string, Field>} */
   const fields = new Map();
   const get = (/** @type {string} */ f) => {
-    if (!fields.has(f)) fields.set(f, { name: f, decl: null, init: null, writes: [], compared: new Set(), tested: 0 });
+    if (!fields.has(f)) fields.set(f, { name: f, decl: null, init: null, writes: [], compared: new Set(), comparedNum: new Set(), tested: 0, counted: false });
     return /** @type {Field} */ (fields.get(f));
   };
   // Declarations and their initial values.
@@ -106,6 +106,11 @@ function ownerImplicit(file, parsed, machines, mode, name) {
       if (f) { const w = where(parents); get(f).writes.push({ node, value: unwrap(node.arguments[0]), site: w.site, fn: w.fn, parents: [...parents] }); }
     }
     if (!isClass && node !== owner.node && topLevelClass(node)) return false; // a class's `this` fields are that owner's
+    // a field counted up or down (`++`, `+=`) is a counter, never a phase
+    if (node.type === 'UpdateExpression' || (node.type === 'AssignmentExpression' && node.operator !== '=')) {
+      const f = fieldOf(ctx, node.type === 'UpdateExpression' ? node.argument : node.left);
+      if (f && fields.has(f)) get(f).counted = true;
+    }
     if (node.type === 'AssignmentExpression' && node.operator === '=') {
       const f = fieldOf(ctx, node.left);
       if (f && fields.has(f)) { const w = where(parents); get(f).writes.push({ node, value: unwrap(node.right), site: w.site, fn: w.fn, parents: [...parents] }); }
@@ -116,6 +121,7 @@ function ownerImplicit(file, parsed, machines, mode, name) {
         const f = fieldOf(ctx, a);
         const lit = unwrap(b);
         if (f && fields.has(f) && isStringLiteral(lit)) get(f).compared.add(lit.value);
+        if (f && fields.has(f) && lit?.type === 'Literal' && typeof lit.value === 'number' && ['===', '!=='].includes(node.operator)) get(f).comparedNum.add(lit.value);
       }
     }
     if (node.type === 'SwitchStatement') {
@@ -158,6 +164,21 @@ function ownerImplicit(file, parsed, machines, mode, name) {
     out.push(report(at(f), `phase:${f.name}`,
       `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`));
   }
+
+  // a numbered phase (a walkthrough's step 0..4): numbers written from two or more places, compared with the numbers it
+  // holds, and never counted up or down (a counter is not a phase)
+  const isNum = (/** @type {Node | null | undefined} */ v) => v?.type === 'Literal' && typeof v.value === 'number';
+  for (const f of candidates) {
+    if (f.counted || !isNum(f.init)) continue;
+    const numWrites = f.writes.filter(w => isNum(w.value));
+    const held = new Set([/** @type {Node} */ (f.init).value, ...numWrites.map(w => w.value.value)]);
+    if (numWrites.length < 2 || held.size < 2 || ![...f.comparedNum].some(v => held.has(v))) continue;
+    const states = [...held].sort((a, b) => a - b);
+    out.push(report(at(f), `phase:${f.name}`,
+      `\`${ref(f.name)}\` is a numbered machine without a table${besideText}: it holds ${states.map(v => `\`${v}\``).join(', ')}, is written from ${f.writes.length} places and steered on by comparing it with ${[...f.comparedNum].sort((a, b) => a - b).map(v => `\`${v}\``).join(', ')}.`));
+  }
+
+  out.push(...nestedFlags(ctx, owner, isClass, fields, bound, label, ref, besideText, report));
 
   // booleans set to a literal from two or more places and read as a condition; a guard that lives inside one
   // synchronous call (set, then reset before the call returns) is no state between events, so it is left out
@@ -212,6 +233,70 @@ function callScoped(f) {
     });
     return !leaves;
   }));
+}
+
+/**
+ * Flags kept inside an owner field's object: `this.#dk.busy = true`, or through an alias (`const dk = this.#dk;
+ * dk.busy = true`), set to two or more literals from two or more methods and read as a condition. The field holds a
+ * machine in its properties (the clean-up's renaming step: `{ plan, open, busy, done, err }`; a panel's `hidden`).
+ * One finding per field, naming its flags.
+ * @param {any} ctx @param {Owner} owner @param {boolean} isClass @param {Map<string, Field>} fields @param {Set<string>} bound
+ * @param {string} label @param {(f: string) => string} ref @param {string} besideText @param {(n: Node, d: string, m: string) => any} report
+ */
+function nestedFlags(ctx, owner, isClass, fields, bound, label, ref, besideText, report) {
+  /** @type {Map<string, Map<string, { vals: Set<any>, sites: Set<Node>, tests: number, first: Node }>>} */
+  const by = new Map();
+  const units = isClass ? owner.node.body.body.filter((/** @type {Node} */ m) => m.type === 'MethodDefinition' || (m.type === 'PropertyDefinition' && m.value && isFunction(unwrap(m.value))))
+    : [...owner.methods.values()];
+  for (const unit of units) {
+    /** @type {Map<string, string>} local name → the field it holds */
+    const alias = new Map();
+    const fieldOfBase = (/** @type {Node} */ o) => {
+      const u = unwrap(o);
+      if (!u) return null;
+      const f = fieldOf(ctx, u);
+      if (f) return f;
+      return u.type === 'Identifier' && alias.has(u.name) ? /** @type {string} */ (alias.get(u.name)) : null;
+    };
+    const member = (/** @type {Node} */ m) => {
+      const u = unwrap(m);
+      if (u?.type !== 'MemberExpression' || u.computed) return null;
+      const f = fieldOfBase(u.object), prop = keyName(u.property);
+      return f && prop && fields.has(f) && !bound.has(f) ? [f, prop] : null;
+    };
+    walk(unit, (n) => {
+      if (n !== unit && isFunction(n) && n.type !== 'ArrowFunctionExpression' && n !== unit.value) return false;
+      if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.init) { const f = fieldOf(ctx, unwrap(n.init)); if (f) alias.set(n.id.name, f); }
+      if (n.type === 'AssignmentExpression' && n.operator === '=') {
+        const mp = member(n.left), v = unwrap(n.right);
+        if (mp && v?.type === 'Literal' && (typeof v.value === 'boolean' || typeof v.value === 'string')) {
+          const [f, prop] = mp;
+          const props = by.get(f) ?? by.set(f, new Map()).get(f);
+          const P = /** @type {any} */ (props).get(prop) ?? /** @type {any} */ (props).set(prop, { vals: new Set(), sites: new Set(), tests: 0, first: n }).get(prop);
+          P.vals.add(v.value); P.sites.add(unit);
+        }
+      }
+      const tests = n.type === 'IfStatement' || n.type === 'ConditionalExpression' || n.type === 'WhileStatement' ? [n.test]
+        : n.type === 'LogicalExpression' ? [n.left, n.right] : n.type === 'UnaryExpression' && n.operator === '!' ? [n.argument] : [];
+      for (const t of tests) {
+        const mp = t && member(t);
+        if (!mp) continue;
+        const props = by.get(mp[0]) ?? by.set(mp[0], new Map()).get(mp[0]);
+        const P = /** @type {any} */ (props).get(mp[1]) ?? /** @type {any} */ (props).set(mp[1], { vals: new Set(), sites: new Set(), tests: 0, first: t }).get(mp[1]);
+        P.tests++;
+      }
+    });
+  }
+  const out = [];
+  for (const [f, props] of [...by].sort((a, b) => cmp(a[0], b[0]))) {
+    const flags = [...props].filter(([, P]) => P.vals.size >= 2 && P.sites.size >= 2 && P.tests >= 1).map(([p]) => p).sort(cmp);
+    if (!flags.length) continue;
+    const field = /** @type {Field} */ (fields.get(f));
+    const sites = new Set(flags.flatMap(p => [.../** @type {any} */ (props.get(p)).sites]));
+    out.push(report(field.decl ?? /** @type {any} */ (props.get(flags[0])).first, `nested:${f}:${flags.join(',')}`,
+      `\`${ref(f)}\` keeps a machine in its object${besideText}: ${listed(flags.map(p => `.${p}`))} ${flags.length > 1 ? 'are' : 'is'} set from ${sites.size} methods and steered on.`));
+  }
+  return out;
 }
 
 /** True when a boolean is set true, then awaited past, then set false in the same function or a then/finally callback of it. @param {Field} f */
