@@ -300,6 +300,28 @@ nothing.
 - **The fix and the proof:** `npm test` 134 of 134; on plumb, 33 checks over 12 models kept, and the `fix-flow` system
   found Apply in Changes racing a clean-up write (fixed in plumb). 0.6.0.
 
+## 13. Checking recorded runs against the tables (2026-11-29)
+- **The itch:** the owner said "next", and the largest open gap was this one: the links and a flight's answers were
+  claims. `prove` showed the tables keep their promises, and nothing showed the code moves the way the tables say.
+- **How we found it:** the open gaps list ("a system's links are claims about the code … a recorded run replayed with
+  everystate's `conform` would").
+- **The system behind it:** sm reads code by parsing alone, so it can say where state changes but not when, or in what
+  order with other machines. Order is what a link claims.
+- **What we tried, what we chose and why:** each machine's send already has one assignment that sm finds (3.8), so the
+  recorder is one call beside it, added when the file is served. The code keeps no recording of its own, and no line
+  moves. The first version let everystate assume up to two unrecorded steps before each observation, for answers the
+  code drops. The candidate states grew past 100,000 at the first line, and those freedoms could also hide a broken
+  link: the model could leave a state and come back. Answers that are dropped need no step, because in the model they
+  simply have not landed yet, so the check now takes every step as recorded. Steps a `then` link joins are one
+  observation when the code took them in the same task. An owner made again gets a `Renew` step that exists only in
+  the model built for a run.
+- **The fix and the proof:** `sm conform` (spec 17). A hand-made run where the fix panel closes one task after Blueprint
+  leaves is caught, and the reason is said in the tables' words, with a fix. In plumb, with recording on, a Ledger
+  session conformed on all 7 models it touched. The overlay's browser tests on vm-agent then recorded 62 runs and 597
+  steps: all 272 checks conform, in 11 s. The links the runs reached held: Blueprint leaving closed the fix panel in the
+  same task, and the clean-up read and wrote only while the panel allowed it.
+- **Media hooks:** the late-close finding beside the recorded steps; the 272 checks that conform, over 62 runs of the browser tests.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
@@ -321,8 +343,9 @@ nothing.
 - `held.ending` (the hold's "waiting for the watcher" half) is a depth-two write the oracle does not read, so `vite-hold`
   has two states where the code has three (chapter 7).
 - Layer 6's e2e sanity runs (`worker-crash`, `apply-all-*`) were not run for lack of memory.
-- A system's links are claims about the code: sm checks their names, not that the code makes them (a recorded run
-  replayed with everystate's `conform` would). Numeric phases are not read by 3.10.
+- A system's links are checked against recorded runs (chapter 13), but only the steps a run takes: a link no run
+  reaches is still a claim. Config-bound machines (the engine's sidecars) and the session's own machines are not
+  recorded yet.
 - The first `check`/`list` after this version logs one `machine-changed` line per in-file machine: the canonical JSON
   gained keys, so every hash moved (build note 45).
 
@@ -356,5 +379,7 @@ nothing.
   the oracle still checks the lookup and the single assignment. [Chapter 9](#9-a-transition-may-end-what-the-state-started-2026-11-10)
 
 ## Shipped · 2026-W48
+- A recorded run of the real code is checked against the tables, and a run that differs says why in their words:
+  `sm conform`. [Chapter 13](#13-checking-recorded-runs-against-the-tables-2026-11-29)
 - State that behaves like a machine but has no table is an error with its states named, and every declared machine
   with a flight is model-checked by everystate for late answers. [Chapter 10](#10-state-with-no-table-blocks-and-everystate-checks-the-tables-2026-11-29)
