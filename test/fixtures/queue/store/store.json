@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "store",
+  "binding": { "file": "store.ts", "owner": "Store", "flags": ["saving"], "token": "era", "queue": ["serialize"], "serialCalls": true },
+  "initial": "idle",
+  "states": {
+    "idle":   { "is": { "saving": false }, "on": { "save": "saving" } },
+    "saving": { "is": { "saving": true },  "on": { "saved": "idle" } }
+  }
+}

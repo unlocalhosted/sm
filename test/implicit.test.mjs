@@ -42,3 +42,12 @@ test('stale-answer: cancel keeps the token, so the late answer lands in done; ch
     assert.equal(sm(root, ['check', 'upload.js', '--no-prove']).code, 0, '--no-prove skips the model');
   } finally { remove(root); }
 });
+
+test('queue: writes inside the owner queue and a counter bracket need no token; a timer write outside the queue does', () => {
+  const root = repo({ 'store.ts': fixture('queue', 'store', 'store.ts'), '.state/machines/store.json': fixture('queue', 'store', 'store.json') });
+  try {
+    const r = sm(root, ['check', 'store.ts']);
+    assert.equal(r.code, 1, r.stdout);
+    assert.deepEqual(r.json.findings.map(f => [f.rule, f.key]), [['sm/flight-check', 'sm/flight-check|store.ts|Store.tick|count|1']]);
+  } finally { remove(root); }
+});

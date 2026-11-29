@@ -1750,3 +1750,31 @@ Message: `` A late answer can move `<id>` from a state it does not belong to: <s
 
 **Limits**: one machine at a time (no two machines composed); the model trusts that the guard of 2.3 is in place,
 which `sm/flight-check` checks; bumps over-approximate, so a pass can miss a send made before its token write.
+
+### 15.4 Queues, brackets and dead ends (2026-11-29)
+
+`sm/flight-check` (3.3) asks for a token check after every await. An owner that runs its work one operation at a time
+(plumb's engine: a promise queue inside, and a host that sends one call at a time) needs none inside that queue, and
+asking for one there is ceremony at best: in a `finally` that ends a transaction it would be harm. A table beside the
+code (13.2) says so:
+
+| key | value | meaning |
+|---|---|---|
+| `binding.queue` | array of names | owner methods whose function arguments run one at a time (`this.serialize(async () => …)`), or promise-chain fields whose `.then` callbacks do (`queue = queue.then(…)`); a module owner names its functions |
+| `binding.serialCalls` | boolean | the owner's host calls its public methods one at a time (plumb's coordinator) |
+
+Queued code: a queue callback and any function inside it; the own body of a method every call of which is queued code
+(followed through the owner's calls to a fixpoint; with `serialCalls`, a public method the owner never calls from code
+that is not queued). A callback written inside a queued method (a timer's, a `.then`'s) is not queued: it runs later,
+on its own. Calls of a queue method are not writes. Two more refinements apply to every owner:
+
+- **A counter bracket.** A field raised (`++`, `+=`) before a `try` and lowered (`--`, `-=`) in its `finally` ends right
+  in any order, so the lowering is not a finding. A value saved and put back (`this.tag = previous`) is not a bracket:
+  overlapping calls put it back in the wrong order (fixture `flight-check/engine-traced`).
+- **A dead end.** An await inside a block that always returns or throws (its last statement, nothing breaking or
+  continuing out of it) precedes no write after that block, except a write in the `finally` of a `try` around it.
+
+Fixture `test/fixtures/queue/store`: a queued save, a counter bracket and a timer's write; only the timer's write is a
+finding. On plumb: the engine's session went from 79 findings (a token bound, nothing queued) to 3 timer paths, then 11
+once a callback inside a queued method stopped counting as queued, all guarded or declared; the worker from 41 to 0
+once its message queue had one entry point.

@@ -11,7 +11,7 @@ const NAME_RE = /^[a-z][a-zA-Z0-9]*$/;
 const ID_RE = /^[a-z][a-z0-9-]*$/;
 const FILE_KEYS = ['cancel', 'field', 'flights', 'function', 'id', 'initial', 'owner', 'send', 'states', 'token'];
 const CONFIG_KEYS = ['binding', 'cancel', 'flights', 'id', 'initial', 'schema', 'states'];
-const BINDING_KEYS = ['field', 'file', 'flags', 'function', 'owner', 'token'];
+const BINDING_KEYS = ['field', 'file', 'flags', 'function', 'owner', 'queue', 'serialCalls', 'token'];
 const STATE_KEYS = ['final', 'flight', 'ignores', 'on'];
 const STATE_KEYS_CONFIG = ['final', 'flight', 'ignores', 'is', 'on'];
 const FLIGHT_KEYS = ['ifLeft'];
@@ -297,6 +297,9 @@ export function readTable(m) {
   let ownerNode = null, fieldNode = null, tokenNode = null, sendNode = null, fileNode = null, fnNode = null;
   /** @type {string[] | null} */
   let flags = null;
+  /** @type {string[]} spec 15.4: the owner's methods whose callbacks run one at a time */
+  let queue = [];
+  let serialCalls = false;
   if (!config) {
     ownerNode = str('owner'); fieldNode = str('field'); tokenNode = str('token'); sendNode = str('send'); fnNode = str('function');
   } else if (top.has('binding')) {
@@ -321,6 +324,8 @@ export function readTable(m) {
           if (!flags.length) shape(m, be.get('flags').value, 'binding.flags', '`binding.flags` is empty.', 'List the fields whose values encode the state, or bind `field` instead.');
         }
       }
+      if (be.has('queue')) { const items = literal(m, 'queue', be.get('queue').value, 'array'); if (items) queue = items.map(i => i.value); }
+      if (be.has('serialCalls')) serialCalls = literal(m, 'serialCalls', be.get('serialCalls').value, 'boolean')?.value === true;
       if (be.has('field') && be.has('flags')) shape(m, be.get('flags').key, 'binding', '`binding` names both `field` and `flags`; a machine has one.', 'Keep `field` (one phase string) or `flags` (a set of booleans or nullables).');
       if (!be.has('field') && !be.has('flags')) missing('binding.field', bobj);
     }
@@ -501,7 +506,7 @@ export function readTable(m) {
     id: m.id, form: m.form, owner: ownerNode.value, function: fnNode ? fnNode.value : null, field: fieldNode ? fieldNode.value : null, flags: flagForm ? [...(/** @type {string[]} */ (flags))] : [],
     token: config ? (tokenNode ? tokenNode.value : null) : tokenNode ? tokenNode.value : isModule || !privateField ? 'flight' : '#flight',
     send: config ? null : sendNode ? sendNode.value : isModule || !privateField ? 'send' : '#send',
-    initial: initialNode.value, cancel: [...cancel].sort(cmp), states, flights, domains,
+    initial: initialNode.value, cancel: [...cancel].sort(cmp), states, flights, domains, queue, serialCalls,
   };
   if (config && fileNode) m.code = fileNode.value;
   if (config && idNode) m.line = position(m.lines, idNode.start);

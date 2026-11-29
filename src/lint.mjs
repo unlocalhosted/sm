@@ -37,13 +37,14 @@ export async function lintFindings(file, parsed, group) {
     if (t.field !== null) fieldMachine.set(t.field, m);
     for (const f of t.flags) fieldMachine.set(f, m);
   }
-  const token = /** @type {import('./machine.mjs').Table} */ (group[0].table).token ?? '';
+  // the owner's token: the one its tables name (a table that names none shares it, spec 14.1)
+  const token = group.map(m => /** @type {import('./machine.mjs').Table} */ (m.table).token).find(Boolean) ?? '';
   const { shadowedIdentifiers } = await import('./scope.mjs');
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, new Set([...owner.lets, ...owner.methods.keys()]));
   /** @type {Ctx} */
   const ctx = {
     file, lines: parsed.lines, owner, isClass: owner.kind === 'class', isTs: /\.(ts|tsx|mts|cts)$/.test(file), machines: group, machine: group.length === 1 ? group[0].id : null,
-    token, tokenOk: group[0].tokenOk, sends, fieldMachine, shadowed, writers: new Map(),
+    token, tokenOk: group.some(m => m.tokenOk), sends, fieldMachine, shadowed, writers: new Map(),
     m: group[0], field: '', send: '\0', initial: '', name: '', events: [],
   };
   ctx.writers = writingMethods(ctx);
@@ -369,7 +370,12 @@ function flightCheck(ctx) {
   const functions = [];
   walkOwner(ctx, ctx.owner.node, (node, parents) => { if (node !== ctx.owner.node && analysed(ctx, node, parents)) functions.push({ fn: node, parents: [...parents] }); });
   if (ctx.owner.kind === 'function' && ctx.owner.node.async) functions.push({ fn: ctx.owner.node, parents: [] });   // the owner's own body (14.2)
+  const queued = queuedCode(ctx);
+  const queueNames = new Set(ctx.machines.flatMap(m => m.table?.queue ?? []));
   for (const { fn, parents } of functions) {
+    // spec 15.4: code that runs inside the owner's queue runs one operation at a time: nothing of the owner's lands
+    // in between, so its writes after an await need no token
+    if (queued(fn, parents)) continue;
     const captured = new Set();
     const enclosing = [...parents.filter(p => isFunction(p)), fn];
     for (const f of enclosing) walk(f, (node, ps) => { for (const id of capture(ctx, node, [...parents, ...ps]) ?? []) captured.add(id); });
@@ -395,6 +401,8 @@ function flightCheck(ctx) {
       const target = writeTarget(ctx, node);
       if (target) { writes.push({ node, target, machine: machineFor(ctx, target), message: `\`${target}\` is written after an await with no check that this run is still current.` }); return; }
       const method = calledMethod(ctx, node);
+      // putting work on the owner's queue is how it orders its work, not state a late answer could spoil
+      if (method && queueNames.has(method)) return;
       const send = method && ctx.sends.get(method);
       if (send) writes.push({ node, target: method, machine: send.id, message: `\`${method}\` (which writes \`${send.table?.field}\`) is called after an await with no check that this run is still current.` });
       else if (method && ctx.writers.has(method)) {
@@ -407,9 +415,45 @@ function flightCheck(ctx) {
     // W is after A when A ends before W starts, or A sits inside W (`this.#page = await read()` completes after the
     // await). W inside A (`await this.#read()`: the call is the await's operand) runs before the function suspends.
     const after = (/** @type {{ start: number, end: number }} */ a, /** @type {Node} */ w) => a.end <= w.start || (a.start >= w.start && a.end <= w.end);
+    // An await inside a block that always returns (its last statement returns or throws, and nothing in it breaks or
+    // continues out) precedes no write after that block: no path goes from it to the write.
+    const returning = [];
+    walk(fn.body, (node) => {
+      if (node !== fn.body && (isFunction(node) || node.type === 'ClassBody')) return false;
+      if (node.type !== 'BlockStatement' || node === fn.body) return;
+      const lastStmt = node.body[node.body.length - 1];
+      if (!lastStmt || (lastStmt.type !== 'ReturnStatement' && lastStmt.type !== 'ThrowStatement')) return;
+      let leaves = false;
+      walk(node, (n) => { if (n !== node && isFunction(n)) return false; if (n.type === 'BreakStatement' || n.type === 'ContinueStatement') leaves = true; });
+      if (!leaves) returning.push(node);
+    });
+    /** @type {Node[]} */
+    const tries = [];
+    walk(fn.body, (node) => { if (node !== fn.body && isFunction(node)) return false; if (node.type === 'TryStatement' && node.finalizer) tries.push(node); });
+    // a return inside a try still runs its finally: a block there is no dead end for a write in that finally
+    const viaFinally = (/** @type {Node} */ b, /** @type {Node} */ w) => tries.some(t => b.start >= t.block.start && b.end <= t.block.end && w.start >= t.finalizer.start && w.end <= t.finalizer.end);
+    const deadEnd = (/** @type {{ start: number, end: number }} */ a, /** @type {Node} */ w) => returning.some(b => a.start >= b.start && a.end <= b.end && !(w.start >= b.start && w.end <= b.end) && !viaFinally(b, w));
+    // A counter the function raised before its `try` and lowers in its `finally` (`restarts++` … `finally { restarts--; }`)
+    // closes a bracket: overlapping calls raise and lower it in any order and it still ends right, so no token may skip
+    // it. A value saved and put back (`this.tag = previous`) is not one: overlapping calls put it back in the wrong order.
+    const step = (/** @type {Node} */ n) => {
+      if (n.type === 'UpdateExpression') return { target: writeTarget(ctx, n), up: n.operator === '++' };
+      if (n.type === 'AssignmentExpression' && (n.operator === '+=' || n.operator === '-=')) return { target: writeTarget(ctx, n), up: n.operator === '+=' };
+      return null;
+    };
+    /** @type {Set<Node>} */
+    const bracketClosers = new Set();
+    walk(fn.body, (node) => {
+      if (node !== fn.body && (isFunction(node) || node.type === 'ClassBody')) return false;
+      if (node.type !== 'TryStatement' || !node.finalizer) return;
+      const raised = new Set();
+      walk(fn.body, (n) => { if (n !== fn.body && isFunction(n)) return false; const st = n.end <= node.start ? step(n) : null; if (st?.target && st.up) raised.add(st.target); });
+      walk(node.finalizer, (n) => { if (isFunction(n)) return false; const st = step(n); if (st?.target && !st.up && raised.has(st.target)) bracketClosers.add(n); });
+    });
     for (const w of writes) {
+      if (bracketClosers.has(w.node)) continue;
       let last = -1;
-      for (const a of awaits) if (after(a, w.node) && a.end > last) last = a.end;
+      for (const a of awaits) if (after(a, w.node) && !deadEnd(a, w.node) && a.end > last) last = a.end;
       if (last < 0) continue;
       const guarded = guards.some(g => {
         if (g.node.start < last) return false;
@@ -421,6 +465,70 @@ function flightCheck(ctx) {
     }
   }
   return out;
+}
+
+/**
+ * Spec 15.4, `binding.queue` and `binding.serialCalls`: which code runs one operation at a time. A callback passed to a
+ * queue method (`this.serialize(async () => …)`) is queued; so is a method every call of which is queued code (followed
+ * through the owner's own calls), and, with `serialCalls`, a public method the owner itself never calls from code that
+ * is not queued (its host calls its public methods one at a time). Returns a test for one function and its parents.
+ * @param {Ctx} ctx
+ */
+function queuedCode(ctx) {
+  const queue = new Set(ctx.machines.flatMap(m => m.table?.queue ?? []));
+  const serialCalls = ctx.machines.some(m => m.table?.serialCalls);
+  if (!queue.size && !serialCalls) return () => false;
+  // the owner's methods: a class's members, or a module's (or function owner's) named functions
+  /** @type {Map<string, Node>} */
+  const methodNodes = new Map();
+  if (ctx.isClass) { for (const mm of ctx.owner.node.body.body) { const k = keyName(mm.key, mm.computed); if (k && (mm.type === 'MethodDefinition' || mm.type === 'PropertyDefinition')) methodNodes.set(k, mm); } }
+  else for (const [k, fnNode] of ctx.owner.methods) methodNodes.set(k, fnNode);
+  const members = [...methodNodes.values()];
+  /** @type {Map<Node, string>} */
+  const nameOf = new Map([...methodNodes].map(([k, n]) => [n, k]));
+  /** @type {Node[]} */
+  const callbacks = [];
+  /** @type {Map<string, { member: Node | undefined, parents: Node[] }[]>} */
+  const sites = new Map();
+  walkOwner(ctx, ctx.owner.node, (node, parents) => {
+    // a promise chain named in `queue` (`queue = queue.then(async () => …)`): its callbacks run one after another
+    const callee = node.type === 'CallExpression' ? unwrap(node.callee) : null;
+    if (callee?.type === 'MemberExpression' && !callee.computed && keyName(callee.property) === 'then' && queue.has(fieldOf(ctx, callee.object) ?? '')) {
+      for (const a of node.arguments) { const f = unwrap(a); if (f && isFunction(f)) callbacks.push(f); }
+      return;
+    }
+    const called = calledMethod(ctx, node);
+    if (!called) return;
+    if (queue.has(called)) { for (const a of node.arguments) { const f = unwrap(a); if (f && isFunction(f)) callbacks.push(f); } return; }
+    if (methodNodes.has(called)) (sites.get(called) ?? sites.set(called, []).get(called))?.push({ member: parents.find(p => members.includes(p)), parents: [...parents] });
+  });
+  const inCallback = (/** @type {Node[]} */ parents, /** @type {Node} */ node) => callbacks.some(cb => cb === node || parents.includes(cb));
+  // the function a node runs in: the innermost one around it (a timer's or a then's callback runs later, on its own)
+  const innermost = (/** @type {Node[]} */ parents) => { for (let i = parents.length - 1; i >= 0; i--) if (isFunction(parents[i])) return parents[i]; return null; };
+  const bodyOf = (/** @type {Node} */ mm) => (mm.type === 'MethodDefinition' || mm.type === 'PropertyDefinition') ? unwrap(mm.value) : mm;
+  const isPublic = (/** @type {Node} */ mm) => ctx.isClass && !(mm.key?.type === 'PrivateIdentifier') && mm.accessibility !== 'private' && mm.accessibility !== 'protected';
+  const queuedMethods = new Set();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [name, mm] of methodNodes) {
+      if (queuedMethods.has(name) || queue.has(name)) continue;
+      const own = sites.get(name) ?? [];
+      const fromQueued = own.every(s => {
+        const f = innermost(s.parents);
+        if (f && callbacks.includes(f)) return true;   // directly in a queue callback
+        if (f && inCallback(s.parents, f)) return true; // in a function inside one (awaited with it)
+        return !!s.member && f === bodyOf(s.member) && queuedMethods.has(nameOf.get(s.member) ?? '');
+      });
+      if ((own.length && fromQueued) || (serialCalls && isPublic(mm) && fromQueued)) { queuedMethods.add(name); changed = true; }
+    }
+  }
+  return (/** @type {Node} */ fn, /** @type {Node[]} */ parents) => {
+    if (inCallback(parents, fn)) return true;
+    // a queued method's own body; a callback written inside it runs later, on its own
+    const member = members.includes(fn) ? fn : parents.find(p => members.includes(p));
+    const name = member ? nameOf.get(member) : null;
+    return !!name && queuedMethods.has(name) && (fn === member || fn === bodyOf(member));
+  };
 }
 
 // ---------- 3.6 timer-handle ----------
