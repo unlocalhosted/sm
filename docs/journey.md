@@ -288,6 +288,18 @@ nothing.
 - **The fix and the proof:** plumb's engine, worker and Vite host check at 0 with their queues declared and the paths
   outside them guarded. `npm test` 123 of 123. 0.5.0.
 
+## 12. Promises and systems (2026-11-29)
+- **The itch:** the owner chose, from a list of what to bake into sm next, promises in a table and machines checked
+  together, with "dx, and ax … top notch" and "no half measure".
+- **What we chose:** plain-word promises (`answered`, `oneAtATime`, `settles`, `never`, `tla`), systems in
+  `.state/systems/` with `then`, `only` and `unless` links, one run per promise with its own story, every mistake a
+  finding at its key with the closest name, verdicts cached by the model's text (spec 16). Along the way: `timeout` and
+  `checksPhase` on flights (the second checked against the code, rule 3.11), a state's `ignores` counted as declining
+  an answer, and token changes read path by path. The first all-green plumb run was wrong because the old reading
+  counted the fix panel's close as a token change.
+- **The fix and the proof:** `npm test` 134 of 134; on plumb, 33 checks over 12 models kept, and the `fix-flow` system
+  found Apply in Changes racing a clean-up write (fixed in plumb). 0.6.0.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
@@ -309,8 +321,8 @@ nothing.
 - `held.ending` (the hold's "waiting for the watcher" half) is a depth-two write the oracle does not read, so `vite-hold`
   has two states where the code has three (chapter 7).
 - Layer 6's e2e sanity runs (`worker-crash`, `apply-all-*`) were not run for lack of memory.
-- `sm prove` checks one machine at a time; two machines that share an event (the fix panel and the clean-up it hosts)
-  are not composed. Numeric phases are not read by 3.10.
+- A system's links are claims about the code: sm checks their names, not that the code makes them (a recorded run
+  replayed with everystate's `conform` would). Numeric phases are not read by 3.10.
 - The first `check`/`list` after this version logs one `machine-changed` line per in-file machine: the canonical JSON
   gained keys, so every hash moved (build note 45).
 

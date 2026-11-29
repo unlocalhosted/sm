@@ -1732,10 +1732,8 @@ From the owner (class methods, or the module's top-level functions), one call le
 
 ### 15.3 Output and the check
 
-`sm prove [ids…]` → `{ command: "prove", results: [{ machine, model, status, distinct, answers, bumps, property?,
-story?, fix? }], summary: { checked, failed }, schema: 1 }`; exit 1 when any model fails. `story` retells the trace in
-the table's words. Promise modules written by hand in `.state/promises/*.tla` (EXTENDS a generated module, own `.cfg`)
-are run after them, with the formal-verification skill's method.
+`sm prove [ids…]`: the output is section 16.5's (it replaced this section's first shape, and the hand-written modules
+in `.state/promises/`, on 2026-11-29: a `tla` promise, 16.1, says the same in one line of the table).
 
 `sm check` runs the same for the machines of the files it checks: **`sm/stale-answer`** (error), at the machine's line.
 Message: `` A late answer can move `<id>` from a state it does not belong to: <story>. `` Fix (token):
@@ -1778,3 +1776,134 @@ Fixture `test/fixtures/queue/store`: a queued save, a counter bracket and a time
 finding. On plumb: the engine's session went from 79 findings (a token bound, nothing queued) to 3 timer paths, then 11
 once a callback inside a queued method stopped counting as queued, all guarded or declared; the worker from 41 to 0
 once its message queue had one entry point.
+
+## 16. Promises and systems (2026-11-29)
+
+Section 15 checks one thing every table gets for free: a late answer never moves a state it does not belong to. The
+bugs found in plumb were mostly other promises: an Undo never lost, one write at a time, nothing waiting forever, two
+parts never writing the same files at once. A table says them (16.1); a system puts tables together and says what holds
+across them (16.3); everystate checks each over every order of events (16.4), and a broken one is a finding at the line
+that promised it, with the steps that break it (16.5).
+
+### 16.1 Promises
+
+A `promises` key in a table (in the file or a sidecar): name → one promise. Names are lower camel, said the way a
+person would (`writeTaken`, `oneWriterAtATime`). Each promise says one kind, and may say `why` (shown with every
+verdict, and in the finding when it breaks):
+
+| kind | value | holds when |
+|---|---|---|
+| `answered` | a flight | an answer of the flight that is still current is always taken by the state it lands in, or declined there on purpose (the state lists it in `ignores`), or handed over (`checksPhase`, 16.2). Breaks on an answer that is lost |
+| `oneAtATime` | a flight | at most one answer of the flight that can still land is in the air |
+| `settles` | a state, or a list | every visit to these states ends once their answers come back; with the flight's `timeout`, also when an answer never comes. Only states with a flight |
+| `never` | two or more `machine.state` | these states are never held at once. A system's promise only (a table has one machine) |
+| `tla` | a TLA+ expression | it holds in every reachable state. Names: `st.<machine>` (its state), `run.<machine>`, `air`, `last` (16.4); a machine id's dashes are underscores |
+
+```js
+promises: {
+  writeTaken: { answered: 'write', why: 'a fix that was written always reaches the panel or History, with its Undo' },
+  writingEnds: { settles: ['writing', 'undoing'] },
+},
+```
+
+Mistakes, each at its key with the one edit that fixes it: `sm/promise-kind` (none or two kinds; the fix lists them
+with an example each), `sm/promise-ref` (a flight or state that is not there: the closest name), `sm/promise-shape`
+(`never` in a table, `settles` on a state that waits on nothing, two states of one machine in `never`),
+`sm/promise-name-shape`.
+
+### 16.2 Flights: `timeout` and `checksPhase`
+
+`flights.<name>.timeout: '<event>'`: the code sends this event when the answer takes too long. Every state that runs
+the flight must take it (`sm/machine-timeout-unhandled` names the state and the edit). The model then lets an answer
+never come, and the timeout fire (fairly) instead.
+
+`flights.<name>.checksPhase: true`: after its guard the code compares the phase with the flight's state, so an answer
+that comes back after its state was left goes where `ifLeft` says even when the token did not change (plumb's fix
+panel: closing it keeps the token; the write that lands then goes to History). The model hands such an answer over.
+The claim is checked, so it cannot hide a lost answer: **`sm/flight-phase`** (3.11, error) is every send of one of the
+flight's answers, after an await, in a function that does not compare the phase field with one of the flight's states
+before it. Fix: `` Before the send: `if (this.#phase !== '<state>') { … return; }`. Or remove `checksPhase` from the flight. ``
+
+What changes the token is read from the code (15.2), now path by path: an event changes it only when every place that
+sends it changes it on the same path (a statement beside the send that always runs, in its block or a block around it,
+not in a branch or callback the send is not in; or a call of a method that always changes it).
+
+### 16.3 Systems
+
+`.state/systems/<id>.json`, read like a sidecar (positions for every finding):
+
+```json
+{
+  "schema": 1,
+  "id": "fix-flow",
+  "about": "Blueprint, the fix panel in it, the clean-up the panel hosts, and the Changes list",
+  "machines": ["blueprint", "fix-panel", "cleanup", "changes"],
+  "links": [
+    { "when": "blueprint.leave", "then": ["fix-panel.close"] },
+    { "when": "fix-panel.take", "only": ["cleanup.idle"] },
+    { "when": "changes.apply", "unless": ["cleanup.writing"] }
+  ],
+  "promises": { "oneWriterAtATime": { "never": ["fix-panel.writing", "cleanup.writing"] } },
+  "bound": 2
+}
+```
+
+| key | meaning |
+|---|---|
+| `machines` | two or more machine ids |
+| `links[].when` | `machine.event`: the event a link is about |
+| `links[].then` | `machine.event`s other machines take in the same step, when their state takes them (followed through: a linked event's own links apply, each machine once) |
+| `links[].only` | `machine.state`s: the event happens only while, for each machine named, its state is one of those listed for it |
+| `links[].unless` | `machine.state`s: the event never happens while one of them holds |
+| `promises` | as 16.1, with `machine.state` / `machine.flight` names |
+| `bound` | how many flights each machine may start in one run of the check, 1 to 4 (default 2) |
+
+Links are what the code does, written down: `then` where one part's method calls another's (`show(false)` sends
+`close` and calls `cleanup.stop()`), `only` and `unless` where the code makes an event impossible (the panel routes
+every key to the clean-up while it runs). A link the code does not keep makes the check say less than it seems to: say
+in the system's `about` or the commit where each link comes from.
+
+Mistakes: `sm/system-key-missing`, `sm/system-shape`, `sm/system-id-file`, `sm/system-machine-unknown` (the closest
+id), `sm/system-ref` (an event or a state that is not there: the closest names, written `machine.name`),
+`sm/system-link` (a link says one of `then`, `only`, `unless`). A system with any finding is not checked
+(`sm prove` reports it `invalid`, and which command shows why).
+
+### 16.4 The model
+
+One TLA+ module per machine with a flight or a promise, and one per valid system (`.state/models/Sm<Id>.tla`,
+`SmSys<Id>.tla`; generated, never edited). Variables: `st` (each machine's state, a record by machine), `run` (each
+token, a counter), `air` (answers in the air: `<<machine, flight, run, state that started it>>`), `last` (the step:
+`[m, kind, from, event, to, flight]`). Steps: a pushed event (out of a state with no flight, or a cancel; with its
+`then` links, under its `only` / `unless` links); an answer landing (taken, stale, declined, handed over, or lost); with
+a `timeout`, an answer that never comes and the timeout. Answers land and timeouts fire under weak fairness; the person
+is under none. Each flight a machine starts adds one to its run, up to `bound` (3 for one machine): beyond it the step
+that would start one more is not taken.
+
+Every check is its own run of everystate: the built-in `noLateMove` (15.1), then each promise. A `tla` promise gets a
+module of its own that EXTENDS the generated one, so a typo fails that promise alone, said as "the expression does not
+read as TLA+" without a line of a generated file. A verdict is kept in `.state/cache/models/` under the hash of the
+module, the configuration and the checker's version: an unchanged model answers at once.
+
+### 16.5 Output and findings
+
+`sm prove [ids…]` (machine or system ids; none: all) →
+`{ command, results: [{ kind: "machine" | "system", id, status: "kept" | "broken" | "error" | "invalid" | "skipped",
+model, distinct, file, checks: [{ name, kind, status, why, story?, fix?, message?, line, file }], answers?, bumps?,
+machines?, about?, reason? }], summary: { checked, kept, broken, errors, invalid }, schema: 1 }`; exit 1 when anything
+broke, failed to run, or did not read. `story` tells the steps in the machines' words (a one-machine story names no
+machine; a system's says whose move each is, and what moved with it).
+
+`sm check` runs the checks of the machines in the files it reads and of the systems they are in (a system file can be
+named too), and reports: **`sm/stale-answer`** (the built-in, 15.3), **`sm/promise-broken`** (at the promise's line:
+`` `<id>` breaks its promise `<name>` (<why>): <story>. ``, with a fix by kind) and **`sm/promise-error`** (it could not
+be checked: everystate's reason). `sm list` names each machine's promises and every system; `sm show <system>` prints
+one. The edit hook blocks on an edited system file as on a table.
+
+**Fail / pass**: `test/promises.test.mjs` (each kind kept and broken, a timeout, `tla` kept, broken and malformed,
+`checksPhase` kept and unkept, a system with `then`, `only` and `unless` links, its mistakes, the hook, the verdict
+cache). On plumb: eleven machines promise their answers are taken and their waits end; `fix-flow` found Apply in Changes
+and a clean-up step writing the same files at once (fixed in the code, then said with `unless` links).
+
+**Limits**: the links are claims about the code (sm checks their names, not that the code makes them); `bound` keeps
+the search finite, so a promise holds for every run that starts up to `bound` flights per machine; answers the code
+sends after an await are read one call deep (15.2).

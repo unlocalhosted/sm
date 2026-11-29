@@ -155,7 +155,7 @@ function fixFor(kind, refs, c) {
   if (kind === 'builtin') return c?.token
     ? `Change \`${c.token}\` where the code leaves the state the answer belongs to, so it no longer passes the guard; or stop the state it landed in from taking that event.`
     : `Give \`${c?.id}\` a token (\`token\` in its table), captured before the await and checked after it, and change it when the state is left.`;
-  if (kind === 'never') return `Make one wait for the other: when the code already keeps them apart, say how with an \`only\` link on the event that starts one (\`{ "when": "<machine>.<event>", "only": [...] }\`); when it does not, guard that event in the code, then add the link.`;
+  if (kind === 'never') return `Make one wait for the other. When the code already keeps them apart, say how: a link on the event that starts one, \`{ "when": "<machine>.<event>", "unless": ["<machine>.<state>"] }\` (or \`only\`). When it does not, make that event wait in the code first, then add the link.`;
   if (kind === 'answered') return `The state the answer lands in does not take it, so it is lost. Add the event to that state's \`on\` (where the answer should take the person), or change the token where that state was entered, so the answer stops at the guard and goes where \`ifLeft\` says.`;
   if (kind === 'settles') return `Nothing takes ${refs.map(r => `\`${r}\``).join(', ')} out once it is in the loop the story ends on. Give its flight a \`timeout\` the code sends when the answer is slow, or make the answer that arrives one the state takes.`;
   if (kind === 'oneAtATime') return 'Change the token every time the flight starts (`++token` before the await), so an older answer no longer counts.';
