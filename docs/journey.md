@@ -278,6 +278,16 @@ nothing.
   with flights pass; with no token changes, clean-up fails in four steps and the other two hold. `npm test` 122 of 122.
 - **Shipped:** 0.4.0, committed on `master`, not pushed.
 
+## 11. The engine's own way of being safe (2026-11-29)
+- **The itch:** in plumb, binding a token on the engine asked for 79 checks after awaits, some in `finally` blocks that
+  must always end a write's transaction.
+- **What we chose:** the oracle learns the engine's queue instead (spec 15.4: `binding.queue`, `binding.serialCalls`),
+  a counter bracket, and an await in a branch that always returns. The tests caught three wrong first versions: a
+  bracket rule that hid engine-traced's save-and-restore bug, a dead end that forgot `finally`, and a callback inside a
+  queued method counted as queued.
+- **The fix and the proof:** plumb's engine, worker and Vite host check at 0 with their queues declared and the paths
+  outside them guarded. `npm test` 123 of 123. 0.5.0.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
