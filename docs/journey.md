@@ -264,6 +264,20 @@ nothing.
 - **The fix and the proof:** fixture `send-shape/with-scope` must pass; `npm test` 120 of 120. Spec 3.8 says it.
 - **Shipped:** merged to `master` and pushed on 2026-11-10 (0.3.1), so plumb's CI reads it.
 
+## 10. State with no table blocks, and everystate checks the tables (2026-11-29)
+- **The itch:** the owner shared everystate (a TLA+ model checker in Rust, no Java) and asked to "find all of the
+  implicit state machines in my app" and to "combine both to make sure such things never exist".
+- **How we found it:** on plumb, the only rule for state with no table (`mode-flags`, advice) named 1 class; the hand
+  audit of 2026-11-07 named 27 in the overlay alone.
+- **What we chose:** `sm/implicit-machine` (spec 3.10), an error, for string phases, steering booleans and busy flags
+  held across an await; `mode-flags` is retired into it. `sm prove` (spec 15) writes each table with a flight as a
+  TLA+ model, with the answers and token changes read from the code, and everystate checks that a late answer never
+  moves a state it does not belong to; `sm check` runs it as `sm/stale-answer`. The first model took every event out
+  of a flight state as its answer, and faulted a lamp whose toggle is a button; the answers are now read from the code.
+- **The fix and the proof:** plumb has 17 implicit machines, now in its baseline (plumb `8f1cd81c`). Its three machines
+  with flights pass; with no token changes, clean-up fails in four steps and the other two hold. `npm test` 122 of 122.
+- **Shipped:** 0.4.0, committed on `master`, not pushed.
+
 ## Open gaps
 
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
@@ -285,6 +299,8 @@ nothing.
 - `held.ending` (the hold's "waiting for the watcher" half) is a depth-two write the oracle does not read, so `vite-hold`
   has two states where the code has three (chapter 7).
 - Layer 6's e2e sanity runs (`worker-crash`, `apply-all-*`) were not run for lack of memory.
+- `sm prove` checks one machine at a time; two machines that share an event (the fix panel and the clean-up it hosts)
+  are not composed. Numeric phases are not read by 3.10.
 - The first `check`/`list` after this version logs one `machine-changed` line per in-file machine: the canonical JSON
   gained keys, so every hash moved (build note 45).
 
@@ -316,3 +332,7 @@ nothing.
 ## Shipped · 2026-W46
 - A machine's `#send` can end what the state it leaves had started (its scope) on the same line as the transition, and
   the oracle still checks the lookup and the single assignment. [Chapter 9](#9-a-transition-may-end-what-the-state-started-2026-11-10)
+
+## Shipped · 2026-W48
+- State that behaves like a machine but has no table is an error with its states named, and every declared machine
+  with a flight is model-checked by everystate for late answers. [Chapter 10](#10-state-with-no-table-blocks-and-everystate-checks-the-tables-2026-11-29)

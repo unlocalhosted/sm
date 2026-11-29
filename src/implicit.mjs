@@ -1,0 +1,217 @@
+// @ts-check
+// Spec 3.10 `sm/implicit-machine`: state that behaves like a machine and has no table. Read from the code alone, per owner
+// (every top-level class, and the module's top-level `let`s), on the fields no machine of that owner binds. Three shapes:
+//   phase: one field set to two or more string literals from two or more places and compared against a string literal
+//   flags: two or more booleans, each set to a literal from two or more places and read in a test
+//   latch: one boolean set true before an await and false after it in the same function (a flight with no token)
+// Every shape is a finding at the field's declaration (or its first write), one per owner and shape.
+import { finding, listed, kebab, cmp } from './findings.mjs';
+import { walk, unwrap, isFunction, keyName, isStringLiteral, topLevelClass } from './parse.mjs';
+import { findOwner } from './machine.mjs';
+import { fieldOf, rebinds } from './lint.mjs';
+import { shadowedIdentifiers } from './scope.mjs';
+
+/** @typedef {import('./parse.mjs').Node} Node */
+/** @typedef {import('./machine.mjs').Machine} Machine */
+/** @typedef {import('./machine.mjs').Owner} Owner */
+
+/**
+ * @typedef {{ name: string, decl: Node | null, init: Node | null,
+ *   writes: { node: Node, value: Node, site: Node, fn: Node | null, parents: Node[] }[],
+ *   compared: Set<string>, tested: number }} Field
+ */
+
+/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode */
+export function implicitFindings(file, parsed, machines, mode) {
+  const out = [];
+  for (const stmt of parsed.program.body) {
+    const cls = topLevelClass(stmt);
+    if (cls) out.push(...ownerImplicit(file, parsed, machines, mode, cls.name));
+  }
+  out.push(...ownerImplicit(file, parsed, machines, mode, 'module'));
+  return out;
+}
+
+/** The fields any machine of this owner binds: its phase, its token, its flags. @param {Machine[]} machines @param {string} owner */
+function boundFields(machines, owner) {
+  const set = new Set();
+  for (const m of machines) {
+    const t = m.table;
+    if (!t || t.owner !== owner) continue;
+    for (const f of [t.field, t.token, ...t.flags]) if (f) set.add(f);
+  }
+  return set;
+}
+
+/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode @param {string} name */
+function ownerImplicit(file, parsed, machines, mode, name) {
+  const owner = findOwner(parsed.program, name);
+  if (!owner) return [];
+  const isClass = owner.kind === 'class';
+  const bound = boundFields(machines, name);
+  const shadowed = isClass ? new Set() : shadowedIdentifiers(owner.node, owner.lets);
+  const ctx = { isClass, owner, shadowed };
+  const members = isClass ? owner.node.body.body : [];
+  /** @type {Map<string, Field>} */
+  const fields = new Map();
+  const get = (/** @type {string} */ f) => {
+    if (!fields.has(f)) fields.set(f, { name: f, decl: null, init: null, writes: [], compared: new Set(), tested: 0 });
+    return /** @type {Field} */ (fields.get(f));
+  };
+  // Declarations and their initial values.
+  if (isClass) {
+    for (const m of members) {
+      if (m.type !== 'PropertyDefinition' || m.static) continue;
+      const k = keyName(m.key, m.computed);
+      if (k) { const f = get(k); f.decl = m; f.init = m.value ? unwrap(m.value) : null; }
+    }
+  } else {
+    for (const stmt of parsed.program.body) {
+      const s = stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt;
+      if (s?.type !== 'VariableDeclaration' || s.kind === 'const') continue;
+      for (const d of s.declarations) if (d.id?.type === 'Identifier') { const f = get(d.id.name); f.decl = d; f.init = d.init ? unwrap(d.init) : null; }
+    }
+  }
+  /** The nearest function the node runs in, and the member or top-level statement it belongs to. @param {Node[]} parents */
+  const where = (parents) => {
+    let fn = null;
+    for (let i = parents.length - 1; i >= 0; i--) if (isFunction(parents[i])) { fn = parents[i]; break; }
+    const site = isClass ? parents.find(p => members.includes(p)) : parents.find(p => parsed.program.body.includes(p));
+    return { fn, site: site ?? owner.node };
+  };
+  // Setters: a method (module: a top-level function) whose first parameter is assigned to a field; a call of it with a
+  // literal is a write of that literal (Blueprint's `#set('off')`).
+  /** @type {Map<string, string>} setter name → field */
+  const setters = new Map();
+  for (const [mName, mNode] of owner.methods) {
+    const fn = mNode.type === 'MethodDefinition' || mNode.type === 'PropertyDefinition' ? unwrap(mNode.value) : unwrap(mNode);
+    const p0 = fn?.params?.[0];
+    const param = p0?.type === 'AssignmentPattern' ? p0.left : p0;
+    if (!fn?.body || param?.type !== 'Identifier') continue;
+    walk(fn.body, (n) => {
+      if (n !== fn.body && isFunction(n)) return false;
+      if (n.type === 'AssignmentExpression' && n.operator === '=' && unwrap(n.right)?.type === 'Identifier' && unwrap(n.right).name === param.name) {
+        const f = fieldOf(ctx, n.left);
+        if (f && fields.has(f)) setters.set(mName, f);
+      }
+    });
+  }
+  walk(owner.node, (node, parents) => {
+    if (node !== owner.node && rebinds(ctx, node, parents)) return false;
+    if (node.type === 'CallExpression' && node.arguments.length >= 1) {
+      const callee = unwrap(node.callee);
+      const called = isClass ? (callee?.type === 'MemberExpression' && unwrap(callee.object)?.type === 'ThisExpression' ? keyName(callee.property) : null)
+        : callee?.type === 'Identifier' && !shadowed.has(callee) ? callee.name : null;
+      const f = called ? setters.get(called) : undefined;
+      if (f) { const w = where(parents); get(f).writes.push({ node, value: unwrap(node.arguments[0]), site: w.site, fn: w.fn, parents: [...parents] }); }
+    }
+    if (!isClass && node !== owner.node && topLevelClass(node)) return false; // a class's `this` fields are that owner's
+    if (node.type === 'AssignmentExpression' && node.operator === '=') {
+      const f = fieldOf(ctx, node.left);
+      if (f && fields.has(f)) { const w = where(parents); get(f).writes.push({ node, value: unwrap(node.right), site: w.site, fn: w.fn, parents: [...parents] }); }
+    }
+    // Comparisons with a string literal, and `switch (field) { case 'x': … }`.
+    if (node.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(node.operator)) {
+      for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) {
+        const f = fieldOf(ctx, a);
+        const lit = unwrap(b);
+        if (f && fields.has(f) && isStringLiteral(lit)) get(f).compared.add(lit.value);
+      }
+    }
+    if (node.type === 'SwitchStatement') {
+      const f = fieldOf(ctx, node.discriminant);
+      if (f && fields.has(f)) for (const c of node.cases) { const t = c.test && unwrap(c.test); if (isStringLiteral(t)) get(f).compared.add(t.value); }
+    }
+    // A field read as a condition steers.
+    const tests = node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement' || node.type === 'DoWhileStatement'
+      ? [node.test] : node.type === 'LogicalExpression' ? [node.left, node.right] : node.type === 'UnaryExpression' && node.operator === '!' ? [node.argument] : [];
+    for (const t of tests) {
+      const f = t && fieldOf(ctx, t);
+      if (f && fields.has(f)) get(f).tested++;
+    }
+  });
+
+  const out = [];
+  const fix = fixFor(mode, name, isClass);
+  const at = (/** @type {Field} */ f) => f.decl ?? f.writes[0]?.node ?? owner.node;
+  const label = isClass ? name : 'module';
+  const ref = (/** @type {string} */ f) => (isClass ? `${name}.${f}` : f);
+  const beside = machines.filter(m => m.table?.owner === name).map(m => m.id).sort(cmp);
+  const besideText = beside.length ? ` beside its machine${beside.length > 1 ? 's' : ''} ${listed(beside)}` : '';
+  const report = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {string} */ message) =>
+    finding({ rule: 'sm/implicit-machine', file, lines: parsed.lines, node, machine: null, scope: label, detail, message, fix });
+
+  const candidates = [...fields.values()].filter(f => !bound.has(f.name)).sort((a, b) => cmp(a.name, b.name));
+
+  // phase: string literals written from two or more places, steered on by comparison.
+  for (const f of candidates) {
+    const written = new Set(f.writes.filter(w => isStringLiteral(w.value)).map(w => w.value.value));
+    if (isStringLiteral(f.init)) written.add(/** @type {Node} */ (f.init).value);
+    const literalWrites = f.writes.filter(w => isStringLiteral(w.value)).length;
+    const steered = [...f.compared].filter(v => written.has(v));
+    // Written as literals and steered on; or a string field computed from elsewhere and compared against two or more values
+    // (the dock's `#health = next`).
+    const byLiterals = written.size >= 2 && literalWrites >= 2 && steered.length > 0;
+    const byCompare = isStringLiteral(f.init) && f.compared.size >= 2 && f.writes.length >= 2;
+    if (!byLiterals && !byCompare) continue;
+    const states = [...new Set([...written, ...f.compared])].sort(cmp);
+    out.push(report(at(f), `phase:${f.name}`,
+      `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`));
+  }
+
+  // booleans set to a literal from two or more places and read as a condition
+  const isBool = (/** @type {Node | null | undefined} */ v) => v?.type === 'Literal' && typeof v.value === 'boolean';
+  const booleans = candidates.filter(f => {
+    const lits = f.writes.filter(w => isBool(w.value));
+    const values = new Set(lits.map(w => w.value.value));
+    if (isBool(f.init)) values.add(/** @type {Node} */ (f.init).value);
+    return lits.length >= 2 && values.size === 2 && f.tested > 0;
+  });
+
+  // latch: true before an await, false after it, in one function (or a then/finally callback inside it).
+  const latches = booleans.filter(f => latchOf(f));
+  if (booleans.length >= 2) {
+    const sites = new Set(booleans.flatMap(f => f.writes.map(w => w.site)));
+    const names = booleans.map(f => f.name);
+    out.push(report(at(booleans[0]), `flags:${names.join(',')}`,
+      `\`${label}\` steers on ${booleans.length} booleans (${listed(names.map(ref))}) set from ${sites.size} places${besideText}; together they are a machine without a table.` +
+      (latches.length ? ` ${listed(latches.map(f => ref(f.name)))} ${latches.length > 1 ? 'are' : 'is'} held across an await with no token.` : '')));
+  } else if (latches.length === 1) {
+    const f = latches[0];
+    out.push(report(at(f), `latch:${f.name}`,
+      `\`${ref(f.name)}\` is set true before an await and false after it${besideText}: an in-flight state with no table and no token, so a second call or a close while it waits is decided by accident.`));
+  }
+  return out;
+}
+
+/** True when a boolean is set true, then awaited past, then set false in the same function or a then/finally callback of it. @param {Field} f */
+function latchOf(f) {
+  const trues = f.writes.filter(w => w.value.value === true);
+  const falses = f.writes.filter(w => w.value.value === false);
+  for (const t of trues) {
+    if (!t.fn) continue;
+    for (const fl of falses) {
+      if (fl.node.start <= t.node.start) continue;
+      if (!fl.parents.includes(t.fn)) continue;
+      let awaited = false;
+      walk(t.fn, (n) => {
+        if (n !== t.fn && isFunction(n) && !fl.parents.includes(n)) return false;
+        if (n.type === 'AwaitExpression' && n.start > t.node.start && n.end <= fl.node.start) awaited = true;
+        if (n.type === 'CallExpression' && n.start > t.node.start && fl.parents.includes(n)) {
+          const c = unwrap(n.callee);
+          if (c?.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(keyName(c.property) ?? '')) awaited = true;
+        }
+      });
+      if (awaited) return true;
+    }
+  }
+  return false;
+}
+
+/** The way out, by mode (spec 13.6): an in-file table with `#send`, or a sidecar with no code change. @param {string} mode @param {string} owner @param {boolean} isClass */
+function fixFor(mode, owner, isClass) {
+  const sidecar = `.state/machines/${kebab(isClass ? owner : 'module')}.json`;
+  const inFile = `Declare a \`/** @machine */\` table for ${isClass ? `\`${owner}\`` : 'this module'} with one \`field\` holding the phase, list the states these values encode, and route every write through \`#send\`; an awaited answer gets a \`token\` and a \`flight\`.`;
+  if (mode === 'config') return `Declare the states in \`${sidecar}\` (\`binding.field\` for a phase, \`binding.flags\` for booleans); the code need not change.`;
+  return mode === 'both' ? `${inFile} Or declare it in \`${sidecar}\` with no code change.` : inFile;
+}

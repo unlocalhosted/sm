@@ -44,6 +44,8 @@ export async function analyzeFile(file, text, options = {}) {
     for (const m of machines) if (m.canonical && m.bound && m.owner) groups.set(m.owner.node, [...(groups.get(m.owner.node) ?? []), m]);
     for (const group of groups.values()) findings.push(...await lintFindings(file, parsed, group));
     findings.push(...ownerFindings(file, parsed, machines, options.mode ?? 'both'));
+    const { implicitFindings } = await import('./implicit.mjs');
+    findings.push(...implicitFindings(file, parsed, machines, options.mode ?? 'both'));
   }
   return { machines, findings, parsed };
 }

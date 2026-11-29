@@ -78,3 +78,11 @@ fine", then "support both. mode".
   changed for the oracle; the code's own writes to the phase are checked where they stand; a `mode` in
   `.state/config.json` says whether tables live in code, in sidecars, or either.
 - Where used: journey chapter 6; `docs/spec.md` section 13 and build notes 38–47.
+
+## 2026-11-29 · everystate (shared by the owner)
+- What: [github.com/mattzcarey/everystate](https://github.com/mattzcarey/everystate), a TLA+ model checker in Rust
+  with TLC's output and exit codes, WebAssembly for Node, trace conformance and an agent skill.
+- Why: "install this and run check 'find all of the implicit state machines in my app' … combine both to make sure
+  such things never exist".
+- What it changed: spec 15 (`sm prove`, `sm/stale-answer`); a dependency at 0.4.1. Spec 3.10 came from the same ask.
+- Where used: journey chapter 10.

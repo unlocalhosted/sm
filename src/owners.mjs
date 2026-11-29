@@ -1,7 +1,7 @@
 // @ts-check
-// Owner rules that need no machine (spec 3.4, 3.5, 3.7): pointer-pair, listener-pair, mode-flags.
+// Owner rules that need no machine (spec 3.4, 3.5): pointer-pair, listener-pair. State with no table is implicit.mjs (3.10).
 // An owner here is every top-level class in the file, and the module (everything outside those classes).
-import { finding, listed, kebab } from './findings.mjs';
+import { finding } from './findings.mjs';
 import { walk, unwrap, keyName, thisMember, isStringLiteral, isFunction, topLevelClass } from './parse.mjs';
 import { scopeOf } from './lint.mjs';
 
@@ -11,7 +11,7 @@ import { scopeOf } from './lint.mjs';
 const GLOBALS = ['window', 'document', 'globalThis'];
 
 /**
- * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} [mode] spec 13.1; `mode-flags` names the way out by it
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines
  */
 export function ownerFindings(file, parsed, machines, mode = 'both') {
   /** @type {any[]} */
@@ -25,7 +25,6 @@ export function ownerFindings(file, parsed, machines, mode = 'both') {
     const own = ownerMachines(machines, cls.name);
     const ctx = { file, lines: parsed.lines, isClass: true, owner: { name: cls.name, node: cls.node }, machine: own.length === 1 ? own[0].id : null, mode };
     out.push(...pointerPair(ctx, cls.node, []), ...listenerPair(ctx, cls.node, []));
-    if (!own.length) out.push(...modeFlags(ctx, cls.node));
   }
   const own = ownerMachines(machines, 'module');
   const ctx = { file, lines: parsed.lines, isClass: false, owner: { name: 'module', node: parsed.program }, machine: own.length === 1 ? own[0].id : null, mode };
@@ -149,49 +148,4 @@ function listenerPair(ctx, root, skip) {
       `Name the handler, add \`removeEventListener('${a.ev}', ${name})\` on the exit path (\`close\`/\`destroy\`/\`disconnectedCallback\`), or pass \`{ signal }\` from an AbortController the exit aborts.`));
   }
   return out;
-}
-
-// ---------- 3.7 mode-flags ----------
-
-/** @param {OwnerCtx} ctx @param {Node} cls */
-function modeFlags(ctx, cls) {
-  const members = cls.body.body;
-  /** @type {string[]} */
-  const flags = [];
-  for (const member of members) {
-    if (member.type !== 'PropertyDefinition' || member.static) continue;
-    const key = keyName(member.key, member.computed);
-    const v = member.value && unwrap(member.value);
-    if (key && v?.type === 'Literal' && typeof v.value === 'boolean') flags.push(key);
-  }
-  if (flags.length < 2) return [];
-  /** @type {Map<string, Set<Node>>} */
-  const writers = new Map(flags.map(f => [f, new Set()]));
-  const read = new Set();
-  walk(cls, (node, parents) => {
-    if (node !== cls && (node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration') && parents[parents.length - 1]?.type !== 'MethodDefinition') return false;
-    if (node.type === 'AssignmentExpression') {
-      const f = thisMember(node.left);
-      const member = parents.find(p => members.includes(p));
-      if (f && writers.has(f) && member) /** @type {Set<Node>} */ (writers.get(f)).add(member);
-    }
-    const tests = node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement' || node.type === 'DoWhileStatement' || node.type === 'ForStatement'
-      ? [node.test] : node.type === 'LogicalExpression' ? [node.left, node.right] : [];
-    for (const t of tests) if (t) walk(t, n => { const f = thisMember(n); if (f && writers.has(f)) read.add(f); });
-  });
-  const steering = flags.filter(f => /** @type {Set<Node>} */ (writers.get(f)).size >= 3 && read.has(f));
-  if (steering.length < 2) return [];
-  const methods = new Set();
-  for (const f of steering) for (const m of /** @type {Set<Node>} */ (writers.get(f))) methods.add(m);
-  // Spec 13.6: the way out depends on the mode; in `config` mode the fix never asks for `#send` or a literal.
-  const sidecar = `.state/machines/${kebab(ctx.owner.name)}.json`;
-  const inFile = 'Declare a `@machine` with one `field`, list the states those flags encode, and route every write through `#send`.';
-  const fix = ctx.mode === 'config'
-    ? `Declare the states those flags encode in \`${sidecar}\` with \`binding.flags\` (13.5), or bind one phase field there (13.4); the code need not change.`
-    : ctx.mode === 'both' ? `${inFile} Or declare it in \`${sidecar}\` with no code change.` : inFile;
-  return [finding({
-    rule: 'sm/mode-flags', level: 'advice', file: ctx.file, lines: ctx.lines, node: cls.id ?? cls, machine: null, scope: ctx.owner.name, detail: '',
-    message: `\`${ctx.owner.name}\` steers on ${steering.length} booleans (${listed(steering)}) written from ${methods.size} methods; that is a machine without a table.`,
-    fix,
-  })];
 }

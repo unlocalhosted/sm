@@ -11,8 +11,8 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
-const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache'];
+const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove']);
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -274,6 +274,17 @@ async function run(env, command, args, flags, cwd, argv) {
     return code;
   }
   if (command === 'baseline') return baseline(env, cwd, args, flags);
+  if (command === 'prove') {
+    asked(env.log, argv, args[0] ?? null);
+    const { machines, entries } = await loadMachines(env);
+    updateIndex(env, machines, entries, true);
+    for (const id of args) machineById(machines, id);
+    const { prove } = await import('./tla.mjs');
+    const results = await prove(root, machines, args);
+    const failed = results.filter(r => r.status !== 'ok' && r.status !== 'skipped');
+    emit({ command, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, failed: failed.length } });
+    return failed.length ? 1 : 0;
+  }
   if (command === 'diff') {
     asked(env.log, argv, null);
     if (!args[0]) throw new UsageError('bad-ref', '`diff` needs a git ref: sm diff <ref> [files…].');

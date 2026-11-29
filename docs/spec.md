@@ -563,19 +563,11 @@ left).
 risk 1: the inner `setTimeout(() => { this.#toast.hidden = true; }, 160)` in `#say`; overlay #20: the 0 ms timer in
 `help.js:122`). **Pass**: `190efd1`: `this.#foldTimer = setTimeout(…)`.
 
-### 3.7 `sm/mode-flags` (advice, never blocks)
+### 3.7 `sm/mode-flags` (retired 2026-11-29)
 
-**Applies to**: every class in `include` with no machine.
-
-**Matches**: a class with two or more fields whose declaration initializer is `true` or `false`, where each of those
-fields is assigned in three or more distinct methods and read in at least one `if`/ternary/`&&`/`||` test in the
-class.
-
-**Message**: `` `<Class>` steers on <n> booleans (<names>) written from <m> methods; that is a machine without a table. ``
-**Fix**: `` Declare a `@machine` with one `field`, list the states those flags encode, and route every write through `#send`. ``
-
-**Example** (overlay #1 before `190efd1`: `#on #holding #keeping #writing #undoing #done`). Reported once per class at
-the class name.
+Replaced by 3.10, which finds the same booleans with lower thresholds, finds string phases and in-flight flags too,
+and blocks. The owner, 2026-11-29: "make sure such things never exist". Its fixture
+(`test/fixtures/mode-flags/fixpanel-six-flags`) now proves 3.10.
 
 ### 3.8 `sm/send-shape`, `sm/send-missing` (error)
 
@@ -594,6 +586,44 @@ Fix: the canonical body.
 ### 3.9 `sm/parse` (error)
 
 A file in `include` that oxc cannot parse. Message: oxc's first error message. Fix: `` Fix the syntax error; nothing in this file was checked. `` Line and column from oxc's span.
+
+### 3.10 `sm/implicit-machine` (error)
+
+**Applies to**: every top-level class in `include`, and the module (its top-level `let`/`var`s), on the fields no
+machine of that owner binds (a machine binds its `field`, its `token` and its `flags`). A function expression inside a
+class is skipped (`this` is something else); a module identifier shadowed in an inner scope is another variable (14.2).
+
+**Writes** are `=` assignments to the field, and calls of a **setter** with one argument: a method (module: a top-level
+function) whose first parameter is assigned to the field in its own body. `this.#set('off')` writes `'off'`.
+**Comparisons** are `===`, `!==`, `==`, `!=` against a string literal, and the `case` labels of `switch (field)`.
+**Tests** are the field read as the test of `if`, `?:`, `while`, `do`, an operand of `&&`/`||`, or under `!`.
+
+**Matches**, one finding per shape per owner:
+
+- **phase**: a field whose writes and initializer hold two or more string literals, with two or more literal writes,
+  and at least one comparison against a value it holds; or a field with a string initializer, two or more writes of
+  any kind and comparisons against two or more values (the dock's `#health = next`). States named: every literal
+  written or compared. Key detail `phase:<field>`.
+- **flags**: two or more fields each written `true`/`false` (literal) two or more times, holding both values, and read
+  in a test. Key detail `flags:<fields sorted, comma-joined>`, so a flag added to the group is a new key and is not
+  covered by the baseline.
+- **latch**: when only one such boolean exists, it is set `true`, an await point follows (an `await` in the same
+  function, or the write of `false` sits in a `.then`/`.catch`/`.finally` callback inside it), then it is set `false`.
+  Key detail `latch:<field>`. A latch inside a flags group is named in the group's message instead.
+
+**Message** (phase): `` `<Owner.field>` is a machine without a table<beside>: it holds <states>, is written from <n> places and steered on by <m> comparisons. ``
+(flags): `` `<owner>` steers on <n> booleans (<names>) set from <m> places<beside>; together they are a machine without a table.<latches> ``
+(latch): `` `<Owner.field>` is set true before an await and false after it<beside>: an in-flight state with no table and no token, so a second call or a close while it waits is decided by accident. ``
+`<beside>` is `` beside its machine `<id>` `` when the owner already has one.
+
+**Fix** by mode (13.6). `file`/`both`: `` Declare a `/** @machine */` table for `<Owner>` with one `field` holding the phase, list the states these values encode, and route every write through `#send`; an awaited answer gets a `token` and a `flight`. `` (`both` adds `` Or declare it in `.state/machines/<owner>.json` with no code change. ``).
+`config`: `` Declare the states in `.state/machines/<owner>.json` (`binding.field` for a phase, `binding.flags` for booleans); the code need not change. ``
+
+**Fail** `test/fixtures/implicit/upload/before.js` (phase `#status`, latch `#busy`); the old fix panel's six flags.
+**Pass** `after.js` of both. On plumb at `8f1cd81c`: 17 findings, all in the baseline.
+
+**Limits**: numeric phases (`#step = 0..4`) are not read; a write through a second method call is not followed; a
+nullable field (`#drag = null` / `= {…}`) is not a flag.
 
 ## 4. Graph checks
 
@@ -1667,3 +1697,56 @@ is one class with two clean machines).
 55. **Not proven here**: the e2e sanity runs (`worker-crash`, `apply-all-*`) and a live hook edit; a function owner whose
     body is an arrow expression (`const f = () => ({ … })`) has no `let`, so it cannot be an owner, which is right but
     untested; `var` hoisting from a nested block of the owner function is not a field (spec 14.2 says direct statements).
+
+## 15. `sm prove`: the tables, model-checked by everystate (2026-11-29)
+
+A table says which event moves which state. It cannot say what happens to an answer still in the air when its state
+is left: the guard of 2.3 passes whenever the token was not changed, and the table then decides. `sm prove` checks
+that question over every order of events, with everystate (`npm` package `everystate`, a TLA+ checker with TLC's
+output, no Java), a dependency of sm.
+
+### 15.1 What is modelled
+
+For each canonical machine with at least one `flight` (others are `skipped`), `.state/models/Sm<Id>.tla` and `.cfg`
+are written (generated; never edited; `.state/models/` is not committed):
+
+- `state`, `run` (the token as a counter), `air` (answers in the air: `<<flight, run>>`), `last` (the step taken).
+- **Push(e)**: any event out of a state with no flight, and every cancel event, in any state that handles it.
+- Entering a flight state starts its flight: a new `run` (when the machine has a token) and its answer in the air. An
+  event in **Bumps** also changes `run`.
+- **Land(p, e)**: an answer lands at any later moment with an event its flight may send. When `p.run = run` and the
+  current state handles `e`, the table moves; otherwise it is dropped. A move from any state but the flight's own is
+  a **stale** step.
+- Invariants `TypeOK` and `NoStaleMove == last.kind # "stale"`; `CONSTRAINT run <= MaxRun` (3); no deadlock check.
+
+### 15.2 What is read from the code
+
+From the owner (class methods, or the module's top-level functions), one call level deep:
+
+- **answers**: events sent by `send` after an await point in the same function, or inside a `.then`/`.catch`/
+  `.finally` callback, or sent by a method called after one. A conditional argument (`a ? 'x' : 'y'`) gives both.
+  An answer of flight `f` is such an event out of `f`'s state, cancel events excepted. When the code cannot be read,
+  every non-cancel event out of the flight state is taken as its answer.
+- **bumps**: events sent by a function that also writes the token (`++this.#run`, `this.#flight = {}`), or calls one
+  that does. This over-approximates: a send before the token write counts too.
+
+### 15.3 Output and the check
+
+`sm prove [ids…]` → `{ command: "prove", results: [{ machine, model, status, distinct, answers, bumps, property?,
+story?, fix? }], summary: { checked, failed }, schema: 1 }`; exit 1 when any model fails. `story` retells the trace in
+the table's words. Promise modules written by hand in `.state/promises/*.tla` (EXTENDS a generated module, own `.cfg`)
+are run after them, with the formal-verification skill's method.
+
+`sm check` runs the same for the machines of the files it checks: **`sm/stale-answer`** (error), at the machine's line.
+Message: `` A late answer can move `<id>` from a state it does not belong to: <story>. `` Fix (token):
+`` Change `<token>` where the code sends what leaves `<state>` (<events>), so its answer no longer passes the guard; or stop the state it landed in from handling that event. ``
+(no token): `` Give `<id>` a token (`token` in its table) captured before the await and checked after it, and change it when `<state>` is left. ``
+`--no-prove` skips it.
+
+**Fail** `test/fixtures/implicit/upload/racy.js`: cancel keeps the token; `send`, `cancel`, `resume`, and the old
+`sent` lands in `done`. **Pass** `after.js`. On plumb: clean-up (165 states), the fix panel (140), the words editor
+(47) pass. With `Bumps == {}` clean-up fails (`read`, `stop`, `resumeDone`, the read's `failed` moves `done` to
+`error`); the other two still pass, since their answers are handled only in their own states.
+
+**Limits**: one machine at a time (no two machines composed); the model trusts that the guard of 2.3 is in place,
+which `sm/flight-check` checks; bumps over-approximate, so a pass can miss a send made before its token write.

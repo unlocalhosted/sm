@@ -62,7 +62,7 @@ test("config: the old fix panel's flags in the flag form: a write that leaves a 
     assert.deepEqual(combo.map(brief), [['sm/flags-combination', 'advice', 'fixpanel.js', lineOf(code, 'celebrate() {'), 'sm/flags-combination|fixpanel.js|FixPanel.celebrate|#done,#holding|1']]);
     assert.equal(combo[0].message, 'After this write the flags are `#holding = false`, `#done = true`, a combination no state of `fix-panel-flags` has.');
     assert.equal(combo[0].fix, 'Add the state this combination is to `states` in .state/machines/fix-panel-flags.json (with its `is`), or set the flag this write forgot.');
-    assert.equal(r.json.findings.filter(f => f.rule === 'sm/mode-flags').length, 0, 'an owner with a sidecar is no longer a machine without a table');
+    assert.equal(r.json.findings.filter(f => f.rule === 'sm/implicit-machine').length, 0, 'an owner with a sidecar is no longer a machine without a table');
     assert.deepEqual(r.json.summary, { advice: 2, error: 0 });
     const show = sm(root, ['show', 'fix-panel-flags']).json.machine;
     assert.deepEqual([show.form, show.field, show.flags, show.send, show.token, show.code], ['config', null, ['#done', '#holding', '#keeping', '#on', '#undoing', '#writing'], null, null, 'fixpanel.js']);
@@ -237,8 +237,8 @@ test('config: mode config refuses a literal, binds sidecars, and never asks for 
     assert.deepEqual(mode.map(brief), [['sm/machine-mode', 'error', 'fixpanel.js', lineOf(literal, 'export const FIX_PANEL'), 'sm/machine-mode|fixpanel.js|machine:fix-panel|fix-panel|1']]);
     assert.equal(mode[0].message, 'Machine `fix-panel` is declared in code, but `mode` is `config`.');
     assert.equal(mode[0].fix, 'Move the table to `.state/machines/fix-panel.json` with a `binding`, or set `mode` to `both`.');
-    const advice = r.json.findings.find(f => f.rule === 'sm/mode-flags');
-    assert.equal(advice.fix, 'Declare the states those flags encode in `.state/machines/fix-panel.json` with `binding.flags` (13.5), or bind one phase field there (13.4); the code need not change.');
+    const implicit = r.json.findings.find(f => f.rule === 'sm/implicit-machine');
+    assert.equal(implicit.fix, 'Declare the states in `.state/machines/fix-panel.json` (`binding.field` for a phase, `binding.flags` for booleans); the code need not change.');
     assert.ok(!r.stdout.includes('#send') && !r.stdout.includes('@machine'), r.stdout);
     assert.deepEqual(sm(root, ['list']).json.machines.map(m => [m.id, m.form]), [['lamp', 'config']], 'the literal is not listed in config mode');
     assert.equal(sm(root, ['show', 'fix-panel']).json.error.code, 'unknown-machine');

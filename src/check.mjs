@@ -71,6 +71,23 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     }
   }
   updateIndex(env, machines, entries, !named.length);
+  // Spec 15: the machines of the checked files that start flights are model-checked by everystate; a late answer that can
+  // move a state it does not belong to is an error at the machine.
+  if (!flags['no-prove']) {
+    const { prove } = await import('./tla.mjs');
+    const flying = machines.filter(m => m.canonical && m.code && codeFiles.has(m.code) && m.canonical.states.some(s => s.flight));
+    if (flying.length) {
+      for (const r of await prove(root, flying, flying.map(m => m.id))) {
+        if (!r.machine || (r.status !== 'invariant' && r.status !== 'error')) continue;
+        const m = /** @type {import('./cache.mjs').Slim} */ (flying.find(x => x.id === r.machine));
+        const message = r.status === 'invariant'
+          ? `A late answer can move \`${r.machine}\` from a state it does not belong to: ${r.story.join('; ')}.`
+          : `everystate could not check \`${r.machine}\`: ${r.message ?? 'no result'}.`;
+        findings.push({ rule: 'sm/stale-answer', level: 'error', file: m.file, line: m.line, column: 1, endLine: m.line, endColumn: 1, machine: r.machine,
+          key: `sm/stale-answer|${m.file}|machine:${r.machine}|${r.machine}|1`, message, fix: r.fix ?? 'Run `sm prove ' + r.machine + '` and read its result.' });
+      }
+    }
+  }
   // The baseline (spec 8.2): `--baseline <path>` names one; otherwise the committed `.state/baseline.json` applies when it
   // exists, so existing debt passes and only new findings fail; `--no-baseline` shows everything.
   let suppressed = 0;

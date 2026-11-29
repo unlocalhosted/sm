@@ -256,18 +256,16 @@ for (const dir of ['pointer-pair/marks-hover', 'listener-pair/fixpanel-pagehide'
   });
 }
 
-test('lint: sm/mode-flags is advice: level advice, exit 0, off for queries unless --advice, gone once a table exists', () => {
+test('lint: sm/implicit-machine blocks the old fix panel (booleans, two held across an await), and is gone once a table exists', () => {
   const before = fixture('mode-flags', 'fixpanel-six-flags', 'before.js');
   const root = repo({ 'before.js': before });
   try {
     const result = sm(root, ['check', 'before.js']);
-    assert.equal(result.code, 0, 'advice never blocks');
-    assert.deepEqual(result.json.findings.map(f => [f.rule, f.level, f.line, f.key]), [['sm/mode-flags', 'advice', lineOf(before, 'export class FixPanel {'), 'sm/mode-flags|before.js|FixPanel||1']]);
-    assert.equal(result.json.findings[0].message, '`FixPanel` steers on 3 booleans (`#holding`, `#keeping`, `#done`) written from 7 methods; that is a machine without a table.');
-    assert.equal(result.json.findings[0].fix, 'Declare a `@machine` with one `field`, list the states those flags encode, and route every write through `#send`. Or declare it in `.state/machines/fix-panel.json` with no code change.');
+    assert.equal(result.code, 1, 'a machine without a table blocks');
+    assert.deepEqual(result.json.findings.map(f => [f.rule, f.level, f.key]), [['sm/implicit-machine', 'error', 'sm/implicit-machine|before.js|FixPanel|flags:#done,#holding,#keeping,#undoing,#writing|1']]);
+    assert.match(result.json.findings[0].message, /^`FixPanel` steers on 5 booleans .* `FixPanel.#undoing`, `FixPanel.#writing` are held across an await with no token\.$/);
+    assert.match(result.json.findings[0].fix, /Or declare it in `\.state\/machines\/fix-panel\.json` with no code change\.$/);
     assert.equal(result.json.findings[0].machine, null);
-    assert.deepEqual(result.json.summary, { advice: 1, error: 0 });
-    assert.equal(result.stdout, sm(root, ['check', 'before.js', '--advice']).stdout, 'check includes advice by default');
     assert.equal(result.stdout, sm(root, ['check', 'before.js', '--no-cache']).stdout);
   } finally { remove(root); }
   const after = repo({ 'after.js': fixture('mode-flags', 'fixpanel-six-flags', 'after.js') });
