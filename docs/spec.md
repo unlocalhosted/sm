@@ -2209,3 +2209,14 @@ every check; the browser test ran in tens and failed by timing. A test that chec
 `onlyHere`); affected in a temp git repo (a changed machine, a changed module read from load records, a doc ignored, an
 unknown code file making it `all`); the contract as a command and as the Read hook, silence for a file with no machine;
 the edit hook's behaviour line; prove's reproduction of the racy upload.
+
+## Build notes (section 19, 2026-11-30)
+
+- plumb's 46 browser test files recorded on vm-agent (161 passed): 2,074 steps, 203 page loads, 789 conform checks, none
+  differ. Coverage: 47 of 251 edges taken over 31 recorded machines; 11 machines are sidecar-bound and not recorded.
+- `affected` on plumb's last 60 commits with that map: 19 of 46 browser files on average, 44% of their time; 15 commits
+  need none, 11 need all. An overlay change picks about 40 files because almost every page loads the whole overlay.
+- Two answers were wrong on the first real run and are the reason for 19.2's wording: a module "reached by none" that a
+  test reaches by another route, and a source file judged by its own reads when tests run its build. plumb now records
+  every file each Node process of a test imports or reads, and counts a `dist/` file as the `src/` file it is built from.
+- Version 0.9.0.

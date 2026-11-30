@@ -406,7 +406,19 @@ nothing.
     its edges are taken elsewhere (spec 19.5).
   - Deferred, each a task of its own: drafting from recorded runs, `useReducer` and XState readers, conformance always
     on while developing, model walks driving the app.
-- **The fix and the proof:** PROOF
+- **The fix and the proof:** plumb's 46 browser test files, recorded on vm-agent (161 passed, none failed):
+  2,074 steps in 203 page loads, and every one conforms (789 checks). `coverage`: tests take 47 of the 251 edges of the
+  31 machines the recorder sees; 16 of those machines are never driven (the words card, the shape view, the clean-up's
+  naming steps); the fix panel's tests take 6 of its 28 edges, and none undoes, keeps, or closes while writing; 4 of
+  the 11 links never fire. 32 of the 39 tests that drive a machine take no edge another does not; most check craft
+  rules no table holds, so that is a question, not a deletion. `affected`, on the last 60 plumb commits with this map:
+  on average 19 of the 46 browser files, 44% of their time (410 s of 935 s), would have run; 15 commits needed none,
+  11 needed all (a file no recorded test loaded: new overlay files, the runner itself, bench data). The real run
+  caught two of my mistakes before they shipped: `affected` said a shape module needed no test (shape.test.mjs reaches
+  it by a route the first recorder missed), and a server change looked like 31 tests when the build it compiles to is
+  loaded by 45. Now only a recorded load explains a change, and every Node process of a test records what it loads.
+  Recording also made a type-roles test fail on the busy box: the page came back before the app drew, and the test
+  threw instead of waiting; it now waits, and passes with recording on.
 - **Media hooks:** the coverage list of untaken edges beside the test that would take them; the hook's contract as an
   agent sees it after reading `fixpanel.js`.
 
@@ -414,6 +426,10 @@ nothing.
 
 - React state kept in a reducer, a store or a ref holding an object is not read (chapter 15). A drag's
   `pointercancel` in JSX is not checked: on crafting-ui every drag handled it, so there was no case to build it from.
+- `affected` saves little on an overlay change: almost every page loads the whole overlay, so a change to one of its
+  modules picks about 40 of 46 browser files. A change to a machine selected by its steps alone would be narrower, but
+  is not sound while loading the module is enough to reach it (chapter 16).
+- The map `affected` reads covers the browser tests only; the CLI and host tests are not recorded and always run.
 - `sm draft` cannot draft writes through a helper function (`open(via)`) or of a variable (`setPhase(next)`): those
   tables come out with states and no way between them, and the graph checks say so.
 - prove's model takes it as given that entering a flight state starts a new run of the token; for sidecar-bound
@@ -489,3 +505,6 @@ nothing.
   were none. [Chapter 15](#15-react-state-read-2026-11-30)
 - `sm draft` writes the table a machine's code already implies, with no LLM, and lists what only a person can decide.
   [Chapter 15](#15-react-state-read-2026-11-30)
+- `sm coverage` shows which edges no test takes (on plumb: 204 of 251), `sm affected` which tests a change needs (on
+  plumb's last 60 commits: 44% of the browser tests' time), an agent reads a machine's contract before it edits, and a
+  broken promise comes with its reproduction. [Chapter 16](#16-the-tables-at-work-on-the-tests-and-the-edit-2026-11-30)
