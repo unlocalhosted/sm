@@ -590,6 +590,14 @@ export function bind(program, m) {
   }
   m.owner = owner;
   let ok = true;
+  // React state is bound from a sidecar (spec 18.4): its writes are setter calls, and a send cannot route them
+  const reactField = [t.field, ...t.flags].find(f => f !== null && owner.react?.state.has(f));
+  if (!config && reactField) {
+    m.findings.push(fmt(m, m.spans.field ?? m.spans.flags ?? m.spans.owner, 'sm/machine-binding-shape', reactField,
+      `React state is bound from a sidecar; \`${reactField}\` is \`useState\` state.`,
+      `Move the table to \`.state/machines/${m.table?.id}.json\` with \`binding.function: "${t.function}"\` and \`binding.field: "${reactField}"\` (\`sm draft ${m.file}\` writes it).`));
+    return;
+  }
   if (t.field !== null && !owner.fields.has(t.field)) {
     ok = false;
     const declare = t.function ? `Declare \`let ${t.field} = ${m.name}.initial;\` in \`${label}\`.` : `Declare \`${t.field} = ${m.name}.initial;\` on the owner.`;

@@ -110,7 +110,8 @@ export function refOf(ctx, node) {
 /**
  * A call of a React setter (`setX(v)`, spec 18.1): the state field it writes and the value written (an updater's
  * returned expression; null when the syntax does not say). Null when the call is no setter call.
- * @param {{ owner: Owner, shadowed: Set<Node> }} ctx @param {Node} node @returns {{ field: string, value: Node | null } | null}
+ * @param {{ owner: Owner, shadowed: Set<Node> }} ctx @param {Node} node @returns {{ field: string, value: Node | null, prev: string | null } | null}
+ * `prev` is an updater's parameter: the current state, never a stale one.
  */
 export function setterCall(ctx, node) {
   if (node.type !== 'CallExpression' || node.arguments.length !== 1) return null;
@@ -118,8 +119,11 @@ export function setterCall(ctx, node) {
   const field = c?.type === 'Identifier' && !ctx.shadowed.has(c) ? ctx.owner.react?.setters.get(c.name) : undefined;
   if (!field) return null;
   const arg = unwrap(node.arguments[0]);
-  if (arg && isFunction(arg)) return { field, value: arg.body?.type === 'BlockStatement' ? null : unwrap(arg.body) };
-  return { field, value: arg ?? null };
+  if (arg && isFunction(arg)) {
+    const p0 = arg.params?.[0];
+    return { field, value: arg.body?.type === 'BlockStatement' ? null : unwrap(arg.body), prev: p0?.type === 'Identifier' ? p0.name : null };
+  }
+  return { field, value: arg ?? null, prev: null };
 }
 
 /** The names an owner's fields are reached by, for shadowing (14.2, 18.1): its `let`s, refs, setters and named functions. @param {Owner} owner */

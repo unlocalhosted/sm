@@ -5,7 +5,7 @@
 // does not pin down is advice, never an error.
 import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
-import { scopeOf, rebinds } from './lint.mjs';
+import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -16,8 +16,12 @@ import { scopeOf, rebinds } from './lint.mjs';
 /**
  * @typedef {{
  *   file: string, lines: number[], m: Machine, t: Table, owner: Owner, isClass: boolean, field: string | null, flags: string[], vars: Set<string>,
- *   writers: Set<string>, scope: string, shadowed: Set<Node>, out: any[], seen: Set<Node>
+ *   writers: Set<string>, scope: string, shadowed: Set<Node>, out: any[], seen: Set<Node>, stale: boolean,
+ *   prev: { name: string, v: string } | null, kept: boolean
  * }} Ctx
+ * `prev`: inside an updater (`setX(prev => …)`), its parameter reads the current value of `v` (18.1).
+ * `stale`: in this function, a React state variable no longer reads the current value (after an await, or in a callback
+ * that runs later; spec 18.2), so a test on it says nothing.
  */
 
 /**
@@ -30,7 +34,7 @@ export function configFindings(file, parsed, m, shadowed) {
   /** @type {Ctx} */
   const ctx = {
     file, lines: parsed.lines, m, t, owner, isClass: owner.kind === 'class', field: t.field, flags: t.flags, vars: new Set(t.field ? [t.field] : t.flags),
-    writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(),
+    writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(), stale: false, prev: null, kept: false,
   };
   ctx.writers = writers(ctx);
   initializers(ctx);
@@ -73,12 +77,28 @@ function join(a, b) {
   return out;
 }
 
-/** The owner variable a node names (`this.<x>` in a class; an unshadowed top-level `let` in a module), or null. @param {Ctx} ctx @param {Node} node */
+/** The owner variable a node names (`this.<x>` in a class; an unshadowed top-level `let` in a module; `r.current` for a ref, 18.1), or null. @param {Ctx} ctx @param {Node} node */
 function varOf(ctx, node) {
   const n = unwrap(node);
   if (!n) return null;
   if (ctx.isClass) { const f = thisMember(n); return f && ctx.vars.has(f) ? f : null; }
-  return n.type === 'Identifier' && ctx.vars.has(n.name) && !ctx.shadowed.has(n) ? n.name : null;
+  if (n.type === 'Identifier') {
+    if (ctx.prev && n.name === ctx.prev.name) return ctx.prev.v;
+    return ctx.vars.has(n.name) && !ctx.shadowed.has(n) && !ctx.owner.react?.refs.has(n.name) ? n.name : null;
+  }
+  const r = refOf(ctx, n);
+  return r && ctx.vars.has(r) ? r : null;
+}
+
+/** A setter call that writes one of the variables (18.1), or null. @param {Ctx} ctx @param {Node} node */
+function setterWrite(ctx, node) {
+  const sc = ctx.owner.react ? setterCall(ctx, node) : null;
+  return sc && ctx.vars.has(sc.field) ? sc : null;
+}
+
+/** True when a variable is React state, whose reads in a stale function say nothing (18.2). @param {Ctx} ctx @param {string} v */
+function isState(ctx, v) {
+  return !!ctx.owner.react?.state.has(v);
 }
 
 /** The method a call invokes on the owner, or null. @param {Ctx} ctx @param {Node} node */
@@ -96,7 +116,7 @@ function writers(ctx) {
     let writes = false;
     walk(fn, node => {
       if (node !== fn && isFunction(node)) return false;
-      if ((node.type === 'AssignmentExpression' && varOf(ctx, node.left)) || (node.type === 'UpdateExpression' && varOf(ctx, node.argument))) writes = true;
+      if ((node.type === 'AssignmentExpression' && varOf(ctx, node.left)) || (node.type === 'UpdateExpression' && varOf(ctx, node.argument)) || setterWrite(ctx, node)) writes = true;
     });
     if (writes) out.add(name);
   }
@@ -132,6 +152,7 @@ function effects(ctx, node) {
     if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await)) found = true;
     else if (n.type === 'AssignmentExpression' && varOf(ctx, n.left)) found = true;
     else if (n.type === 'UpdateExpression' && varOf(ctx, n.argument)) found = true;
+    else if (setterWrite(ctx, n)) found = true;
     else if (calledMethod(ctx, n) && ctx.writers.has(/** @type {string} */ (calledMethod(ctx, n)))) found = true;
   });
   return found;
@@ -156,6 +177,7 @@ function truth(ctx, test, want) {
     const v = varOf(ctx, l) ?? varOf(ctx, r);
     const lit = varOf(ctx, l) ? r : l;
     if (!v || !lit) return new Map();
+    if (ctx.stale && isState(ctx, v)) return new Map();
     if (ctx.field) {
       if (!strict || !isStringLiteral(lit)) return new Map();
       return want === eq ? new Map([[v, new Set([lit.value])]]) : new Map();
@@ -173,7 +195,7 @@ function truth(ctx, test, want) {
   }
   if (!ctx.field) {
     const v = varOf(ctx, t);
-    if (v) {
+    if (v && !(ctx.stale && isState(ctx, v))) {
       const nullable = ctx.t.domains[v] === 'nullable';
       return new Map([[v, new Set([want ? (nullable ? 'set' : 'true') : (nullable ? 'null' : 'false')])]]);
     }
@@ -191,9 +213,27 @@ function report(ctx, node, rule, detail, message, fix, level = 'error') {
 /** @param {Ctx} ctx @param {Node} fn @param {Node[]} parents */
 function analyseFunction(ctx, fn, parents) {
   ctx.scope = scopeOf(/** @type {any} */ (ctx), [...parents, fn]);
+  ctx.stale = deferred(fn, parents);
   if (!fn.body) return;
   if (fn.body.type === 'BlockStatement') block(ctx, fn.body.body, new Map());
   else expression(ctx, fn.body, new Map());
+}
+
+const LATER = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'queueMicrotask', 'requestIdleCallback']);
+
+/**
+ * True when a function is a callback that runs later, with the values of the render that made it (spec 18.2): an argument
+ * of `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, or of `.then`/`.catch`/`.finally`.
+ * @param {Node} fn @param {Node[]} parents
+ */
+export function deferred(fn, parents) {
+  const call = parents[parents.length - 1];
+  if (call?.type !== 'CallExpression' || !call.arguments.includes(fn)) return false;
+  const c = unwrap(call.callee);
+  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
+  if (!name) return false;
+  if (LATER.has(name)) return true;
+  return c.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(name);
 }
 
 /** @param {Ctx} ctx @param {Node} s */
@@ -291,11 +331,30 @@ function expression(ctx, e, k) {
   let kk = k;
   walk(e, (node, parents) => {
     if (node !== e && isFunction(node)) return false;
-    if (node.type === 'AwaitExpression') { kk = new Map(); return; }
+    if (node.type === 'AwaitExpression') { kk = new Map(); ctx.stale = true; return; }
+    const sw = setterWrite(ctx, node);
+    if (sw) {
+      if (ctx.seen.has(node)) return;
+      ctx.seen.add(node);
+      if (sw.prev) {
+        // an updater decides on the current value: its parameter, fresh even where the state variable is stale
+        const was = { stale: ctx.stale, prev: ctx.prev };
+        ctx.stale = false; ctx.prev = { name: sw.prev, v: sw.field };
+        const base = new Map(kk); base.delete(sw.field);
+        ctx.kept = false;
+        const after = write(ctx, node, sw.field, sw.value, '=', base, true);
+        if (ctx.kept) after.delete(sw.field);   // an arm that keeps the state: after it, the state is what it was
+        ctx.stale = was.stale; ctx.prev = was.prev;
+        kk = after;
+      } else kk = write(ctx, node, sw.field, sw.value, '=', kk);
+      // after a setter call the variable still holds this render's value: a test on it is stale from here on (18.2)
+      if (isState(ctx, sw.field)) ctx.stale = true;
+      return;
+    }
     if (node.type === 'AssignmentExpression' && varOf(ctx, node.left)) {
       if (ctx.seen.has(node)) return;
       ctx.seen.add(node);
-      kk = write(ctx, node, kk);
+      kk = write(ctx, node, /** @type {string} */ (varOf(ctx, node.left)), node.right, node.operator, kk);
       return;
     }
     if (node.type === 'UpdateExpression' && varOf(ctx, node.argument)) {
@@ -314,22 +373,25 @@ function expression(ctx, e, k) {
   return kk;
 }
 
-/** One assignment to a variable: checked, then the knowledge after it. @param {Ctx} ctx @param {Node} a @param {K} k */
-function write(ctx, a, k) {
-  const v = /** @type {string} */ (varOf(ctx, a.left));
+/**
+ * One write to a variable (an assignment, or a React setter call, 18.1): checked, then the knowledge after it.
+ * @param {Ctx} ctx @param {Node} a the node reported @param {string} v @param {Node | null} rhs the written value (null: unknown) @param {string} op @param {K} k
+ * @param {boolean} [updater] an updater's arm that returns its parameter keeps the state: no write on that arm
+ */
+function write(ctx, a, v, rhs, op, k, updater = false) {
   const next = new Map(k);
   if (!ctx.field) {
-    const value = a.operator === '=' ? flagValue(a.right) : undefined;
+    const value = op === '=' && rhs ? flagValue(rhs) : undefined;
     if (value === undefined) next.delete(v); else next.set(v, new Set([value]));
     return next;
   }
-  if (a.operator !== '=') {
+  if (op !== '=' || !rhs) {
     report(ctx, a, 'sm/target-unknown', '', `\`${v}\` is set to something that is not a state name the oracle can read.`,
       'Assign a string literal state name, one per branch, so the write can be checked.', 'advice');
     next.delete(v);
     return next;
   }
-  const arms = targets(ctx, a.right, k);
+  const arms = targets(ctx, rhs, k, updater);
   if (!arms) {
     report(ctx, a, 'sm/target-unknown', '', `\`${v}\` is set to something that is not a state name the oracle can read.`,
       'Assign a string literal state name, one per branch, so the write can be checked.', 'advice');
@@ -337,6 +399,8 @@ function write(ctx, a, k) {
     return next;
   }
   const states = Object.keys(ctx.t.states).sort(cmp);
+  const self = ctx.isClass ? 'this.' : '';
+  const read = ctx.owner.react?.refs.has(v) ? `${v}.current` : `${self}${v}`;
   const after = new Set();
   let unknownTarget = false;
   for (const { to, k: ka } of arms) {
@@ -350,7 +414,9 @@ function write(ctx, a, k) {
     const source = ka.get(v);
     if (!source) {
       report(ctx, a, 'sm/source-unknown', to, `\`${v}\` is set to \`'${to}'\` with no guard that says which state it leaves.`,
-        `Wrap the write in \`if (${ctx.isClass ? 'this.' : ''}${v} === '<from>')\`, or make an earlier \`if (${ctx.isClass ? 'this.' : ''}${v} !== '<from>') return;\` the last thing before it (no await between), so the transition can be checked.`, 'advice');
+        isState(ctx, v) && ctx.stale
+          ? `Here \`${v}\` is the value of an earlier render, so no guard on it can say which state this leaves. Decide in an updater, \`set${v[0].toUpperCase()}${v.slice(1)}(prev => prev === '<from>' ? '${to}' : prev)\`, or keep the phase in a ref and guard on that.`
+          : `Wrap the write in \`if (${read} === '<from>')\`, or make an earlier \`if (${read} !== '<from>') return;\` the last thing before it (no await between), so the transition can be checked.`, 'advice');
       continue;
     }
     for (const s of [...source].sort(cmp)) {
@@ -363,14 +429,19 @@ function write(ctx, a, k) {
   return next;
 }
 
-/** The literal targets of a written value, each with the knowledge its arm runs under, or null when not literal. @param {Ctx} ctx @param {Node} rhs @param {K} k @returns {{ to: string, k: K }[] | null} */
-function targets(ctx, rhs, k) {
+/**
+ * The literal targets of a written value, each with the knowledge its arm runs under, or null when not literal. In an
+ * updater, an arm that returns the parameter keeps the state and is no target (`prev === 'a' ? 'b' : prev`).
+ * @param {Ctx} ctx @param {Node} rhs @param {K} k @param {boolean} [updater] @returns {{ to: string, k: K }[] | null}
+ */
+function targets(ctx, rhs, k, updater = false) {
   const r = unwrap(rhs);
   if (!r) return null;
   if (isStringLiteral(r)) return [{ to: r.value, k }];
+  if (updater && r.type === 'Identifier' && ctx.prev && r.name === ctx.prev.name) { ctx.kept = true; return []; }
   if (r.type === 'ConditionalExpression') {
-    const a = targets(ctx, r.consequent, meet(k, truth(ctx, r.test, true)));
-    const b = targets(ctx, r.alternate, meet(k, truth(ctx, r.test, false)));
+    const a = targets(ctx, r.consequent, meet(k, truth(ctx, r.test, true)), updater);
+    const b = targets(ctx, r.alternate, meet(k, truth(ctx, r.test, false)), updater);
     return a && b ? [...a, ...b] : null;
   }
   return null;
@@ -400,7 +471,11 @@ function checkGroup(ctx, group, k) {
 
 /** The declaration initializers: the field against `initial` (13.4), the flags against `initial`'s combination (13.5). @param {Ctx} ctx */
 function initializers(ctx) {
-  const init = (/** @type {Node} */ decl) => unwrap(ctx.isClass ? decl.value : decl.init);
+  const react = ctx.owner.react;
+  const init = (/** @type {Node} */ decl) => {
+    for (const [, f] of [...(react?.state ?? []), ...(react?.refs ?? [])]) if (f.decl === decl) return f.init;
+    return unwrap(ctx.isClass ? decl.value : decl.init);
+  };
   if (ctx.field) {
     const decl = ctx.owner.fields.get(ctx.field);
     if (!decl) return;
