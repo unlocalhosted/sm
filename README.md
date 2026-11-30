@@ -6,6 +6,10 @@ changed for the oracle. `sm` reads those declarations by parsing alone, checks t
 questions about them as JSON: the same input always gives the same output, with no LLM inside.
 
 ```sh
+npm install --save-dev @unlocalhosted/sm   # Node 22 or later
+```
+
+```sh
 sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | diff <ref> | baseline write|show
 ```
 

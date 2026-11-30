@@ -383,3 +383,10 @@ nothing.
   `sm conform`. [Chapter 13](#13-checking-recorded-runs-against-the-tables-2026-11-29)
 - State that behaves like a machine but has no table is an error with its states named, and every declared machine
   with a flight is model-checked by everystate for late answers. [Chapter 10](#10-state-with-no-table-blocks-and-everystate-checks-the-tables-2026-11-29)
+
+## Shipped · 2026-W49
+
+- 0.7.0 is ready to publish: `sm prove` and `sm conform` now work after an install from npm (everystate was only a
+  development dependency), and the package has an MIT license and a changelog. A clean install of the packed file ran
+  `list`, `check`, `prove` and `conform` on plumb, all with exit 0. Not yet done, and waiting for the owner: making the
+  repository public and publishing to npm.
