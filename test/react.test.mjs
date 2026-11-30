@@ -1,0 +1,102 @@
+// Spec 18: React state. The real CLI on small components written after the shapes met in a React app (crafting-ui):
+// machines with no table found in components and hooks, a sidecar binding a component's state, reads that see an earlier
+// render, `sm draft` writing the tables, and prove reading a component's answers.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fixture, remove, repo, sm } from './helpers.mjs';
+
+const F = (/** @type {string} */ name) => fixture('react', name);
+const config = { schema: 1, include: ['*.tsx'], exclude: [] };
+const keys = (/** @type {any} */ r) => r.json.findings.map((/** @type {any} */ f) => [f.rule, f.level, f.key]);
+
+test('implicit: a copy button, a magnifier hook and a refresh latch are machines; a token-guarded latch, two loose toggles and an effect flag are not', () => {
+  const root = repo({ 'components.tsx': F('components.tsx') }, { config });
+  try {
+    const r = sm(root, ['check', 'components.tsx']);
+    assert.equal(r.code, 1);
+    assert.deepEqual(keys(r), [
+      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|CopyChip|phase:state|1'],
+      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|useMagnifier|flags:dragging,lingering|1'],
+      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Refresh|latch:busy|1'],
+    ]);
+    assert.match(r.json.findings[0].message, /^`CopyChip\(\)\.state` is a machine without a table: it holds `copied`, `failed`, `idle`/);
+    assert.match(r.json.findings[1].message, /^`useMagnifier\(\)` steers on 2 booleans/);
+    assert.match(r.json.findings[0].fix, /sm draft components\.tsx/);
+  } finally { remove(root); }
+});
+
+test('stale-read: a decision after an await and in a timer; a ref, a passed value, a frame, a returning branch, an own setter and a property are left alone', () => {
+  const root = repo({ 'stale.tsx': F('stale.tsx') }, { config });
+  try {
+    const r = sm(root, ['check', 'stale.tsx']);
+    const stale = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stale-read');
+    assert.deepEqual(stale.map((/** @type {any} */ f) => [f.line, f.key]), [
+      [12, 'sm/stale-read|stale.tsx|Save.save|status|1'],
+      [16, 'sm/stale-read|stale.tsx|Save.later|count|1'],
+    ]);
+    assert.equal(stale[0].message, '`status` here is the value from the render that started this work, after its await, not the current one: it cannot see a change made since.');
+    assert.equal(stale[1].fix, 'Keep the value in a ref as well (`countRef.current`) and read that, or decide in an updater: `setCount(prev => …)`.');
+  } finally { remove(root); }
+});
+
+test('sidecar: setter calls are checked writes, an updater is a guarded move, a ref is the token, flight-check sees a late write', () => {
+  const root = repo({ 'fetcher.tsx': F('fetcher.tsx'), '.state/machines/fetcher.json': F('fetcher.json') }, { config });
+  try {
+    const r = sm(root, ['check', 'fetcher.tsx', '--advice']);
+    assert.equal(r.code, 1);
+    assert.deepEqual(keys(r), [
+      ['sm/source-unknown', 'advice', 'sm/source-unknown|fetcher.tsx|Fetcher.sloppy|loading|1'],
+      ['sm/flight-check', 'error', 'sm/flight-check|fetcher.tsx|Fetcher.sloppy|phase|1'],
+      ['sm/source-unknown', 'advice', 'sm/source-unknown|fetcher.tsx|Fetcher.sloppy|shown|1'],
+      ['sm/write-transition', 'error', 'sm/write-transition|fetcher.tsx|Fetcher.skip|idle->shown|1'],
+      ['sm/source-unknown', 'advice', 'sm/source-unknown|fetcher.tsx|Fetcher.cancel|idle|1'],
+    ]);
+    const flight = r.json.findings.find((/** @type {any} */ f) => f.rule === 'sm/flight-check');
+    assert.match(flight.fix, /`if \(run\.current !== flight\) return;`/);
+    const late = r.json.findings.find((/** @type {any} */ f) => f.key.endsWith('|shown|1'));
+    assert.match(late.fix, /^Here `phase` is the value of an earlier render/);
+    const p = sm(root, ['prove', 'fetcher']);
+    assert.equal(p.code, 0, p.stdout);
+    assert.deepEqual(p.json.results.map((/** @type {any} */ x) => [x.id, x.status, x.answers, x.bumps]), [['fetcher', 'kept', ['landed'], ['cancel']]]);
+  } finally { remove(root); }
+});
+
+test('sidecar: an in-file table on React state is refused, with the sidecar as the way', () => {
+  const text = readFileSync(F('fetcher.tsx'), 'utf8').replace('export function Fetcher', `/** @machine */
+export const FETCHER = { id: 'fetcher', owner: 'module', function: 'Fetcher', field: 'phase', initial: 'idle', token: 'run', states: { idle: {} } };
+export function Fetcher`);
+  const root = repo({ 'fetcher.tsx': { text } }, { config });
+  try {
+    const r = sm(root, ['check', 'fetcher.tsx']);
+    const shape = r.json.findings.find((/** @type {any} */ f) => f.rule === 'sm/machine-binding-shape');
+    assert.equal(shape.message, 'React state is bound from a sidecar; `phase` is `useState` state.');
+  } finally { remove(root); }
+});
+
+test('draft: the tables the code implies, with what it cannot say; --write never twice; check after it has no errors', () => {
+  const root = repo({ 'components.tsx': F('components.tsx') }, { config });
+  try {
+    const d = sm(root, ['draft', 'components.tsx']);
+    assert.equal(d.code, 0, d.stdout);
+    assert.deepEqual(d.json.drafts.map((/** @type {any} */ x) => x.id), ['copy-chip-state', 'use-magnifier-dragging-lingering', 'refresh-busy']);
+    const [chip, magnifier, refresh] = d.json.drafts;
+    assert.deepEqual(chip.table.binding, { field: 'state', file: 'components.tsx', function: 'CopyChip', owner: 'module' });
+    assert.deepEqual(chip.table.states, {
+      copied: { on: { copyFailed: 'failed', copyTimeout: 'idle' } },
+      failed: { on: { copyCopied: 'copied', copyTimeout: 'idle' } },
+      idle: { on: { copyCopied: 'copied', copyFailed: 'failed' } },
+    });
+    assert.deepEqual(chip.open.map((/** @type {any} */ o) => o.kind), ['cancel', 'flight', 'unknown-source', 'unknown-source', 'unknown-source']);
+    assert.deepEqual(magnifier.table.states.idle, { is: { dragging: false, lingering: false }, on: { linger: 'lingering', press: 'dragging' } });
+    assert.deepEqual(refresh.table.states, { busy: { is: { busy: true }, on: { goIdle: 'idle' } }, idle: { is: { busy: false }, on: { goBusy: 'busy' } } });
+    const w = sm(root, ['draft', 'components.tsx', '--write']);
+    assert.deepEqual(w.json.written, ['.state/machines/copy-chip-state.json', '.state/machines/use-magnifier-dragging-lingering.json', '.state/machines/refresh-busy.json']);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, '.state/machines/copy-chip-state.json'), 'utf8')), chip.table);
+    const again = sm(root, ['draft', 'components.tsx', '--write']);
+    assert.deepEqual([again.json.drafts, again.json.written], [[], []]);
+    const c = sm(root, ['check', 'components.tsx']);
+    assert.equal(c.code, 0, c.stdout);
+  } finally { remove(root); }
+});

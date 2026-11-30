@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (2026-11-30)
+## 0.8.0 (2026-11-30)
 
 The first published release. Earlier version numbers were used only inside React Plumber, where `sm` was built.
 
@@ -26,11 +26,17 @@ What it does:
 - **Recorded runs.** `instrument()` in `src/trace.mjs` adds one call beside each machine's single assignment,
   without moving a line. `conform` checks the recorded steps against the tables and names the link or edge a
   differing step broke.
+- **React.** `useState` state and refs holding a literal are fields (`setX(v)` writes, `r.current` reads). Machines
+  with no table are found in components and custom hooks; booleans count as one machine only when something joins them.
+  Sidecars bind a component's state (`binding.function`), and setter calls, updaters and ref tokens are checked like any
+  write. `sm/stale-read` reports a decision on state after an `await` or in a timer or promise callback.
+- **`sm draft`.** Writes the sidecar a machine's code already implies, with no LLM: states, the start, each transition a
+  guard pins down, and an `open` list of what only a person can decide. `--write` never overwrites a file.
 - **Adopting it.** `check --hook` runs as Claude Code's post-edit hook. `baseline write` records today's findings so
   only new ones fail. `diff <ref>` lists the machines that changed since a commit.
 
-It reads state kept in a class's fields and in a function's own `let`s. React state (`useState`, refs holding flags)
-is not read yet: on a React app it finds no machines and reports nothing.
+It reads state kept in a class's fields, a function's own `let`s, and React's `useState` and refs. State kept in a
+reducer (`useReducer`), a store or a ref holding an object is not read yet.
 
 Needs Node 22 or later. Other known limits are listed under **Open gaps** in the repository's `docs/journey.md`. The
 main ones are that a write is not followed through two method calls, and that a link no recorded run reaches is

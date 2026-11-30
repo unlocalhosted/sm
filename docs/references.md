@@ -91,5 +91,6 @@ fine", then "support both. mode".
 
 - What: the owner's own React site (private repository), commit e3a0fc9, 629 source files, read from a scratch copy.
 - Why: "lets test sm on crafting ui", a check before release on an app sm was not built around.
-- What it changed: showed that sm reads no React state; the changelog says so, and it is the first open gap.
-- Where used: journey chapter 14.
+- What it changed: showed that sm read no React state (chapter 14); then the place every React rule was tuned, finding by
+  finding (chapter 15). Its code is private and none of it is in sm: the test fixtures are written after its shapes.
+- Where used: journey chapters 14 and 15, spec 18.

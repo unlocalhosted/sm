@@ -209,12 +209,13 @@ async function draft(env, cwd, args, flags) {
   const { readdirSync } = await import('node:fs');
   const existing = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)) : [];
   const taken = new Set(existing);
+  const { codeMap } = await loadAll(env);
   const drafts = [];
   const skipped = [];
   for (const file of files) {
     const path = join(env.root, file);
     if (!existsSync(path)) throw new UsageError('no-such-file', `\`${file}\` does not exist.`);
-    const r = await draftFile(file, readFileSync(path, 'utf8'), env.config.mode, taken);
+    const r = await draftFile(file, readFileSync(path, 'utf8'), env.config.mode, taken, codeMap.get(file) ?? []);
     drafts.push(...r.drafts);
     skipped.push(...r.skipped);
   }

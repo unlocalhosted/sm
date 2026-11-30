@@ -83,15 +83,16 @@ function index(root) {
 }
 
 /**
- * Edges `from --event--> to`, one name per meaning: an event that leads to two different states anywhere in the table
- * takes its target everywhere (`copyCopied`, `copyFailed`), so one name never means two moves.
- * @param {{ from: string, event: string, to: string }[]} edges
+ * Edges `from --event--> to`, one name per meaning. A phase write means its target; a flag write group means the values
+ * it sets (`meaning`, with its own `suffix`), whatever combination that makes from each state. An event name two meanings
+ * share takes the suffix everywhere (`copyCopied`, `copyFailed`; `goBusy`, `goIdle`), so one name never means two moves.
+ * @param {{ from: string, event: string, to: string, meaning?: string, suffix?: string }[]} edges
  */
 function nameEdges(edges) {
   /** @type {Map<string, Set<string>>} */
-  const targets = new Map();
-  for (const e of edges) targets.set(e.event, (targets.get(e.event) ?? new Set()).add(e.to));
-  return edges.map(e => ((/** @type {Set<string>} */ (targets.get(e.event))).size > 1 ? { ...e, event: e.event + cap(e.to) } : e));
+  const meanings = new Map();
+  for (const e of edges) meanings.set(e.event, (meanings.get(e.event) ?? new Set()).add(e.meaning ?? e.to));
+  return edges.map(e => ((/** @type {Set<string>} */ (meanings.get(e.event))).size > 1 ? { from: e.from, to: e.to, event: e.event + cap(e.suffix ?? e.to) } : { from: e.from, to: e.to, event: e.event }));
 }
 
 /** @param {{ from: string, event: string, to: string }[]} edges @param {string[]} states */
@@ -157,8 +158,28 @@ function dedupe(edges) {
 function flagTable(owner, flags, inits) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
-  /** @type {Map<Node, { event: string, set: Map<string, boolean> }>} */
+  /** @type {Map<string, { event: string, set: Map<string, boolean> }>} */
   const groups = new Map();
+  // a group is a run of consecutive statements that only write flags (13.5); a write inside any other statement is its own
+  const writesFlags = (/** @type {Node} */ st) => {
+    if (st.type !== 'ExpressionStatement') return false;
+    const e = unwrap(st.expression);
+    const one = (/** @type {Node} */ x) => { const sc = owner.react ? setterCall(ctx, x) : null; if (sc) return flags.includes(sc.field); return x?.type === 'AssignmentExpression' && flags.includes(fieldOf(ctx, x.left) ?? ''); };
+    return e?.type === 'SequenceExpression' ? e.expressions.every(one) : one(e);
+  };
+  /** @type {Map<Node, number[]>} statement list → the index each statement's run starts at */
+  const runs = new Map();
+  const runStart = (/** @type {Node[]} */ list, /** @type {number} */ i) => {
+    if (!runs.has(list)) {
+      const starts = []; let start = -1;
+      for (let j = 0; j < list.length; j++) { if (writesFlags(list[j])) { if (start === -1) start = j; starts.push(start); } else { start = -1; starts.push(j); } }
+      runs.set(list, starts);
+    }
+    return /** @type {number[]} */ (runs.get(list))[i];
+  };
+  let groupId = 0;
+  /** @type {Map<Node, Map<number, string>>} */
+  const ids = new Map();
   /** @type {Open[]} */
   const open = [];
   walk(owner.node, (node, parents) => {
@@ -170,10 +191,24 @@ function flagTable(owner, flags, inits) {
     if (!w) return;
     const v = w.value?.type === 'Literal' && typeof w.value.value === 'boolean' ? w.value.value : null;
     if (v === null) return;
-    const block = [...parents].reverse().find(p => p.type === 'BlockStatement' || isFunction(p)) ?? owner.node;
-    const g = groups.get(block) ?? { event: eventOf(parents, owner.node), set: new Map() };
+    // the statement list it stands in, and its statement there
+    let list = null, index = -1;
+    const chain = [...parents, node];
+    for (let i = chain.length - 1; i > 0; i--) {
+      const p = chain[i - 1];
+      if (isFunction(chain[i])) break;
+      const l = p.type === 'BlockStatement' || p.type === 'Program' ? p.body : p.type === 'SwitchCase' ? p.consequent : null;
+      if (l) { list = l; index = l.indexOf(chain[i]); break; }
+    }
+    let key;
+    if (list) {
+      const start = runStart(list, index);
+      const byList = ids.get(list) ?? ids.set(list, new Map()).get(list);
+      key = /** @type {any} */ (byList).get(start) ?? (/** @type {any} */ (byList).set(start, `g${groupId++}`).get(start));
+    } else key = `g${groupId++}`;
+    const g = groups.get(key) ?? { event: eventOf(parents, owner.node), set: new Map() };
     g.set.set(w.flag, v);
-    groups.set(block, g);
+    groups.set(key, g);
   });
   const nameOf = (/** @type {Record<string, boolean>} */ c) => camel(flags.filter(f => c[f]).map(f => f.replace(/Ref$/, '')).join(' ')) ?? 'idle';
   /** @type {Record<string, boolean>} */
@@ -185,9 +220,12 @@ function flagTable(owner, flags, inits) {
   }
   /** @type {Map<string, Record<string, boolean>>} */
   const states = new Map([[nameOf(start), start]]);
-  /** @type {{ from: string, event: string, to: string }[]} */
+  /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string }[]} */
   const edges = [];
   const queue = [nameOf(start)];
+  // what a group means: the values it sets; its suffix, when two groups share a name, the state those values make alone
+  const meaning = (/** @type {{ set: Map<string, boolean> }} */ g) => [...g.set].sort((a, b) => cmp(a[0], b[0])).map(([f, v]) => `${f}=${v}`).join(',');
+  const suffix = (/** @type {{ set: Map<string, boolean> }} */ g) => nameOf(Object.fromEntries(flags.map(f => [f, g.set.get(f) ?? false])));
   let capped = false;
   while (queue.length) {
     const s = /** @type {string} */ (queue.shift());
@@ -201,13 +239,13 @@ function flagTable(owner, flags, inits) {
         if (states.size >= MAX_STATES) { capped = true; continue; }
         states.set(n, next); queue.push(n);
       }
-      edges.push({ from: s, event: g.event, to: n });
+      edges.push({ from: s, event: g.event, to: n, meaning: meaning(g), suffix: suffix(g) });
     }
   }
   open.push({ kind: 'widened', message: 'Each write is drafted as possible from every state it can reach; keep the edges the code means, or guard the writes.' });
   if (capped) open.push({ kind: 'capped', message: `More than ${MAX_STATES} combinations: the draft stops there. These flags are probably more than one machine.` });
   /** @type {Record<string, any>} */
-  const table = statesWith(nameEdges(dedupe(edges)), [...states.keys()]);
+  const table = statesWith(dedupe(nameEdges(edges)), [...states.keys()]);
   for (const [n, c] of states) table[n].is = Object.fromEntries(flags.map(f => [f, c[f]]));
   return { states: table, initial: nameOf(start), open };
 }
@@ -215,16 +253,17 @@ function flagTable(owner, flags, inits) {
 /**
  * Drafts for the files given: one per implicit machine of shape phase, flags or latch.
  * @param {string} file @param {string} text @param {string} mode @param {Set<string>} taken ids already used in the repo
+ * @param {import('./machine.mjs').Machine[]} [sidecars] the sidecars bound to this file: what they bind has a table
  * @returns {Promise<{ drafts: Draft[], skipped: { file: string, machine: string, reason: string }[] }>}
  */
-export async function draftFile(file, text, mode, taken) {
+export async function draftFile(file, text, mode, taken, sidecars = []) {
   const parsed = await parse(file, text);
   /** @type {Draft[]} */
   const drafts = [];
   /** @type {{ file: string, machine: string, reason: string }[]} */
   const skipped = [];
   if (parsed.errors.length) return { drafts, skipped: [{ file, machine: '', reason: 'The file does not parse.' }] };
-  const { machines } = extractMachines(file, parsed, text, { mode });
+  const { machines } = extractMachines(file, parsed, text, { mode, sidecars });
   const fns = new Set(topLevelFunctions(parsed.program).map(([n]) => n));
   for (const f of implicitFindings(file, parsed, machines, mode)) {
     const [, , scope, detail] = f.key.split('|');

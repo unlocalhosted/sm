@@ -346,10 +346,47 @@ nothing.
   props. The changelog now says plainly which forms it reads.
 - **Media hooks:** the empty `check` result beside the ten copy-button machines it can't see.
 
+## 15. React state, read (2026-11-30)
+
+- **The itch:** chapter 14. On crafting-ui sm read 628 files and said nothing, true or false, because it did not read
+  `useState` or refs. The owner chose "React first": teach sm React before it is released. They also asked whether sm
+  could write the tables itself, with no LLM.
+- **How we found it:** the same scratch copy of crafting-ui, checked after each layer, and every finding read in the
+  code before it was kept.
+- **The system behind it:** sm had one idea of a field: a class's `this.#x`, or a function's `let`. React keeps state
+  behind a setter and refs behind `.current`, and a component's variable holds the value of one render, which no
+  class field does.
+- **What we tried, what we chose and why:**
+  - React state became a field like any other (`setX(v)` is a write, `r.current` a read), so the implicit-machine check,
+    sidecars, write-site checking, the queries and prove all work on it with no second copy of any rule.
+  - The first run found 28 machines, and reading them showed the boolean rule grouping toggles that have nothing to do
+    with each other: a player's `playing` and its mute. Booleans now count as one machine only when one function writes
+    them or one condition reads them together, one call deep. Card's `copied` and `playing` split apart; a magnifier's
+    drag, glide and linger joined, once calls and `||` reads counted.
+  - `sm/stale-read` started with five findings, and none of them held up in the code: a branch that returned, a frame
+    callback, hysteresis code reading the old value on purpose, a property named like the state. Each became part of the
+    rule. It now catches a decision on state after an `await` or in a timer, and stays quiet on crafting-ui, where
+    the code reads state correctly.
+  - `sm draft` answers the owner's question: yes, as far as the syntax goes. States, the start and each guarded
+    transition come from the code; a write with no guard is drafted from every other state; what only a person can say
+    (cancel events, what a late answer does) is listed as `open`. Its first version wrote duplicates on a second run and
+    drafted a latch as one state. The tests caught both before release.
+  - prove had a hole older than React: it read answers from send calls only, so every sidecar-bound machine passed
+    with nothing checked. It reads writes now; plumb's verdicts are the same.
+- **The fix and the proof:** on crafting-ui, from nothing to 26 machines with no table; `draft --write` writes 25
+  tables; `check` after it reports 13 dropped timer handles and 6 graph errors in the two tables whose writes are variables.
+  142 tests pass, 5 of them new, on components written after crafting-ui's shapes. plumb's `check` and `prove` are
+  unchanged. Version 0.8.0, because cached results from 0.7.0 would otherwise be served.
+- **Media hooks:** the copy button's drafted table beside its code; the before/after count on crafting-ui (0, then 26).
+
 ## Open gaps
 
-- React state is not read: `useState`, refs holding flags, and handlers passed as props (chapter 14). On a
-  React app sm reports nothing, true or false.
+- React state kept in a reducer, a store or a ref holding an object is not read (chapter 15). A drag's
+  `pointercancel` in JSX is not checked: on crafting-ui every drag handled it, so there was no case to build it from.
+- `sm draft` cannot draft writes through a helper function (`open(via)`) or of a variable (`setPhase(next)`): those
+  tables come out with states and no way between them, and the graph checks say so.
+- prove's model takes it as given that entering a flight state starts a new run of the token; for sidecar-bound
+  machines nothing checks that the code does (chapter 15).
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
   (build notes 37, 47).
 - The CI step in plumb has not run on GitHub (nothing pushed; `ORACLE_TOKEN` to add).
@@ -412,9 +449,12 @@ nothing.
 
 ## Shipped · 2026-W49
 
-- 0.7.0 is ready to publish: `sm prove` and `sm conform` now work after an install from npm (everystate was only a
-  development dependency), and the package has an MIT license and a changelog. A clean install of the packed file ran
-  `list`, `check`, `prove` and `conform` on plumb, all with exit 0. Not yet done, and waiting for the owner: making the
-  repository public and publishing to npm.
-- Tried on crafting-ui, a React app: no false alarms over 628 files, and no machines found, because it does not read
-  React state yet. [Chapter 14](#14-tried-on-a-react-app-it-was-not-built-for-2026-11-30)
+- 0.8.0 is ready to publish (0.7.0 was tagged and never published): `sm prove` and `sm conform` now work after an
+  install from npm (everystate was only a development dependency), and the package has an MIT license and a changelog.
+  A clean install of the packed file ran `list`, `check`, `prove` and `conform` on plumb, all with exit 0. Not yet done,
+  and waiting for the owner: making the repository public and publishing to npm.
+- React state is read: machines with no table are found in components and hooks, a component's state is bound from a
+  sidecar and checked, and a decision on an earlier render's state is reported. On crafting-ui: 26 machines, where there
+  were none. [Chapter 15](#15-react-state-read-2026-11-30)
+- `sm draft` writes the table a machine's code already implies, with no LLM, and lists what only a person can decide.
+  [Chapter 15](#15-react-state-read-2026-11-30)

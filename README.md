@@ -10,7 +10,7 @@ npm install --save-dev @unlocalhosted/sm   # Node 22 or later
 ```
 
 ```sh
-sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | diff <ref> | baseline write|show
+sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | draft [files…] [--write] | diff <ref> | baseline write|show
 ```
 
 A project opts in with `.state/config.json` (which files to read, and `mode`: `in-file`, `config` or `both`). See
@@ -18,6 +18,24 @@ A project opts in with `.state/config.json` (which files to read, and `mode`: `i
 the sidecar format and write-site checking (section 13), every rule and the CLI's JSON shapes.
 
 `check` also blocks state that behaves like a machine and has no table (spec 3.10).
+
+## React
+
+State in React components is read too (spec 18): `const [x, setX] = useState(…)` is a field written by `setX`, and a
+`useRef` holding a literal is a field read and written as `r.current`. A component or custom hook with a phase, booleans
+that move together, or a flag held across an `await` and no table is reported, and `sm draft` writes the table its code
+already implies:
+
+```sh
+sm draft src/components/CopyChip.tsx           # print the drafted sidecars, with what the code leaves open
+sm draft --write                               # write them to .state/machines/ (never over an existing file)
+```
+
+A drafted table holds the states the code writes and compares, and each transition whose source a guard pins down. A
+write with no guard is drafted from every other state, and the `open` list says so, along with what only a person can
+decide: which events cancel, and what a late answer does. React tables are sidecars; the component does not change.
+`sm/stale-read` reports a decision made on state after an `await`, or in a timer or promise callback, where it is an
+earlier render's value.
 
 ## Promises and systems
 

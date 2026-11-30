@@ -2104,12 +2104,27 @@ the initializers' combination: a widening the `open` list names.
 
 ### 18.6 Tests (added to section 9)
 
-`test/react.test.mjs`, fixtures under `test/fixtures/react/`, each cut from crafting-ui at `e3a0fc9` or constructed:
+`test/react.test.mjs`, fixtures under `test/fixtures/react/`: small components written after the shapes met in
+crafting-ui (its code is private, so none of it is copied).
 
 | what | fixture |
 |---|---|
-| owners: a component, a custom hook, `memo(…)`; state, lazy init, `React.useState`, refs, a non-literal ref; shadowing | `react/owners/` |
-| implicit: the copy chip (phase), a drag with two booleans (flags), a submit latch; an effect's "still mounted" flag and a one-render boolean are not | `react/implicit/` |
-| sidecar: the copy chip bound and clean; a setter with a state the table lacks (`write-state`); a guarded write that skips an edge (`write-transition`); an updater | `react/sidecar/` |
-| stale reads: after an await, in a timer, in a `.then`; a ref read there is clean; an argument is not reported | `react/stale/` |
-| draft: the copy chip's table; `--write` writes it, a second run skips it; `check` after it is clean but for advice | `react/draft/` |
+| implicit: the copy button (phase), a magnifier hook whose drag and linger are joined through a call and an `\|\|` read (flags; its glide, joined to nothing, stays out), a `memo` refresh latch; not reported: a latch released under a token check, two loose toggles, an effect's "still mounted" flag, a ref holding an object | `components.tsx` |
+| stale reads: after an await, in a timer; not reported: a ref, a passed value, a frame, a returning branch, a read after its own setter, a property named like the state | `stale.tsx` |
+| sidecar: setter calls checked, an updater as a guarded move (`write-transition` on one that skips), a ref token in flight-check's test and fix, prove's answers and bumps read from setter calls; an in-file table on React state refused | `fetcher.tsx`, `fetcher.json` |
+| draft: the three tables of `components.tsx`, their `open` lists, `--write` and a second `--write` that drafts nothing, `check` with no errors after | `components.tsx` |
+
+## Build notes (section 18, 2026-11-30)
+
+- On crafting-ui (628 files, commit e3a0fc9): before, nothing found. After: 26 machines with no table (12 phases, 11
+  boolean groups, 2 latches, 1 numbered phase); `draft --write` writes 25 tables (the numbered one is skipped); `check`
+  then reports 13 timers whose handle is dropped, and 6 graph errors in the two tables whose writes are variables
+  (`setPhase(next)`), with 56 pieces of advice, mostly writes with no guard. plumb's `check` and `prove` are unchanged.
+- Each rule was tuned on a false alarm read in the code, and the tuning is in the rule's text: booleans grouped by what
+  joins them (a player's `playing` and `sound` were one machine); a latch's token guard (a card's `run.current === me`);
+  a path that returns after its await; frames not counted as later; a read after one's own setter left alone (hysteresis
+  code); a property is not a variable (`w.renderer.backend`).
+- prove read a machine's answers only from send calls, so every sidecar-bound machine, React or a class, gave the model
+  none and passed with nothing checked. It reads writes now. The model still takes it as given that entering a flight
+  state starts a new run of the token, which flight-check enforces for in-file machines only.
+- The cache key holds the package version, and these rules change results, so the version moved to 0.8.0.
