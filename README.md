@@ -10,7 +10,7 @@ npm install --save-dev @unlocalhosted/sm   # Node 22 or later
 ```
 
 ```sh
-sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | coverage <runs.jsonl…> | affected <ref> <runs.jsonl…> | contract <file> | draft [files…] [--write] | diff <ref> | baseline write|show
+sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | coverage <runs.jsonl…> | affected <ref> <runs.jsonl…> | contract <file> | reach <machine…> | draft [files…] [--write] | diff <ref> | baseline write|show
 ```
 
 A project opts in with `.state/config.json` (which files to read, and `mode`: `in-file`, `config` or `both`). See

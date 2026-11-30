@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0 (2026-11-30)
+
+- **`sm reach <machine…>`**: the way into every state of a machine, as things a driver can do in the running app: for
+  each step, the element whose handler makes it (placed where a plumber stamp points), what it waits on and whether its
+  answer or its failure leads on, and a timer. Phase and flag machines; handlers followed through calls, through
+  objects spread on an element, and into child components; what each element needs to be on the page; every action of
+  the component with what it writes.
+- **Recording sidecar-bound machines**: `instrument()` takes `sidecars` and records each write of a bound field (a
+  React setter, `r.current = …`), so a driver knows the state a component is really in. `conform` leaves these out.
+- **Fixed**: the recorder's posts use keepalive only as the page goes; on an https page they failed and showed as a
+  console error.
+
 ## 0.9.0 (2026-11-30)
 
 - **`sm coverage <runs…>`**: per machine, the edges recorded runs took and by which tests, the edges none took, steps off
