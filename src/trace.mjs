@@ -13,6 +13,8 @@
 // copies; a function's own `let`s have none and are 0).
 import { analyzeFile } from './analyze.mjs';
 import { walk, unwrap, isFunction, thisMember } from './parse.mjs';
+import { fieldOf, setterCall, ownerNames } from './lint.mjs';
+import { shadowedIdentifiers } from './scope.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -37,11 +39,12 @@ export const RECORDER = `(endpoint) => {
   };
   if (endpoint && typeof addEventListener === 'function') addEventListener('pagehide', () => flush(true));
   const runs = (globalThis.__smRuns ??= []);
-  return (m, self, from, ev, to) => {
+  return (m, self, from, ev, to, w) => {
     if (!open) { open = true; tick++; if (ch) ch.port2.postMessage(0); else setTimeout(() => { open = false; }, 0); }
     let inst = 0;
     if (self && typeof self === 'object') { inst = copies.get(self); if (!inst) copies.set(self, inst = ++copy); }
     const step = { run, seq: seq++, tick, t: Math.round(globalThis.performance?.now() ?? 0), m, inst, from, ev, to };
+    if (w) step.w = 1;
     runs.push(step);
     if (endpoint) { buf.push(step); if (!timer) timer = setTimeout(flush, 250); }
   };
@@ -49,18 +52,23 @@ export const RECORDER = `(endpoint) => {
 
 /**
  * The file with every machine's send recording its steps, or the text unchanged when it has none. `endpoint` is where the
- * page posts its steps (null: kept in the page only).
- * @param {string} file repo-relative path @param {string} text @param {{ endpoint?: string | null }} [options]
+ * page posts its steps (null: kept in the page only). `sidecars` are the config-bound machines of this file (spec 13):
+ * they have no send, so each write of a bound field (a React setter call, `r.current = …`, an assignment) records the
+ * value it writes, as a **write** (`w: 1`, `ev` the field, `to` the value, `from` null): what the state became, not
+ * the step that made it. `conform` leaves writes out; a driver reads them to know a state was reached (spec 20).
+ * @param {string} file repo-relative path @param {string} text
+ * @param {{ endpoint?: string | null, sidecars?: import('./machine.mjs').Machine[] }} [options]
  * @returns {Promise<{ text: string, machines: string[] }>}
  */
 export async function instrument(file, text, options = {}) {
-  const { machines, parsed } = await analyzeFile(file, text);
+  const { machines, parsed } = await analyzeFile(file, text, { sidecars: options.sidecars ?? [] });
   if (!parsed) return { text, machines: [] };
   /** @type {{ start: number, end: number, with: string }[]} */
   const edits = [];
   const done = [];
   for (const m of machines) {
     const t = m.table, owner = m.owner;
+    if (m.form === 'config' && m.canonical && m.bound && owner && t) { if (writes(m, text, edits)) done.push(m.id); continue; }
     if (!m.canonical || !m.bound || !owner || !t || !t.send || !t.field) continue;
     const fn = owner.methods.get(t.send);
     const param = fn?.params?.[0];
@@ -83,10 +91,40 @@ export async function instrument(file, text, options = {}) {
     done.push(m.id);
   }
   if (!edits.length) return { text, machines: [] };
+  // nested edits (a write inside another's value) would overlap: the outer one is kept
+  edits.sort((x, y) => x.start - y.start || y.end - x.end);
+  for (let i = 1; i < edits.length; i++) if (edits[i].start < edits[i - 1].end) edits.splice(i--, 1);
   let out = text;
   for (const e of edits.sort((x, y) => y.start - x.start)) out = out.slice(0, e.start) + e.with + out.slice(e.end);
   const endpoint = options.endpoint == null ? 'null' : JSON.stringify(options.endpoint);
   // one recorder per page, shared by every file; on line 1, so no line moves
-  const head = `const __smStep = (globalThis.__smTrace ??= (${RECORDER.replace(/\n\s*/g, ' ')})(${endpoint}));`;
+  const head = `const __smStep = (globalThis.__smTrace ??= (${RECORDER.replace(/\n\s*/g, ' ')})(${endpoint})), __smSet = (m, f, v) => (__smStep(m, null, null, f, typeof v === 'function' ? null : v, 1), v);`;
   return { text: head + out, machines: done.sort() };
+}
+
+/**
+ * A config-bound machine's writes, each wrapped to record the value it writes: `setX(v)` → `setX(__smSet(id, 'x', v))`,
+ * `r.current = v` → `r.current = __smSet(id, 'r', v)`. An updater is passed on as it is and recorded with no value.
+ * @param {import('./machine.mjs').Machine} m @param {string} text @param {{ start: number, end: number, with: string }[]} edits
+ */
+function writes(m, text, edits) {
+  const t = /** @type {any} */ (m.table), owner = /** @type {any} */ (m.owner);
+  const fields = new Set(t.field ? [t.field] : t.flags);
+  const ctx = { isClass: owner.kind === 'class', owner, shadowed: owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner)) };
+  const id = JSON.stringify(m.id);
+  let n = 0;
+  walk(owner.node, (node) => {
+    const sc = owner.react ? setterCall(ctx, node) : null;
+    if (sc && fields.has(sc.field)) {
+      const arg = node.arguments[0];
+      edits.push({ start: arg.start, end: arg.end, with: `__smSet(${id}, ${JSON.stringify(sc.field)}, ${text.slice(arg.start, arg.end)})` });
+      n++;
+      return;
+    }
+    if (node.type === 'AssignmentExpression' && node.operator === '=') {
+      const f = fieldOf(ctx, node.left);
+      if (f && fields.has(f)) { edits.push({ start: node.right.start, end: node.right.end, with: `__smSet(${id}, ${JSON.stringify(f)}, ${text.slice(node.right.start, node.right.end)})` }); n++; }
+    }
+  });
+  return n > 0;
 }

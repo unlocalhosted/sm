@@ -39,6 +39,7 @@ export function readRuns(texts) {
     try { v = JSON.parse(line); } catch { bad++; continue; }
     for (const s of Array.isArray(v) ? v : [v]) {
       if (s && typeof s.file === 'string' && typeof s.test === 'string' && s.m === undefined) continue;   // a load record (19.2)
+      if (s && s.w === 1) continue;   // a config-bound machine's write: what a state became, not a step (17.1, 20)
       if (!s || typeof s.run !== 'string' || typeof s.m !== 'string' || typeof s.seq !== 'number') { bad++; continue; }
       runs.set(s.run, [...(runs.get(s.run) ?? []), s]);
     }

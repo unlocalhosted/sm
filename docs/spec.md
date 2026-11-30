@@ -2228,15 +2228,18 @@ state the model knows, and let plumber judge what the person sees there.
 
 ### 20.1 `sm reach <machine…>`
 
-For each state of a machine bound to a phase field (the flag form is not reached yet), its shortest path from `initial`
-(`paths`, 5.1), and for each step `how` it happens in the code:
+For each state of a machine, its shortest path from `initial` (`paths`, 5.1), and for each step `how` it happens in the
+code. A phase step is made by a write of its target; a flag step (13.5) by writes that set the flags the step changes
+(those that differ between the two states' `is`) to their new values:
 
 - `handler`: the named function (or the inline JSX handler) whose write makes the step: a write of the step's target,
   named after the handler when the table's event is (as `draft` names events), a write in a timer for a `…Timeout`
   event;
-- `triggers`: the JSX attributes that call that handler (`onClick={copy}`, `onClick={() => copy()}`, or the attribute
-  holding the inline arrow), each with its element's place, `{ file, line, column }` of the opening `<`, which is where a
-  plumber stamp points, and its tag;
+- `triggers`: the JSX attributes that set that handler off, each with its element's place, `{ file, line, column }` of
+  the opening `<` (where a plumber stamp points), and its tag: `onClick={copy}`; an inline arrow; a handler that reaches
+  the write through calls of the owner's named functions, three calls deep (`onPointerDown` → `beginDrag`); and each
+  `onX` of an object spread on an element (`{...dragProps(MAG)}`, `{...handlers}`). A step with several elements lists
+  them all: a driver uses the one on the page;
 - `wait`: the last `await` before the write in its function, as text, and `outcome`: `failure` when the write is in a
   `catch`, else `answer`;
 - `timer`: the delay of a `setTimeout` the write sits in; `effect`: the write runs in an effect.
@@ -2246,11 +2249,25 @@ A state is `drivable` when every step of its path has a trigger, a timer, or is 
 Output: `{ command, machines: [{ machine, file, function, owner, initial, root, states: [{ state, reachable, drivable,
 path: [{ event, from, to, how }], why? }] }], schema }`.
 
+**Recording writes** (17.1): `instrument(file, text, { sidecars })` also records a config-bound machine's writes. Each
+write of a bound field (a setter call, `r.current = …`, an assignment) records the value written, `{ w: 1, m, ev: field,
+to: value }`: what the state became, with no step. `conform` leaves them out. A driver replays them to know the state
+a component is in, and every state it passed through.
+
 **Limits**: a handler passed to a child component as a prop (`<MorphButton onPress={press}>`) has its element in the
 child, which is not followed, so the steps it makes are not drivable; a write of a variable (`setPhase(next)`) gives the
 draft no edge, so the state is not reachable in the table.
 
 ### 20.2 The driver (plumb, `bench/states/run.mjs`)
+
+A drafted table says a write with no guard can happen from any state, so its shortest paths can be impossible (closing
+a dialog never opened). The driver does not trust them: it takes the distinct actions the table knows (each element and
+its event, each await's outcome, each timer) and explores from the start. From each state the app is found in (the
+recorded writes say which), it tries every action on a fresh page reached the same way, reads the state it leads to,
+and keeps the first way into each. A state no action reaches is listed so; a state the writes pass through but that does
+not stay (one an animation or a frame ends) is listed so too. The app's machine files are served through `instrument`
+with their tables.
+
 
 Out of `sm reach`, in the running app with plumber in it: the app crawled once from its pages through its own links,
 each page's stamped lines indexed, so each component's page is found by its element; for each state a fresh page, the

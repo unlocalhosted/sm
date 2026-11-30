@@ -20,6 +20,8 @@ test('implicit: a copy button, a magnifier hook and a refresh latch are machines
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|CopyChip|phase:state|1'],
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|useMagnifier|flags:dragging,lingering|1'],
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Refresh|latch:busy|1'],
+      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Key|flags:down,over|1'],
+      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Knob|flags:dragging,settled|1'],
     ]);
     assert.match(r.json.findings[0].message, /^`CopyChip\(\)\.state` is a machine without a table: it holds `copied`, `failed`, `idle`/);
     assert.match(r.json.findings[1].message, /^`useMagnifier\(\)` steers on 2 booleans/);
@@ -80,7 +82,7 @@ test('draft: the tables the code implies, with what it cannot say; --write never
   try {
     const d = sm(root, ['draft', 'components.tsx']);
     assert.equal(d.code, 0, d.stdout);
-    assert.deepEqual(d.json.drafts.map((/** @type {any} */ x) => x.id), ['copy-chip-state', 'use-magnifier-dragging-lingering', 'refresh-busy']);
+    assert.deepEqual(d.json.drafts.map((/** @type {any} */ x) => x.id), ['copy-chip-state', 'use-magnifier-dragging-lingering', 'refresh-busy', 'key-down-over', 'knob-dragging-settled']);
     const [chip, magnifier, refresh] = d.json.drafts;
     assert.deepEqual(chip.table.binding, { field: 'state', file: 'components.tsx', function: 'CopyChip', owner: 'module' });
     assert.deepEqual(chip.table.states, {
@@ -92,7 +94,7 @@ test('draft: the tables the code implies, with what it cannot say; --write never
     assert.deepEqual(magnifier.table.states.idle, { is: { dragging: false, lingering: false }, on: { linger: 'lingering', press: 'dragging' } });
     assert.deepEqual(refresh.table.states, { busy: { is: { busy: true }, on: { goIdle: 'idle' } }, idle: { is: { busy: false }, on: { goBusy: 'busy' } } });
     const w = sm(root, ['draft', 'components.tsx', '--write']);
-    assert.deepEqual(w.json.written, ['.state/machines/copy-chip-state.json', '.state/machines/use-magnifier-dragging-lingering.json', '.state/machines/refresh-busy.json']);
+    assert.deepEqual(w.json.written, ['.state/machines/copy-chip-state.json', '.state/machines/use-magnifier-dragging-lingering.json', '.state/machines/refresh-busy.json', '.state/machines/key-down-over.json', '.state/machines/knob-dragging-settled.json']);
     assert.deepEqual(JSON.parse(readFileSync(join(root, '.state/machines/copy-chip-state.json'), 'utf8')), chip.table);
     const again = sm(root, ['draft', 'components.tsx', '--write']);
     assert.deepEqual([again.json.drafts, again.json.written], [[], []]);
@@ -118,5 +120,22 @@ test('reach: the way into each state as things a driver can do: the element, the
       { await: 'navigator.clipboard.writeText(text)', outcome: 'failure' },
     ]);
     assert.equal(by.failed.drivable, true);
+  } finally { remove(root); }
+});
+
+test('reach, flag form: inline handlers, and handlers in a spread object that reach the write through a call', () => {
+  const root = repo({ 'components.tsx': F('components.tsx') }, { config });
+  try {
+    sm(root, ['draft', 'components.tsx', '--write']);
+    const r = sm(root, ['reach', 'key-down-over', 'knob-dragging-settled']);
+    assert.equal(r.code, 0, r.stdout);
+    const [key, knob] = r.json.machines;
+    const step = (/** @type {any} */ m, /** @type {string} */ st) => m.states.find((/** @type {any} */ s) => s.state === st).path.at(-1).how;
+    assert.deepEqual(step(key, 'over').triggers.map((/** @type {any} */ t) => [t.attribute, t.tag]), [['onPointerEnter', 'span']]);
+    assert.deepEqual(step(key, 'down').triggers.map((/** @type {any} */ t) => [t.attribute, t.tag]), [['onPointerDown', 'span']]);
+    assert.ok(key.states.every((/** @type {any} */ s) => s.drivable), JSON.stringify(key.states.map((/** @type {any} */ s) => [s.state, s.why])));
+    const moving = knob.states.find((/** @type {any} */ s) => s.state === 'dragging');
+    assert.deepEqual(moving.path.at(-1).how.triggers.map((/** @type {any} */ t) => [t.attribute, t.tag]), [['onPointerDown', 'div']]);
+    assert.equal(moving.path.at(-1).how.handler, 'begin');
   } finally { remove(root); }
 });

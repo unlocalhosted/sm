@@ -66,3 +66,24 @@ export function Poster({ src }: { src: string }) {
   }, [src])
   return url ? <img src={url} /> : null
 }
+
+// flags with inline handlers: over and down, read together (spec 20: reach in the flag form)
+export function Key({ label }: { label: string }) {
+  const [over, setOver] = useState(false)
+  const [down, setDown] = useState(false)
+  return (
+    <span onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} onPointerDown={() => setDown(true)} onPointerUp={() => setDown(false)}>
+      {over || down ? `${label}!` : label}
+    </span>
+  )
+}
+
+// a drag whose handlers come in a spread object, and reach the write through a call
+export function Knob() {
+  const [dragging, setDragging] = useState(false)
+  const [settled, setSettled] = useState(true)
+  const begin = () => { setDragging(true); setSettled(false) }
+  const end = () => { setDragging(false); setSettled(true) }
+  const dragProps = () => ({ onPointerDown: () => begin(), onPointerUp: end })
+  return <div {...dragProps()}>{dragging || !settled ? 'moving' : 'still'}</div>
+}

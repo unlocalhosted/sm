@@ -16,7 +16,7 @@ import { lineTable, position } from './parse.mjs';
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {{ file: string, line: number, column: number }} Place */
 /** @typedef {{ attribute: string, element: Place, tag: string }} Trigger */
-/** @typedef {{ targets: string[], handler: string | null, triggers: Trigger[], wait: { await: string, outcome: 'answer' | 'failure' } | null, timer: number | null, effect: boolean }} Write */
+/** @typedef {{ field: string, targets: string[], handler: string | null, triggers: Trigger[], wait: { await: string, outcome: 'answer' | 'failure' } | null, timer: number | null, effect: boolean }} Write */
 
 /** @param {string} text @param {Node} node */
 const textOf = (text, node) => text.slice(node.start, node.end);
@@ -30,10 +30,11 @@ function tagName(n) {
 }
 
 /**
- * The machine's writes, each with how it is set off.
- * @param {string} file @param {string} text @param {any} parsed @param {any} owner @param {string} field
+ * The machine's writes, each with how it is set off: of a phase field (its string targets), or of flags (`'true'` /
+ * `'false'`).
+ * @param {string} file @param {string} text @param {any} parsed @param {any} owner @param {Set<string>} fields
  */
-function writesOf(file, text, parsed, owner, field) {
+function writesOf(file, text, parsed, owner, fields) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   const lines = parsed.lines;
@@ -42,28 +43,65 @@ function writesOf(file, text, parsed, owner, field) {
   const callers = new Map();
   /** @type {Map<Node, Trigger>} an inline handler (the arrow in the attribute) → its attribute */
   const inline = new Map();
+  const add = (/** @type {string} */ name, /** @type {Trigger} */ t) => { const l = callers.get(name) ?? []; if (!l.includes(t)) callers.set(name, [...l, t]); };
+  /**
+   * A handler attached to an element reaches what it calls: the owner's named functions it calls, and theirs, a few calls
+   * deep (`onPointerDown` → `beginDrag`), each set off by the same element.
+   * @param {Node} fn @param {Trigger} t @param {number} depth @param {Set<Node>} seen
+   */
+  const through = (fn, t, depth = 0, seen = new Set()) => {
+    if (depth > 3 || seen.has(fn)) return;
+    seen.add(fn);
+    walk(fn, (c) => {
+      if (c.type !== 'CallExpression') return;
+      const callee = unwrap(c.callee);
+      const name = callee?.type === 'Identifier' ? callee.name : null;
+      if (!name || !owner.methods.has(name)) return;
+      add(name, t);
+      const target = unwrap(owner.methods.get(name));
+      if (target) through(target, t, depth + 1, seen);
+    });
+  };
+  /** A named function of the owner by name, as written (the arrow of `const f = () => …`). @param {string} name */
+  const fnOf = (name) => { const m = owner.methods.get(name); return m ? unwrap(m) : null; };
   walk(owner.node, (n, parents) => {
-    if (n.type !== 'JSXAttribute' || n.value?.type !== 'JSXExpressionContainer') return;
     const opening = parents[parents.length - 1];
     if (opening?.type !== 'JSXOpeningElement') return;
-    const trigger = { attribute: keyName(n.name) ?? n.name?.name ?? '', element: place(opening), tag: tagName(opening.name) };
-    const e = unwrap(n.value.expression);
-    if (e?.type === 'Identifier') callers.set(e.name, [...(callers.get(e.name) ?? []), trigger]);
-    else if (e && isFunction(e)) {
-      inline.set(e, trigger);
-      // `onClick={() => copy()}` calls `copy`
-      walk(e, (c) => { if (c.type === 'CallExpression' && unwrap(c.callee)?.type === 'Identifier') { const name = unwrap(c.callee).name; if (owner.methods.has(name)) callers.set(name, [...(callers.get(name) ?? []), trigger]); } });
+    const element = place(opening), tag = tagName(opening.name);
+    // `{...dragProps(MAG)}` / `{...handlers}`: each `onX` of the object spread on the element is a handler of it
+    if (n.type === 'JSXSpreadAttribute') {
+      const arg = unwrap(n.argument);
+      const objects = [];
+      if (arg?.type === 'CallExpression' && unwrap(arg.callee)?.type === 'Identifier') {
+        const f = fnOf(unwrap(arg.callee).name);
+        if (f) walk(f, (x) => { if (x.type === 'ReturnStatement' && unwrap(x.argument)?.type === 'ObjectExpression') objects.push(unwrap(x.argument)); });
+        if (f && f.body && unwrap(f.body)?.type === 'ObjectExpression') objects.push(unwrap(f.body));
+      } else if (arg?.type === 'ObjectExpression') objects.push(arg);
+      for (const o of objects) for (const prop of o.properties ?? []) {
+        const key = prop.type === 'Property' && !prop.computed ? keyName(prop.key) : null;
+        if (!key || !/^on[A-Z]/.test(key)) continue;
+        const t = { attribute: key, element, tag };
+        const v = unwrap(prop.value);
+        if (v && isFunction(v)) { inline.set(v, t); through(v, t); }
+        else if (v?.type === 'Identifier') { add(v.name, t); const f = fnOf(v.name); if (f) through(f, t); }
+      }
+      return;
     }
+    if (n.type !== 'JSXAttribute' || n.value?.type !== 'JSXExpressionContainer') return;
+    const trigger = { attribute: keyName(n.name) ?? n.name?.name ?? '', element, tag };
+    const e = unwrap(n.value.expression);
+    if (e?.type === 'Identifier') { add(e.name, trigger); const f = fnOf(e.name); if (f) through(f, trigger); }
+    else if (e && isFunction(e)) { inline.set(e, trigger); through(e, trigger); }
   });
   /** @type {Write[]} */
   const out = [];
   walk(owner.node, (n, parents) => {
-    let value = null, hit = false;
+    let value = null, field = null;
     const sc = owner.react ? setterCall(ctx, n) : null;
-    if (sc?.field === field) { value = sc.value; hit = true; }
-    else if (n.type === 'AssignmentExpression' && n.operator === '=' && fieldOf(ctx, n.left) === field) { value = unwrap(n.right); hit = true; }
-    if (!hit) return;
-    const lits = (/** @type {Node | null} */ v) => { const u = unwrap(v); return isStringLiteral(u) ? [u.value] : u?.type === 'ConditionalExpression' ? [...lits(u.consequent), ...lits(u.alternate)] : []; };
+    if (sc && fields.has(sc.field)) { value = sc.value; field = sc.field; }
+    else if (n.type === 'AssignmentExpression' && n.operator === '=') { const f = fieldOf(ctx, n.left); if (f && fields.has(f)) { value = unwrap(n.right); field = f; } }
+    if (!field) return;
+    const lits = (/** @type {Node | null} */ v) => { const u = unwrap(v); return isStringLiteral(u) ? [u.value] : u?.type === 'Literal' && typeof u.value === 'boolean' ? [String(u.value)] : u?.type === 'ConditionalExpression' ? [...lits(u.consequent), ...lits(u.alternate)] : []; };
     const targets = lits(value);
     if (!targets.length) return;
     let handler = null, timer = null, effect = false, wait = null;
@@ -96,7 +134,7 @@ function writesOf(file, text, parsed, owner, field) {
       const name = parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier' ? parent.id.name : p.type === 'FunctionDeclaration' ? p.id?.name : null;
       if (name) { handler = name; triggers = callers.get(name) ?? []; break; }
     }
-    out.push({ targets, handler, triggers, wait, timer, effect });
+    out.push({ field, targets, handler, triggers, wait, timer, effect });
   });
   return out;
 }
@@ -121,15 +159,30 @@ function rootOf(file, parsed, owner) {
 export async function reach(c, file, text) {
   const parsed = await parse(file, text);
   const owner = findOwner(parsed.program, c.owner, c.function);
-  if (!owner || !c.field) return { machine: c.id, error: !owner ? 'owner not found' : 'only a phase field is reached for now (flags are not)' };
+  if (!owner) return { machine: c.id, error: 'owner not found' };
   parsed.lines = parsed.lines ?? lineTable(text);
-  const writes = writesOf(file, text, parsed, owner, c.field);
-  /** The write that makes a step: its target, named after its handler when the table's event is (draft names them so). */
+  const flags = !c.field;
+  const writes = writesOf(file, text, parsed, owner, new Set(flags ? c.flags : [c.field]));
+  const isOf = new Map(c.states.map((/** @type {any} */ s) => [s.name, s.is]));
+  /**
+   * The writes that make a step. A phase: writes of its target. Flags: writes that set a flag the step changes to the
+   * value it changes to (the step's change is the flags that differ between the two states).
+   * @param {{ event: string, from: string, to: string }} step
+   */
+  const writesFor = (step) => {
+    if (!flags) return writes.filter(w => w.targets.includes(step.to));
+    const a = isOf.get(step.from) ?? {}, b = isOf.get(step.to) ?? {};
+    const changed = c.flags.filter((/** @type {string} */ f) => a[f] !== b[f]);
+    return writes.filter(w => changed.includes(w.field) && w.targets.includes(String(b[w.field])));
+  };
+  /** The write that makes a step, named after its handler when the table's event is (draft names them so). */
   const how = (/** @type {{ event: string, from: string, to: string }} */ step) => {
-    const cands = writes.filter(w => w.targets.includes(step.to));
+    const cands = writesFor(step);
     const named = cands.filter(w => w.handler && step.event.toLowerCase().startsWith(w.handler.replace(/^on/, '').toLowerCase()));
     const timed = /Timeout$/.test(step.event) ? cands.filter(w => w.timer !== null) : cands.filter(w => w.timer === null);
-    const pick = [...named.filter(w => timed.includes(w)), ...named, ...timed, ...cands][0];
+    // an element to act on first: a write with a trigger is one the driver can make happen
+    const acts = (/** @type {Write[]} */ l) => [...l.filter(w => w.triggers.length), ...l];
+    const pick = [...acts(named.filter(w => timed.includes(w))), ...acts(named), ...acts(timed), ...acts(cands)][0];
     if (!pick) return null;
     return { handler: pick.handler, triggers: pick.triggers, wait: pick.wait, timer: pick.timer, effect: pick.effect };
   };
