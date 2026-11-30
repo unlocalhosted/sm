@@ -10,6 +10,8 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { parse, walk, unwrap, isFunction, keyName, thisMember, isStringLiteral } from './parse.mjs';
 import { findOwner } from './machine.mjs';
+import { fieldOf, setterCall, ownerNames } from './lint.mjs';
+import { shadowedIdentifiers } from './scope.mjs';
 import { camel, cmp } from './findings.mjs';
 import { checkModel } from './model.mjs';
 
@@ -32,7 +34,28 @@ export async function factsOf(root, c, code) {
   const isClass = owner.kind === 'class';
   const token = c.token;
   const send = c.send ?? (isClass ? '#send' : 'send');
-  const field = (/** @type {Node} */ n) => (isClass ? thisMember(n) : unwrap(n)?.type === 'Identifier' ? unwrap(n).name : null);
+  const ctx = { isClass, owner, shadowed: isClass ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner)) };
+  // `this.<x>`, a module or function `let`, a React state variable or a ref's `.current` (18.1)
+  const field = (/** @type {Node} */ n) => (isClass ? thisMember(unwrap(n)) : fieldOf(ctx, n));
+  // A sidecar-bound machine has no send: a write of the phase is the events that lead to the state it writes (13.4, 18.4).
+  // A write the oracle cannot read leaves the answers unknown, and the model then takes every one.
+  const config = c.form === 'config' && c.field;
+  let unreadable = false;
+  /** @param {string[]} targets */
+  const leadingTo = (targets) => c.states.flatMap(s => (s.on ?? []).filter(o => targets.includes(o.to)).map(o => o.event));
+  /** The events a node sends: a send call's literals, or (sidecar form) the events leading to what a write sets; null when it sends none. @param {Node} n */
+  const eventsOf = (n) => {
+    if (n.type === 'CallExpression' && callee(n) === send && !config) return literalsOf(unwrap(n.arguments[0]));
+    if (!config) return null;
+    /** @type {Node | null | undefined} */
+    let value;
+    if (n.type === 'AssignmentExpression' && n.operator === '=' && field(n.left) === c.field) value = n.right;
+    else if (n.type === 'CallExpression' && owner.react) { const sc = setterCall(ctx, n); if (sc?.field === c.field) value = sc.value; }
+    if (value === undefined) return null;
+    const targets = literalsOf(value ?? null);
+    if (!targets.length && !(owner.react && value && isFunction(unwrap(value)))) unreadable = true;
+    return leadingTo(targets);
+  };
   const callee = (/** @type {Node} */ n) => { const x = unwrap(n.callee); return isClass ? thisMember(x) : x?.type === 'Identifier' ? x.name : null; };
   const settles = (/** @type {Node[]} */ parents) => parents.some((p, i) => {
     if (!isFunction(p) || i === 0) return false;
@@ -50,19 +73,20 @@ export async function factsOf(root, c, code) {
     walk(fn, (n, parents) => {
       if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
       if (token && ((n.type === 'UpdateExpression' && field(n.argument) === token) || (n.type === 'AssignmentExpression' && field(n.left) === token))) bumps = true;
+      const after = awaits.some(a => a <= n.start) || settles(parents);
+      const events = eventsOf(n);
+      if (events) { for (const v of events) { sends.add(v); if (after) late.add(v); } return; }
       if (n.type !== 'CallExpression') return;
       const name = callee(n);
       if (!name) return;
-      const after = awaits.some(a => a <= n.start) || settles(parents);
-      const arg = unwrap(n.arguments[0]);
-      if (name === send) for (const v of literalsOf(arg)) { sends.add(v); if (after) late.add(v); }
-      else { calls.add(name); if (after) lateCalls.add(name); }
+      calls.add(name); if (after) lateCalls.add(name);
     });
     return { sends, late, calls, lateCalls, bumps };
   };
   /** @type {Map<string, ReturnType<typeof own>>} */
   const facts = new Map();
-  for (const [name, fn] of owner.methods) facts.set(name, own(fn));
+  // a function owner's own body is not one of its methods: walked whole, every write after any await would look late
+  for (const [name, fn] of owner.methods) if (fn !== owner.node) facts.set(name, own(fn));
   const answers = new Set();
   for (const f of facts.values()) {
     for (const e of f.late) answers.add(e);
@@ -98,9 +122,8 @@ export async function factsOf(root, c, code) {
   for (const [, fn] of owner.methods) {
     walk(fn, (n, parents) => {
       if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
-      if (n.type !== 'CallExpression' || callee(n) !== send) return;
-      const events = literalsOf(unwrap(n.arguments[0]));
-      if (!events.length) return;
+      const events = eventsOf(n);
+      if (!events?.length) return;
       // the blocks around the send, inside its own function: a statement beside it in any of them that always writes
       const chain = [...parents, n];
       let fnIndex = -1;
@@ -119,10 +142,10 @@ export async function factsOf(root, c, code) {
     });
   }
   const bumps = [...sentWithBump].filter(([, b]) => b).map(([e]) => e);
-  return { bumps: bumps.sort(cmp), answers: [...answers].sort(cmp) };
+  return { bumps: bumps.sort(cmp), answers: unreadable ? null : [...answers].sort(cmp) };
 }
 
-/** The string values an event argument can have: a literal, or either side of `a ? 'x' : 'y'` / `a || 'x'`. @param {Node} n @returns {string[]} */
+/** The string values an event argument can have: a literal, or either side of `a ? 'x' : 'y'` / `a || 'x'`. @param {Node | null} n @returns {string[]} */
 function literalsOf(n) {
   const x = unwrap(n);
   if (!x) return [];

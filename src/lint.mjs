@@ -172,6 +172,7 @@ export function scopeOf(ctx, parents) {
 
 /** `this.<x>` (class) or `<x>` (module) as source text. @param {Ctx} ctx @param {string} name */
 function self(ctx, name) {
+  if (ctx.owner.react?.refs.has(name)) return `${name}.current`;
   return ctx.isClass ? `this.${name}` : name;
 }
 
@@ -431,7 +432,7 @@ function flightCheck(ctx) {
         if (negative && stops(node.consequent)) guards.push({ node, kind: 'negative', parent: ps[ps.length - 1] });
         else if (positive) guards.push({ node, kind: 'positive', parent: ps[ps.length - 1] });
       }
-      const target = writeTarget(ctx, node);
+      const target = writeTarget(ctx, node) ?? (ctx.owner.react ? setterCall(ctx, node)?.field : null);
       if (target) { writes.push({ node, target, machine: machineFor(ctx, target), message: `\`${target}\` is written after an await with no check that this run is still current.` }); return; }
       const method = calledMethod(ctx, node);
       // putting work on the owner's queue is how it orders its work, not state a late answer could spoil
@@ -444,7 +445,7 @@ function flightCheck(ctx) {
       }
     });
     const scope = scopeOf(ctx, [...parents, fn]);
-    const fix = `Before the await: \`const flight = (${self(ctx, ctx.token)} = {});\` (or \`const run = ++${self(ctx, ctx.token)};\`). After it: \`if (${self(ctx, ctx.token)} !== flight) return;\` then the write.`;
+    const fix = `Before the await: \`const flight = (${self(ctx, ctx.token)} = {});\` (or \`const ${ctx.token === 'run' ? 'mine' : 'run'} = ++${self(ctx, ctx.token)};\`). After it: \`if (${self(ctx, ctx.token)} !== flight) return;\` then the write.`;
     // W is after A when A ends before W starts, or A sits inside W (`this.#page = await read()` completes after the
     // await). W inside A (`await this.#read()`: the call is the await's operand) runs before the function suspends.
     const after = (/** @type {{ start: number, end: number }} */ a, /** @type {Node} */ w) => a.end <= w.start || (a.start >= w.start && a.end <= w.end);
