@@ -19,20 +19,23 @@ import { walk, unwrap, isFunction, thisMember } from './parse.mjs';
 
 /**
  * The recorder, as source: a function of the endpoint (or null) that returns the call each step makes. Runs in the page.
- * A tick ends at the next task, so a step and the steps its own code set off before yielding share one.
+ * A tick ends at the next task, so a step and the steps its own code set off before yielding share one. A post is
+ * `keepalive` only as the page goes: Chrome sends a keepalive request outside the page, where an https page's accepted
+ * certificate does not hold, and the failed post showed as a console error the page never made. The source is joined
+ * into one line where it is injected, so it holds no `//` comment.
  */
 export const RECORDER = `(endpoint) => {
   const run = globalThis.crypto?.randomUUID?.() ?? String(Math.random()).slice(2);
   const copies = new WeakMap(); let copy = 0, seq = 0, tick = 0, open = false, buf = [], timer = 0;
   const ch = typeof MessageChannel === 'function' ? new MessageChannel() : null;
   if (ch) ch.port1.onmessage = () => { open = false; };
-  const flush = () => {
+  const flush = (leaving) => {
     timer = 0;
     if (!endpoint || !buf.length) return;
     const body = JSON.stringify(buf); buf = [];
-    try { fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 }).catch(() => {}); } catch {}
+    try { fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: leaving === true && body.length < 60000 }).catch(() => {}); } catch {}
   };
-  if (endpoint && typeof addEventListener === 'function') addEventListener('pagehide', flush);
+  if (endpoint && typeof addEventListener === 'function') addEventListener('pagehide', () => flush(true));
   const runs = (globalThis.__smRuns ??= []);
   return (m, self, from, ev, to) => {
     if (!open) { open = true; tick++; if (ch) ch.port2.postMessage(0); else setTimeout(() => { open = false; }, 0); }
