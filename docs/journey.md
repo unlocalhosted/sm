@@ -421,6 +421,10 @@ nothing.
   threw instead of waiting; it now waits, and passes with recording on.
 - **Media hooks:** the coverage list of untaken edges beside the test that would take them; the hook's contract as an
   agent sees it after reading `fixpanel.js`.
+- **Wired in plumb (same day):** plumb's `--changed` drops the files the map shows a change cannot reach. Over 60
+  commits, weighted by time: the area rule alone 58% of the suite, with the map 40%. Recording a Next app found two
+  recorder faults, fixed in `trace.mjs` and plumb's server: keepalive posts fail outside an https page's certificate,
+  and a route-forwarded post had no peer address.
 
 ## Open gaps
 
