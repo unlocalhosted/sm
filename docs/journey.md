@@ -379,6 +379,37 @@ nothing.
   unchanged. Version 0.8.0, because cached results from 0.7.0 would otherwise be served.
 - **Media hooks:** the copy button's drafted table beside its code; the before/after count on crafting-ui (0, then 26).
 
+## 16. The tables at work on the tests and the edit (2026-11-30)
+
+- **The itch:** a plan the owner put forward to triage and build: join the table (what should happen), everystate
+  (every ordering) and recorded runs (what the tests exercise), so the model chooses which tests are worth running
+  instead of adding more, and agents reason in states and events instead of lines.
+- **How we found it:** the plan itself, checked against what existed. Two of its nine ideas were already built that
+  day (React state, drafting from code, chapter 15); the recorded runs had no test names, so nothing could be said per
+  test.
+- **The system behind it:** sm already held the three pieces apart: tables, proofs, runs. What joined them was missing:
+  which test made a run, which module a test loaded, which method sends an event.
+- **What we tried, what we chose and why:**
+  - Coverage and test selection first: no extra CI, and they pay for the rest. plumb's runner now passes each test's
+    name to the server, which stamps it on every step; the recorder in the page did not change.
+  - The first `affected` said "run everything" for almost every commit. Three causes, each fixed in the rule: untracked
+    leftovers from other sessions (a run is of a commit, so they are out), docs and images (they change nothing a test
+    sees), and overlay modules that hold no machine. For the last, the server now records which modules each test's
+    page loaded, so a change to one picks the tests that load it. Engine code is still "every test": its loads are not
+    recorded.
+  - The contract before an edit runs as a Claude Code hook after a Read, and the edit hook says what an edit changed in
+    behaviour against HEAD, in states and events, before any finding.
+  - The reproduction is the counterexample as calls on the owner's methods, read from the code that sends each event.
+    A runnable script that makes the owner and holds its awaits was left out: it needs a fake for every dependency, and
+    the calls and their order are what an agent needs to write that test.
+  - The race-test policy is written, not automated: a race test may go when its promise is kept, its steps conform and
+    its edges are taken elsewhere (spec 19.5).
+  - Deferred, each a task of its own: drafting from recorded runs, `useReducer` and XState readers, conformance always
+    on while developing, model walks driving the app.
+- **The fix and the proof:** PROOF
+- **Media hooks:** the coverage list of untaken edges beside the test that would take them; the hook's contract as an
+  agent sees it after reading `fixpanel.js`.
+
 ## Open gaps
 
 - React state kept in a reducer, a store or a ref holding an object is not read (chapter 15). A drag's

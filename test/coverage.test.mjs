@@ -62,6 +62,13 @@ test('affected: a changed machine picks the tests that drove it, a changed modul
     git(root, ['add', 'other.js']);
     const c = sm(root, ['affected', 'HEAD', 'runs.jsonl']);
     assert.deepEqual([c.json.all, c.json.unknown], [true, ['other.js']]);
+    assert.deepEqual(c.json.covered, ['e2e/cancel.test.mjs', 'e2e/send.test.mjs']);
+    // a machine's file no recorded test loaded: some path the recorder did not see may reach it, so every test runs
+    git(root, ['reset', '-q', '--hard']);
+    writeFileSync(join(root, 'steps-only.jsonl'), RUNS.split('\n').filter(l => !l.includes('"file"')).join('\n'));
+    writeFileSync(join(root, 'upload.js'), readFileSync(join(root, 'upload.js'), 'utf8').replace("resume: 'done'", "resume: 'sending'"));
+    const d = sm(root, ['affected', 'HEAD', 'steps-only.jsonl']);
+    assert.deepEqual([d.json.machines, d.json.all, d.json.unknown], [['upload'], true, ['upload.js']]);
   } finally { remove(root); }
 });
 

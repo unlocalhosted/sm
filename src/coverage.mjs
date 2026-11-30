@@ -116,14 +116,17 @@ export function readLoads(texts) {
  * @param {{ id: string, file: string, machines: string[] }[]} systems
  * @param {Map<string, Step[]>} runs
  * @param {(file: string) => boolean} isTest a test file of the suite
- * @param {Map<string, Set<string>>} [loads] module → the tests whose pages loaded it (19.2); a folder some module of which
- *   was recorded is a recorded root: a changed file there that no test loaded is reached by none (`unreached`)
+ * @param {Map<string, Set<string>>} [loads] file → the tests that loaded it (19.2): imported, read or sent to a page by
+ *   any process of the test. A file no recorded test loaded is not taken to be reached by none: a path the recorder does
+ *   not see may reach it, so it is `unknown`, and every test runs.
  */
 export function affected(changed, machines, systems, runs, isTest, loads = new Map()) {
   const touched = new Set();
   const read = new Set();
+  // a table or system file is explained by its machines' steps; a code file only by what the runs loaded (below): a
+  // machine's file no recorded test loaded may still be reached by one the recorder did not see
   for (const m of machines) {
-    for (const f of [m.file, m.code]) if (f) read.add(f);
+    if (m.form === 'config') read.add(m.file);
     if (changed.includes(m.file) || (m.code && changed.includes(m.code))) touched.add(m.id);
   }
   for (const s of systems) {
@@ -135,14 +138,10 @@ export function affected(changed, machines, systems, runs, isTest, loads = new M
   for (const s of steps) if (s.test) testsOf.set(s.m, (testsOf.get(s.m) ?? new Set()).add(s.test));
   const tests = new Set(changed.filter(isTest));
   for (const id of touched) for (const t of testsOf.get(id) ?? []) tests.add(t);
-  const roots = new Set([...loads.keys()].map(f => f.split('/')[0] + '/'));
-  /** @type {string[]} */
-  const unreached = [];
   for (const f of changed) {
-    if (read.has(f) || isTest(f)) continue;
+    if (isTest(f)) continue;
     const by = loads.get(f);
     if (by) { for (const t of by) tests.add(t); read.add(f); }
-    else if ([...roots].some(r => f.startsWith(r)) && /\.m?js$/.test(f)) { unreached.push(f); read.add(f); }
   }
   // what can change what a test sees: code, styles, pages, and what installs or builds them; docs and images cannot
   const behaves = (/** @type {string} */ f) => /\.(m?[jt]sx?|c[jt]s|css|s[ac]ss|less|html?|vue|svelte|astro|wasm)$/.test(f) || /(^|\/)(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|tsconfig[^/]*\.json|vite\.config[^/]*|next\.config[^/]*)$/.test(f);
@@ -153,9 +152,8 @@ export function affected(changed, machines, systems, runs, isTest, loads = new M
     machines: [...touched].sort(cmp),
     tests: [...tests].sort(cmp),
     untested: [...touched].filter(id => !testsOf.has(id)).sort(cmp),
-    unreached: unreached.sort(cmp),
+    covered: [...new Set([...steps.map(s => s.test), ...[...loads.values()].flatMap(s => [...s])].filter(Boolean))].sort(cmp),
     all: unknown.length > 0,
     unknown: unknown.sort(cmp),
-    recordedTests: new Set(steps.map(s => s.test).filter(Boolean)).size,
   };
 }

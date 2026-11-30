@@ -2153,21 +2153,26 @@ A step names its test when the recorder's host adds `test` (plumb: `PLUMBER_SM_T
 ### 19.2 `sm affected <ref> <runs.jsonl…>`
 
 The test files to run for the change since `ref` (tracked files only, `git diff --name-only <ref>`: a run is of a commit,
-and an untracked file is in none). Out of the runs and **load records** (`{ file, test }` lines beside the steps: a module
-a test's page loaded, written once per test by the recorder's host):
+and an untracked file is in none). Out of the runs and **load records** (`{ file, test }` lines beside the steps: a file
+of the repository that a process of the test imported, read, or sent to a page, written once per test by the recorder's
+host):
 
-- a machine is changed when its code file, its sidecar or a system naming it changed; its tests are those whose runs took
-  a step of it (`machines`, `tests`); a changed machine no recorded test reached is `untested`;
-- a changed module some recorded test loaded adds those tests; a changed `.js` module under a folder whose modules were
-  recorded, and that no test loaded, is reached by none (`unreached`);
+- a changed file some recorded test loaded adds those tests;
+- a machine is changed when its code file, its sidecar or a system naming it changed; the tests whose runs took a step of
+  it are added (`machines`); a changed machine no recorded test drove is `untested`;
 - a changed test file runs itself;
-- a changed code file none of these explains (`unknown`: code, styles, pages, and what installs or builds them) means the
-  runs cannot say which tests it reaches: `all: true`. Docs, images and data no code loads cannot change what a test sees
+- a changed code file no recorded test loaded (`unknown`: code, styles, pages, and what installs or builds them) means
+  the runs cannot say which tests reach it: `all: true`. It is never taken to be reached by none: the first version
+  said so for modules under a recorded folder, and plumb's shape modules, which reach the page by a route the recorder
+  did not yet see, would have run no test. Docs, images and data no code loads cannot change what a test sees
   (`ignored`).
 
-Output: `{ command, ref, changed, machines, tests, untested, unreached, all, unknown, ignored, recordedTests, unreadable,
-schema }`. Exit 0. The answer is as good as the runs: a run of every test, recorded, is the map; it goes stale as tests
-change, so it is recorded again with each full run (nightly, or before a release).
+`covered` lists the tests the runs recorded. A test outside it is one the map knows nothing of, and a runner runs it as
+well. Output: `{ command, ref, changed, machines, tests, untested, all, unknown, ignored, covered, unreadable, schema }`.
+Exit 0. The answer is as good as the runs: a recorded run of every test is the map, and it goes stale as tests change,
+so it is recorded again with each full run (nightly, or before a release). plumb records loads two ways: its server
+writes each overlay module it sends a page, and a preload in every Node process of a test (`scripts/sm-loads.mjs`,
+through `NODE_OPTIONS`) writes each repository file imported or read.
 
 ### 19.3 The contract before an edit, the behaviour after it
 
