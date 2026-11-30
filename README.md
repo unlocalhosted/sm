@@ -10,7 +10,7 @@ npm install --save-dev @unlocalhosted/sm   # Node 22 or later
 ```
 
 ```sh
-sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | draft [files…] [--write] | diff <ref> | baseline write|show
+sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | coverage <runs.jsonl…> | affected <ref> <runs.jsonl…> | contract <file> | draft [files…] [--write] | diff <ref> | baseline write|show
 ```
 
 A project opts in with `.state/config.json` (which files to read, and `mode`: `in-file`, `config` or `both`). See
@@ -109,6 +109,18 @@ one task after Blueprint left, though the link says the two happen together:
 ```
 
 Spec section 17 has the step format, what each kind of difference means and how plumb records its browser tests.
+
+The same runs answer two more questions (spec 19). `sm coverage runs.jsonl` lists, per machine, the edges no test took
+and, per test, the edges only it takes. `sm affected <ref> runs.jsonl` lists the test files to run for the change since
+`ref`: the tests that drove a changed machine or loaded a changed module, or every test when a change reaches code the
+runs say nothing about.
+
+## For agents
+
+`sm contract <file>` prints what the machines in a file may do: their tables, promises and the links they are part of.
+As a Claude Code hook after a Read (`sm contract --hook`), it hands an agent that contract before it edits; `check --hook`
+after an edit says what the edit changed in behaviour ("now lets `retry` take `sending` to `idle`") before any finding.
+A promise `prove` finds broken comes with `reproduce`: the counterexample as calls on the owner's methods, in order.
 
 - `docs/brief.md`: the problem and the decision. `docs/research.md`: the prior art it was chosen against.
 - `docs/journey.md`: how the project came about, layer by layer, with proofs. `docs/references.md`: every reference

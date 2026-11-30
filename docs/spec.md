@@ -2128,3 +2128,79 @@ crafting-ui (its code is private, so none of it is copied).
   none and passed with nothing checked. It reads writes now. The model still takes it as given that entering a flight
   state starts a new run of the token, which flight-check enforces for in-file machines only.
 - The cache key holds the package version, and these rules change results, so the version moved to 0.8.0.
+
+## 19. The tables at work on the test suite and the agent's edit (2026-11-30)
+
+Owner's words: "lets triage and implement this", on a plan that joined the table (what should happen), everystate (every
+ordering) and recorded runs (what the tests exercise) to choose which tests are worth running. The triage, against what
+existed: React `useState` and drafting from code were already built (18); coverage, test selection, the contract and
+reproductions are built here; drafting from recordings, `useReducer`/XState readers, always-on conformance in
+development and model walks driving the app are each a task of their own (journey, open gaps).
+
+### 19.1 `sm coverage <runs.jsonl…>`
+
+Reads the runs a suite already records (17.1); runs nothing. Per machine: `edges` and `taken` (counts), `untaken` (the
+table's edges no run took), `took` (each taken edge with its count and the tests that took it), `offTable` (steps the table
+does not have: run `conform`), and `recorded` (false for a machine whose steps are not recorded, with `why`: a sidecar-bound
+machine's writes are not instrumented yet). Per link: its trigger step's count and tests. Per test: its runs, steps,
+machines, edges, and `onlyHere`, the edges no other test takes. A test whose `onlyHere` is empty takes no edge another test
+does not; it may still check what no table holds (a layout, a message), so it is a question for a reader, never a
+deletion. `summary`: machines, recorded, edges, taken, untaken, offTable, links, linksTaken, tests, testsAddingNoEdge,
+runs, steps, unreadable. Exit 0.
+
+A step names its test when the recorder's host adds `test` (plumb: `PLUMBER_SM_TEST`, set by its runner per file).
+
+### 19.2 `sm affected <ref> <runs.jsonl…>`
+
+The test files to run for the change since `ref` (tracked files only, `git diff --name-only <ref>`: a run is of a commit,
+and an untracked file is in none). Out of the runs and **load records** (`{ file, test }` lines beside the steps: a module
+a test's page loaded, written once per test by the recorder's host):
+
+- a machine is changed when its code file, its sidecar or a system naming it changed; its tests are those whose runs took
+  a step of it (`machines`, `tests`); a changed machine no recorded test reached is `untested`;
+- a changed module some recorded test loaded adds those tests; a changed `.js` module under a folder whose modules were
+  recorded, and that no test loaded, is reached by none (`unreached`);
+- a changed test file runs itself;
+- a changed code file none of these explains (`unknown`: code, styles, pages, and what installs or builds them) means the
+  runs cannot say which tests it reaches: `all: true`. Docs, images and data no code loads cannot change what a test sees
+  (`ignored`).
+
+Output: `{ command, ref, changed, machines, tests, untested, unreached, all, unknown, ignored, recordedTests, unreadable,
+schema }`. Exit 0. The answer is as good as the runs: a run of every test, recorded, is the map; it goes stale as tests
+change, so it is recorded again with each full run (nightly, or before a release).
+
+### 19.3 The contract before an edit, the behaviour after it
+
+`sm contract <file>`: the machines a file holds (its code, or the sidecar or system file for them), each table as lines
+(`state: event → state, …; ignores …; runs <flight>`), its cancel events, flights and promises, and every link of every
+system it is in, in words, ending with how to change it. `{ command, file, machines, systems, text, schema }`; for a file
+with no machine `text` is null. `sm contract --hook` reads Claude Code's PostToolUse JSON for a Read and prints
+`{ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: <text> } }`, or nothing.
+
+`check --hook` (8.1) adds what the edit changed in behaviour, against HEAD (`diff`, 5.1), in states and events: `This edit
+now lets \`retry\` take \`sending\` to \`idle\` in \`upload\`.` With findings, it heads stderr (exit 2); without, it is
+the hook's context (exit 0). No git, or no HEAD: the findings stand alone.
+
+### 19.4 A broken promise as a reproduction
+
+A `broken` check of `prove` carries `reproduce: { calls, script }`. `calls` is the counterexample step by step: `{ machine,
+kind, event, from, to, flight, method }`, where `method` is the owner's method whose own code sends the event (public
+before `#`; null for an answer landing, and when no method sends it). `script` is that order as code: the owner made
+`/* as the app makes it */`, each step a call (a component's: `/* trigger <handler>() */`), each landing answer a note to
+release the await it belongs to, the line where the promise breaks last. Making the owner and holding its awaits are left
+to the reader; the calls and their order are the counterexample.
+
+### 19.5 Policy: a proof instead of a race test
+
+A browser test that exists to force one ordering ("Esc while a fix is written", "an answer lands after close") checks one
+of the orderings a promise covers all of. Such a test may be retired when (1) the promise that states it (`answered`,
+`settles`, a system's `never`) is kept by `prove`, (2) the steps it would take conform in recorded runs (`conform`), and
+(3) `coverage` shows the edges it drove are taken by other tests or by the race's own proof. The proof runs in seconds on
+every check; the browser test ran in tens and failed by timing. A test that checks what no table holds stays.
+
+### 19.6 Tests (added to section 9)
+
+`test/coverage.test.mjs`, on the upload fixture of 3.10: coverage with two tests' runs (edges taken, untaken, by whom,
+`onlyHere`); affected in a temp git repo (a changed machine, a changed module read from load records, a doc ignored, an
+unknown code file making it `all`); the contract as a command and as the Read hook, silence for a file with no machine;
+the edit hook's behaviour line; prove's reproduction of the racy upload.

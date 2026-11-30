@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 (2026-11-30)
+
+- **`sm coverage <runs…>`**: per machine, the edges recorded runs took and by which tests, the edges none took, steps off
+  the table; per test, the edges only it takes.
+- **`sm affected <ref> <runs…>`**: the test files to run for a change: tests that drove a changed machine or loaded a
+  changed module (from load records), changed tests, or every test when the change reaches code the runs say nothing
+  about.
+- **`sm contract <file>`** and `contract --hook`: what a file's machines may do, for an agent before it edits.
+  `check --hook` also says what an edit changed in behaviour against HEAD.
+- **`prove`**: a broken promise carries `reproduce`, the counterexample as calls on the owner's methods in order.
+
 ## 0.8.0 (2026-11-30)
 
 The first published release. Earlier version numbers were used only inside React Plumber, where `sm` was built.
@@ -30,6 +41,8 @@ What it does:
   with no table are found in components and custom hooks; booleans count as one machine only when something joins them.
   Sidecars bind a component's state (`binding.function`), and setter calls, updaters and ref tokens are checked like any
   write. `sm/stale-read` reports a decision on state after an `await` or in a timer or promise callback.
+- **`prove` on sidecars.** It read a sidecar-bound machine's answers only from send calls (it has none), so the model got
+  no answers and passed with nothing checked. It reads the machine's writes now.
 - **`sm draft`.** Writes the sidecar a machine's code already implies, with no LLM: states, the start, each transition a
   guard pins down, and an `open` list of what only a person can decide. `--write` never overwrites a file.
 - **Adopting it.** `check --hook` runs as Claude Code's post-edit hook. `baseline write` records today's findings so
