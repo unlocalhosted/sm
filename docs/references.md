@@ -86,3 +86,10 @@ fine", then "support both. mode".
   such things never exist".
 - What it changed: spec 15 (`sm prove`, `sm/stale-answer`); a dependency at 0.4.1. Spec 3.10 came from the same ask.
 - Where used: journey chapter 10.
+
+## 2026-11-30 · crafting-ui, a React app (shared by the owner)
+
+- What: the owner's own React site (private repository), commit e3a0fc9, 629 source files, read from a scratch copy.
+- Why: "lets test sm on crafting ui", a check before release on an app sm was not built around.
+- What it changed: showed that sm reads no React state; the changelog says so, and it is the first open gap.
+- Where used: journey chapter 14.

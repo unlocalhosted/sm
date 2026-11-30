@@ -29,6 +29,9 @@ What it does:
 - **Adopting it.** `check --hook` runs as Claude Code's post-edit hook. `baseline write` records today's findings so
   only new ones fail. `diff <ref>` lists the machines that changed since a commit.
 
-Needs Node 22 or later. Known limits are listed under **Open gaps** in the repository's `docs/journey.md`. The
+It reads state kept in a class's fields and in a function's own `let`s. React state (`useState`, refs holding flags)
+is not read yet: on a React app it finds no machines and reports nothing.
+
+Needs Node 22 or later. Other known limits are listed under **Open gaps** in the repository's `docs/journey.md`. The
 main ones are that a write is not followed through two method calls, and that a link no recorded run reaches is
 still only a claim.

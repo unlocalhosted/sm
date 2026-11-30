@@ -322,8 +322,34 @@ nothing.
   same task, and the clean-up read and wrote only while the panel allowed it.
 - **Media hooks:** the late-close finding beside the recorded steps; the 272 checks that conform, over 62 runs of the browser tests.
 
+## 14. Tried on a React app it was not built for (2026-11-30)
+
+- **The itch:** before releasing, the owner asked to "test sm on crafting ui": does it work on an app it was never
+  shaped around?
+- **How we found it:** a copy of crafting-ui's `src` (commit e3a0fc9, 629 files) in a scratch folder, with a
+  `.state/config.json` reading every `.ts`, `.tsx`, `.js` and `.jsx` file. `sm check --advice --no-prove` read 628 files
+  in 0.9 s and reported nothing: no errors, no advice. `sm list` had no machines.
+- **The system behind it:** sm reads state in two forms: a class's fields (`this.#phase`) and a function's own `let`s.
+  plumb's overlay is written that way. crafting-ui keeps its state the React way: `useState` 439 times, `useReducer`
+  never, one class. sm does not read `useState` or a `useRef` holding flags, so the app's machines are invisible to it.
+- **What it can't see there:** the copy button's feedback (`'idle' | 'copied' | 'failed'`, back to idle after 1.4 s),
+  written 10 times across the pages; drags in 43 files with pointer handlers; gesture state kept in refs
+  (`press.current`, `g.current.active`).
+- **What it got right:** no false alarms. The 71 plain `let` flags it did read are an effect's "still mounted" flag or a
+  touch gesture that already ends on `touchcancel`, and it left them alone. A first grep found 11 files with
+  `pointerdown` and no `pointercancel`; reading them, each one is a click, reads `e.buttons`, or has its cancel wired by
+  the component that uses the handlers (the home page's letters: `onPointerCancel={play.onPointerUp}` in another file).
+  A React form of `pointer-pair` would have to follow handlers through props like that, or it would raise those false
+  alarms.
+- **The fix and the proof:** none yet. This is the biggest gap before sm is useful to React apps in general: reading
+  `useState` (a setter is the one writer, its calls are the transitions), refs holding state, and handlers passed as
+  props. The changelog now says plainly which forms it reads.
+- **Media hooks:** the empty `check` result beside the ten copy-button machines it can't see.
+
 ## Open gaps
 
+- React state is not read: `useState`, refs holding flags, and handlers passed as props (chapter 14). On a
+  React app sm reports nothing, true or false.
 - One real edit in a live Claude Code session through the hook, including an edit to a sidecar, is the owner's to try
   (build notes 37, 47).
 - The CI step in plumb has not run on GitHub (nothing pushed; `ORACLE_TOKEN` to add).
@@ -390,3 +416,5 @@ nothing.
   development dependency), and the package has an MIT license and a changelog. A clean install of the packed file ran
   `list`, `check`, `prove` and `conform` on plumb, all with exit 0. Not yet done, and waiting for the owner: making the
   repository public and publishing to npm.
+- Tried on crafting-ui, a React app: no false alarms over 628 files, and no machines found, because it does not read
+  React state yet. [Chapter 14](#14-tried-on-a-react-app-it-was-not-built-for-2026-11-30)
