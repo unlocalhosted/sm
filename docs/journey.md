@@ -426,6 +426,32 @@ nothing.
   recorder faults, fixed in `trace.mjs` and plumb's server: keepalive posts fail outside an https page's certificate,
   and a route-forwarded post had no peer address.
 
+## 17. Every state, driven and judged (2026-11-30)
+
+- **The itch:** the first of the triaged directions, "Yes, every state": the model knows every state a component can
+  reach; drive the real app into each one and let plumber judge what a person sees there.
+- **How we found it:** crafting-ui's copy of its source with the drafted tables (chapter 15), its dev server with
+  plumber in it, and a driver in plumb.
+- **The system behind it:** sm knew the states and the paths between them; plumber could judge a live page in place,
+  scoped to an element. Nothing joined an event in the table to a thing a driver can do.
+- **What we tried, what we chose and why:**
+  - `sm reach` joins them from the code alone: the write that makes a step, its handler, the JSX attribute that calls
+    it (located the way plumber's stamps are), whether it waits on an await and on which side of a `try` it sits, and
+    a timer. A state it cannot tie to an element is listed as not reached, with the step, never guessed.
+  - The driver first looked for components on the app's 18 top-level pages and found 2 of 12. It now crawls the app
+    once through its own links and indexes which page draws which stamped line.
+  - Short states (a "Copied" that reverts after 1.4 s) are held: the app's long timers wait while the state is
+    photographed and judged.
+  - Judged one state at a time, every state looked fine. Side by side, the failure looked exactly like the success.
+    Only the model knows which state is the failure (the `catch` of the clipboard write), so the comparison is the
+    check: a failure and an answer from the same element with the same colours, borders and fills is a finding.
+- **The fix and the proof:** on crafting-ui, 10 components driven through all three states (30 states), each
+  photographed and judged; all 10 copy buttons draw "Clipboard blocked" in the same blue as "Copied", and the report
+  says so for each. Not reached, with sm's reason: GetButton (its handler is passed to a child component) and two of
+  PatternPage's states (its draft has no edge into them). Boolean machines (drags, dialogs) are not driven yet.
+- **Media hooks:** the report's cards: copied, failed and idle side by side, and the finding above them (local only:
+  crafting-ui is private).
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against

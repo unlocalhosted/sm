@@ -12,7 +12,7 @@ import { collect, loadAll, filesWithMachines } from './collect.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
 const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract'];
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -393,6 +393,21 @@ async function run(env, command, args, flags, cwd, argv) {
   }
   if (command === 'draft') return draft(env, cwd, args, flags);
   if (command === 'contract') return contract(env, cwd, args, flags);
+  if (command === 'reach') {
+    asked(env.log, argv, null);
+    if (!args.length) throw new UsageError('bad-args', '`reach` needs machines: sm reach <machine…> (spec 20).');
+    const { machines } = await loadMachines(env);
+    const { reach } = await import('./reach.mjs');
+    const out = [];
+    for (const id of args) {
+      const m = machines.find(x => x.id === id && x.canonical);
+      if (!m) throw new UsageError('unknown-machine', `No machine \`${id}\`.`);
+      const code = /** @type {string} */ (m.code);
+      out.push(await reach(m.canonical, code, readFileSync(join(root, code), 'utf8')));
+    }
+    emit({ command, machines: out, schema: 1 });
+    return 0;
+  }
   if (command === 'affected') {
     asked(env.log, argv, null);
     if (args.length < 2) throw new UsageError('bad-args', '`affected` needs a ref and the recorded runs: sm affected <ref> <runs.jsonl…> (spec 19.2).');

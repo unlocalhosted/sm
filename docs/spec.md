@@ -2220,3 +2220,49 @@ the edit hook's behaviour line; prove's reproduction of the racy upload.
   test reaches by another route, and a source file judged by its own reads when tests run its build. plumb now records
   every file each Node process of a test imports or reads, and counts a `dist/` file as the `src/` file it is built from.
 - Version 0.9.0.
+
+## 20. The way into every state (2026-11-30)
+
+Owner's words: "Yes, every state", on the direction triaged first (journey, Directions 1): drive the real app into each
+state the model knows, and let plumber judge what the person sees there.
+
+### 20.1 `sm reach <machine…>`
+
+For each state of a machine bound to a phase field (the flag form is not reached yet), its shortest path from `initial`
+(`paths`, 5.1), and for each step `how` it happens in the code:
+
+- `handler`: the named function (or the inline JSX handler) whose write makes the step: a write of the step's target,
+  named after the handler when the table's event is (as `draft` names events), a write in a timer for a `…Timeout`
+  event;
+- `triggers`: the JSX attributes that call that handler (`onClick={copy}`, `onClick={() => copy()}`, or the attribute
+  holding the inline arrow), each with its element's place, `{ file, line, column }` of the opening `<`, which is where a
+  plumber stamp points, and its tag;
+- `wait`: the last `await` before the write in its function, as text, and `outcome`: `failure` when the write is in a
+  `catch`, else `answer`;
+- `timer`: the delay of a `setTimeout` the write sits in; `effect`: the write runs in an effect.
+
+A state is `drivable` when every step of its path has a trigger, a timer, or is the outcome of the step before. Else
+`why` names the step. Also per machine: `root`, the first DOM element the component returns (where judging is scoped).
+Output: `{ command, machines: [{ machine, file, function, owner, initial, root, states: [{ state, reachable, drivable,
+path: [{ event, from, to, how }], why? }] }], schema }`.
+
+**Limits**: a handler passed to a child component as a prop (`<MorphButton onPress={press}>`) has its element in the
+child, which is not followed, so the steps it makes are not drivable; a write of a variable (`setPhase(next)`) gives the
+draft no edge, so the state is not reachable in the table.
+
+### 20.2 The driver (plumb, `bench/states/run.mjs`)
+
+Out of `sm reach`, in the running app with plumber in it: the app crawled once from its pages through its own links,
+each page's stamped lines indexed, so each component's page is found by its element; for each state a fresh page, the
+outcome of each step's await set (the clipboard answers or refuses; the network next), the trigger used (click, pointer
+down and up, hover, focus, Enter), a timer step run out; then the app's long timers held, so the state stays while the
+element is photographed and plumber judges the component (`window.__plumb.craft({ scope })`).
+
+**States compared**: a failure state (its step is the await's `failure`) and an answer state reached from the same
+element that look the same (the colours, borders, fills and icons of what is visible in the element) are a finding:
+`When it fails, it looks like it worked`. Only the model knows which state is the failure; judged one at a time each
+state looked fine.
+
+On crafting-ui (copy at `e3a0fc9`): 12 machines with a phase; 10 driven through all three states (30 states), 1 with
+its two other states not reachable in its table, 1 whose handler is in a child component. All 10 copy buttons draw
+their failure ("Clipboard blocked") exactly like their success ("Copied").

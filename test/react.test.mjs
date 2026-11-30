@@ -100,3 +100,23 @@ test('draft: the tables the code implies, with what it cannot say; --write never
     assert.equal(c.code, 0, c.stdout);
   } finally { remove(root); }
 });
+
+test('reach: the way into each state as things a driver can do: the element, the outcome of its await', () => {
+  const root = repo({ 'components.tsx': F('components.tsx') }, { config });
+  try {
+    sm(root, ['draft', 'components.tsx', '--write']);
+    const r = sm(root, ['reach', 'copy-chip-state']);
+    assert.equal(r.code, 0, r.stdout);
+    const [chip] = r.json.machines;
+    assert.deepEqual(chip.root, { column: 10, file: 'components.tsx', line: 13, tag: 'button' });
+    const by = Object.fromEntries(chip.states.map((/** @type {any} */ s) => [s.state, s]));
+    assert.deepEqual(by.idle.path, []);
+    const step = (/** @type {string} */ st) => by[st].path[0].how;
+    assert.deepEqual(step('copied').triggers, [{ attribute: 'onClick', element: { column: 10, file: 'components.tsx', line: 13 }, tag: 'button' }]);
+    assert.deepEqual([step('copied').wait, step('failed').wait], [
+      { await: 'navigator.clipboard.writeText(text)', outcome: 'answer' },
+      { await: 'navigator.clipboard.writeText(text)', outcome: 'failure' },
+    ]);
+    assert.equal(by.failed.drivable, true);
+  } finally { remove(root); }
+});
