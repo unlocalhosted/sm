@@ -18,7 +18,7 @@ import { cmp } from './findings.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
 /** @typedef {import('./promises.mjs').Promise_} Promise_ */
-/** @typedef {{ id: string, c: Canonical, facts: { bumps: string[], answers: string[] | null } }} Member */
+/** @typedef {{ id: string, c: Canonical, facts: { bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string } } }} Member */
 /** @typedef {{ when: string, then: string[], only: string[], unless?: string[] }} Link */
 
 const q = (/** @type {string} */ s) => JSON.stringify(s);
@@ -223,6 +223,47 @@ export function storyOf(trace, fields, looped) {
   return out;
 }
 
+/**
+ * Spec 19.4: the counterexample as calls on the code, in the order the checker found. Each step the person (or code)
+ * takes becomes a call of the method that sends its event; each answer that lands becomes a note to release the awaited
+ * work it belongs to. How an owner is made and how its awaits are held are left to the reader: the calls and their order
+ * are the counterexample.
+ * @param {any[]} trace @param {Map<string, string>} fields @param {Member[]} members @param {string} promise
+ */
+export function reproduction(trace, fields, members, promise) {
+  const back = new Map([...fields].map(([id, f]) => [f, id]));
+  const byId = new Map(members.map(m => [m.id, m]));
+  const varOf = (/** @type {string} */ id) => id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+  /** @type {{ machine: string, kind: string, event: string, from: string, to: string, flight: string | null, method: string | null }[]} */
+  const calls = [];
+  for (const step of trace ?? []) {
+    const { last } = readState(step.state);
+    if (last.kind === 'init') continue;
+    const id = back.get(last.m) ?? last.m;
+    const senders = byId.get(id)?.facts.senders?.[last.event] ?? [];
+    calls.push({ machine: id, kind: last.kind, event: last.event, from: last.from, to: last.to, flight: last.flight || null, method: last.kind === 'push' || last.kind === 'timeout' ? senders[0] ?? null : null });
+  }
+  const lines = [`// sm prove: \`${promise}\` breaks in this order. Make each owner as the app does, hold each awaited answer until`, '// its line comes, and the last line shows the break in the code itself.'];
+  const made = new Set();
+  for (const c of calls) {
+    const m = byId.get(c.machine);
+    const owner = m?.facts.owner;
+    const v = varOf(c.machine);
+    if (!made.has(c.machine)) {
+      made.add(c.machine);
+      if (owner?.kind === 'class') lines.push(`const ${v} = new ${owner.name}(/* as the app makes it */);`);
+      else if (owner?.kind === 'function') lines.push(`// ${c.machine} lives in ${owner.name}(): render it, and trigger its handlers below`);
+    }
+    const move = `\`${c.event}\` in \`${c.from}\` → \`${c.to}\``;
+    if (c.kind === 'push' || c.kind === 'timeout') {
+      const call = c.method == null ? `/* send \`${c.event}\`: no method of the owner sends it */`
+        : owner?.kind === 'class' ? `${v}.${c.method}();` : owner?.kind === 'function' ? `/* trigger ${c.method}() */` : `${c.method}();`;
+      lines.push(`${call.padEnd(40)} // ${move}`);
+    } else lines.push(`/* release the held ${c.flight ?? ''} answer \`${c.event}\` */`.padEnd(40) + ` // ${c.kind === 'stale' ? `lands in \`${c.from}\`, which it does not belong to` : c.kind}`);
+  }
+  return { calls, script: lines.join('\n') };
+}
+
 // A verdict depends only on the model's text, its configuration and the checker: it is kept under their hash in
 // .state/cache/models, so an edit that leaves the model as it was answers at once (a system took 8 s to check).
 const CHECKER = (() => { try { return JSON.parse(readFileSync(join(dirname(createRequire(import.meta.url).resolve('everystate')), '..', 'package.json'), 'utf8')).version; } catch { return '?'; } })();
@@ -253,7 +294,7 @@ export function checkModel(dir, name, members, links, promises, bound) {
     if (r.distinct != null) distinct = Math.max(distinct ?? 0, r.distinct);
     const base = { name: ch.name, kind: ch.kind, why: ch.why };
     if (r.status === 'ok') return { ...base, status: 'kept' };
-    if (r.status === 'invariant' || r.status === 'liveness') return { ...base, status: 'broken', story: storyOf(r.trace, fields, r.status === 'liveness') };
+    if (r.status === 'invariant' || r.status === 'liveness') return { ...base, status: 'broken', story: storyOf(r.trace, fields, r.status === 'liveness'), reproduce: reproduction(r.trace, fields, members, ch.name) };
     // a parse error names a line of a generated file: for a hand-written expression, say what it means
     const raw = String(r.message ?? r.status ?? 'no result');
     const message = ch.own && /line \d+, col \d+ of module/.test(raw) ? `the expression \`${promises.find(p => p.name === ch.name)?.expr}\` does not read as TLA+ (${raw.replace(/ at line \d+, col \d+ of module \S+/, '')})` : raw;

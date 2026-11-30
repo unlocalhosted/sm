@@ -24,7 +24,8 @@ import { checkModel } from './model.mjs';
  * one level deep: `stop()` calling `#settle()` that does `#run++` bumps; `await read(); this.#landed()` answers with what
  * `#landed` sends. `answers` is null when the code cannot be read: the model then takes every non-cancel event out of a
  * flight state as its answer.
- * @param {string} root @param {Canonical} c @param {string | null} code @returns {Promise<{ bumps: string[], answers: string[] | null }>}
+ * `senders` says, per event, the owner's methods whose own code sends it: how a counterexample is replayed (spec 19.4).
+ * @param {string} root @param {Canonical} c @param {string | null} code @returns {Promise<{ bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string } }>}
  */
 export async function factsOf(root, c, code) {
   if (!code || !existsSync(join(root, code))) return { bumps: [], answers: null };
@@ -142,7 +143,12 @@ export async function factsOf(root, c, code) {
     });
   }
   const bumps = [...sentWithBump].filter(([, b]) => b).map(([e]) => e);
-  return { bumps: bumps.sort(cmp), answers: unreadable ? null : [...answers].sort(cmp) };
+  /** @type {Record<string, string[]>} */
+  const senders = {};
+  for (const [name, f] of facts) for (const e of f.sends) (senders[e] ??= []).push(name);
+  // a method a caller can reach (public, not `#`) first, then by name
+  for (const e of Object.keys(senders)) senders[e].sort((a, b) => Number(a.startsWith('#')) - Number(b.startsWith('#')) || cmp(a, b));
+  return { bumps: bumps.sort(cmp), answers: unreadable ? null : [...answers].sort(cmp), senders, owner: { kind: owner.kind, name: owner.name } };
 }
 
 /** The string values an event argument can have: a literal, or either side of `a ? 'x' : 'y'` / `a || 'x'`. @param {Node | null} n @returns {string[]} */
