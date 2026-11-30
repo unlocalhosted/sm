@@ -451,6 +451,17 @@ nothing.
   PatternPage's states (its draft has no edge into them). Boolean machines (drags, dialogs) are not driven yet.
 - **Media hooks:** the report's cards: copied, failed and idle side by side, and the finding above them (local only:
   crafting-ui is private).
+- **Booleans, the same day ("yes"):** `reach` learned the flag form (a step is the flags that change), handlers that
+  reach a write through calls, and handler objects spread on an element; `instrument` learned to record a sidecar-bound
+  machine's writes, so the driver reads the state a component is really in. That showed the drafted paths were often
+  impossible (a write with no guard is drafted from every state: closing a dialog never opened), so the driver stopped
+  following them and explores instead: from each state the app reaches, every action the table knows, keeping the first
+  real way into each state. On crafting-ui: 24 machines, 105 drafted states; 58 reached (each confirmed by the
+  recorded writes, photographed and judged; 42 of them with something plumber says), 8 passed through but not held (an
+  exit animation, a frame), 39 not reached, many of them combinations the widened drafts invented (pressed with no
+  hover, a dialog closing that never opened). The open dialog has 19 findings against 14 closed. Open: a state an
+  animation ends cannot be held yet; a handler passed to a child component is not followed; a state that needs another
+  machine's state first (a toast to hover) is not reached.
 
 ## Directions, triaged (2026-11-30)
 
