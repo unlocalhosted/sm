@@ -40,7 +40,7 @@ export async function lintFindings(file, parsed, group) {
   // the owner's token: the one its tables name (a table that names none shares it, spec 14.1)
   const token = group.map(m => /** @type {import('./machine.mjs').Table} */ (m.table).token).find(Boolean) ?? '';
   const { shadowedIdentifiers } = await import('./scope.mjs');
-  const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, new Set([...owner.lets, ...owner.methods.keys()]));
+  const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   /** @type {Ctx} */
   const ctx = {
     file, lines: parsed.lines, owner, isClass: owner.kind === 'class', isTs: /\.(ts|tsx|mts|cts)$/.test(file), machines: group, machine: group.length === 1 ? group[0].id : null,
@@ -91,12 +91,40 @@ export function rebinds(ctx, node, parents) {
   return false;
 }
 
-/** The owner field a target expression names, or null. A shadowed identifier is another variable (spec 14.2). @param {{ isClass: boolean, owner: Owner, shadowed: Set<Node> }} ctx @param {Node} target */
+/** The owner field a target expression names, or null. A shadowed identifier is another variable (spec 14.2). A ref is read as `r.current` (18.1). @param {{ isClass: boolean, owner: Owner, shadowed: Set<Node> }} ctx @param {Node} target */
 export function fieldOf(ctx, target) {
   const n = unwrap(target);
   if (ctx.isClass) return thisMember(n);
   if (n?.type === 'Identifier' && ctx.owner.lets.has(n.name) && !ctx.shadowed.has(n)) return n.name;
-  return null;
+  return refOf(ctx, n);
+}
+
+/** The ref `r.current` names, or null (spec 18.1). @param {{ owner: Owner, shadowed: Set<Node> }} ctx @param {Node | null | undefined} node */
+export function refOf(ctx, node) {
+  const n = unwrap(node);
+  if (n?.type !== 'MemberExpression' || n.computed || keyName(n.property) !== 'current') return null;
+  const o = unwrap(n.object);
+  return o?.type === 'Identifier' && ctx.owner.react?.refs.has(o.name) && !ctx.shadowed.has(o) ? o.name : null;
+}
+
+/**
+ * A call of a React setter (`setX(v)`, spec 18.1): the state field it writes and the value written (an updater's
+ * returned expression; null when the syntax does not say). Null when the call is no setter call.
+ * @param {{ owner: Owner, shadowed: Set<Node> }} ctx @param {Node} node @returns {{ field: string, value: Node | null } | null}
+ */
+export function setterCall(ctx, node) {
+  if (node.type !== 'CallExpression' || node.arguments.length !== 1) return null;
+  const c = unwrap(node.callee);
+  const field = c?.type === 'Identifier' && !ctx.shadowed.has(c) ? ctx.owner.react?.setters.get(c.name) : undefined;
+  if (!field) return null;
+  const arg = unwrap(node.arguments[0]);
+  if (arg && isFunction(arg)) return { field, value: arg.body?.type === 'BlockStatement' ? null : unwrap(arg.body) };
+  return { field, value: arg ?? null };
+}
+
+/** The names an owner's fields are reached by, for shadowing (14.2, 18.1): its `let`s, refs, setters and named functions. @param {Owner} owner */
+export function ownerNames(owner) {
+  return new Set([...owner.lets, ...owner.methods.keys(), ...(owner.react?.refs.keys() ?? []), ...(owner.react?.setters.keys() ?? [])]);
 }
 
 /** The written field of an assignment or update, or null. @param {{ isClass: boolean, owner: Owner, shadowed: Set<Node> }} ctx @param {Node} node */

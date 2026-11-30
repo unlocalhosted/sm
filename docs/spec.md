@@ -1989,3 +1989,106 @@ scripts/test-remote.sh …` sends sm with the run, records every browser test an
 
 **Limits**: only in-file machines with a send are recorded, so the engine's sidecars (13) and the session's own
 machines are not yet. A run checks the steps it took: a link or answer the run never reached is not tested by it.
+
+## 18. React state (2026-11-30)
+
+Owner's words: "lets test sm on crafting ui", then "React first". On crafting-ui (a React app, 628 files) sm read every
+file and reported nothing: its state is `useState` (439 calls) and refs, and sm read only class fields and `let`s
+(journey 14). This section makes React state a field like any other, so everything that reads fields works on it: the
+implicit-machine check (3.10), sidecars and their write-site checking (13), `list`/`show`/`paths`/`gaps`, the graph
+checks and `prove`. React code is not asked to change: React state is bound with a sidecar, never with `#send`.
+
+### 18.1 React owners and their fields
+
+A **React owner** is a function owner (14.2) whose body holds, as direct statements, a hook declaration:
+
+- **state**: `const [x, setX] = useState(init)` (or `React.useState`, `let`, a TypeScript type argument). The field is
+  `x`; its **setter** is `setX`; its initializer is `init`, or the returned expression of a lazy initializer
+  (`useState(() => 'idle')`). A declaration with no setter (`const [x] = …`) is a field nothing writes.
+- **ref**: `const r = useRef(init)` (or `React.useRef`). The field is `r`, read and written as `r.current`; its
+  initializer is `init`. A ref whose initializer is not a literal (`useRef<HTMLDivElement>(null)` is a literal `null`,
+  so it counts; `useRef(new Map())` does not) is not a field.
+
+The owner's other `let`s stay fields as 14.2 says. Top-level functions are owners whatever their name (a component, a
+custom hook); a component wrapped in `memo(…)`/`forwardRef(…)` is found through the call. Shadowing is 14.2's, over the
+field names, the setter names and the ref names.
+
+**Reads and writes of a React field**:
+
+| | state `x` | ref `r` |
+|---|---|---|
+| read | the identifier `x` | `r.current` |
+| write | a call `setX(v)` with one argument: `v` is the written value. `setX(prev => v)` (an updater) writes the value the arrow returns when it is an expression, else unknown | `r.current = v` |
+| test, comparison | as 13.4 on the read | as 13.4 on the read |
+
+A setter passed along (`onChange={setX}`, `useCallback(setX)`) is a write of an unknown value where it is passed: the
+oracle does not follow it.
+
+### 18.2 What reads see: the render's value
+
+A state variable holds the value of the render that made the function reading it. After an `await`, and inside a
+callback that runs later (`setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, `.then`, `.catch`,
+`.finally`), a read of `x` is that render's value, not the current one. A ref has no such limit: `r.current` is always
+current. So for state fields:
+
+- 13.4's walk resets K at an await as before, and a test on `x` after an await **does not** narrow it again. The same
+  holds for the whole body of a deferred callback.
+- **`sm/stale-read`** (error), on React owners whether or not a table binds the field: a test or comparison of a state
+  variable after an `await` in the same function, or inside a deferred callback. Message:
+  `` `<x>` here is the value from the render that started this <work / callback>, not the current one: it cannot see a change made since. ``
+  Fix: `` Keep the value in a ref as well (`<x>Ref.current`) and read that, or decide in an updater: `set<X>(prev => …)`. ``
+  Key detail `<x>`. A read that only passes the value on (an argument, a returned value) is not reported: it is often
+  meant.
+
+### 18.3 Implicit machines in React owners
+
+3.10 runs on every React owner, with the React fields as candidates (its plain `let`s too, as for any function owner).
+Writes, comparisons and tests are 18.1's. Shapes, unchanged: **phase**, **numbered phase**, **flags**, **latch**. The
+message names the field as `` `<Component>().<x>` ``; the fix names the sidecar and `sm draft`:
+`` Run `sm draft <file>` to write the table these writes make, then decide what it leaves open; or declare it in `.state/machines/<kebab id>.json` with `binding.function: "<Component>"` and `binding.field: "<x>"`. The code need not change. ``
+A component's machine is often written once per copy of a pattern (the copy button's `idle | copied | failed` ten
+times in crafting-ui); each copy is its own owner and its own finding.
+
+### 18.4 Sidecars for React state
+
+`binding.function` names the component; `binding.field` the state variable or the ref; `binding.flags` several
+booleans. 13.4 and 13.5 run with 18.1's reads and writes and 18.2's rule for what a read after an await knows.
+`binding.token` may name a ref (`r`, read as `r.current`). In-file tables are not offered for React owners: a
+`/** @machine */` naming a React field is `sm/machine-binding-shape`: `` React state is bound from a sidecar; `<x>` is `useState` state. ``
+
+### 18.5 `sm draft`: a table written from the code
+
+`sm draft <file…> [--write]` writes, for each implicit machine found in the files (3.10, 18.3), the sidecar the code
+already implies. Nothing is guessed that the syntax does not say, and nothing is left out that it does: what the code
+cannot say is listed as `open`, for a person or agent to decide.
+
+- **id**: the kebab-cased owner and field (`copy-chip-state`); a second use of an id in the repo gets `-2`, `-3`.
+- **binding**: file, `owner: "module"`, `function`, and `field` (phase) or `flags` (booleans).
+- **states**: every value written or compared (phase), or every combination the writes make (flags; the
+  initializers' combination and each write group's, with flags it does not write kept as they were).
+- **initial**: the initializer's value.
+- **transitions**: each write whose source 13.4 knows is an edge from each source state to the target. An event is named
+  after the function that writes (`copy`; an arrow passed to `setTimeout` is `<enclosing>Timeout`; an inline handler is
+  the JSX attribute without `on`, `pointerDown`); when one source has two writes from one function to different targets,
+  the event takes the target too (`copyFailed`). A write whose source is unknown is an edge from **every** state but its
+  target: what the code allows, so the graph checks can judge it. Each such edge is listed in `open`.
+- **open** (stdout only, not in the sidecar): the unknown-source edges; the states with no way out; the cancel events
+  the table does not name (always: which events end each state is intent, not syntax); flights (an await between writes
+  is named, with no decision).
+
+Without `--write` the sidecars are printed: `{ command: "draft", drafts: [{ id, file, sidecar, table, open }], schema:
+1 }`. With it they are written to `.state/machines/<id>.json` (an existing file is never overwritten: it is listed in
+`skipped`). A drafted table describes what the code does; `check` on it finds the code clean on day one. What it buys is
+the graph checks on that table, and every later change checked against it.
+
+### 18.6 Tests (added to section 9)
+
+`test/react.test.mjs`, fixtures under `test/fixtures/react/`, each cut from crafting-ui at `e3a0fc9` or constructed:
+
+| what | fixture |
+|---|---|
+| owners: a component, a custom hook, `memo(…)`; state, lazy init, `React.useState`, refs, a non-literal ref; shadowing | `react/owners/` |
+| implicit: the copy chip (phase), a drag with two booleans (flags), a submit latch; an effect's "still mounted" flag and a one-render boolean are not | `react/implicit/` |
+| sidecar: the copy chip bound and clean; a setter with a state the table lacks (`write-state`); a guarded write that skips an edge (`write-transition`); an updater | `react/sidecar/` |
+| stale reads: after an await, in a timer, in a `.then`; a ref read there is clean; an argument is not reported | `react/stale/` |
+| draft: the copy chip's table; `--write` writes it, a second run skips it; `check` after it is clean but for advice | `react/draft/` |

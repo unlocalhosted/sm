@@ -7,8 +7,8 @@
 // Every shape is a finding at the field's declaration (or its first write), one per owner and shape.
 import { finding, listed, kebab, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, keyName, isStringLiteral, topLevelClass } from './parse.mjs';
-import { findOwner } from './machine.mjs';
-import { fieldOf, rebinds } from './lint.mjs';
+import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
+import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
@@ -29,27 +29,30 @@ export function implicitFindings(file, parsed, machines, mode) {
     if (cls) out.push(...ownerImplicit(file, parsed, machines, mode, cls.name));
   }
   out.push(...ownerImplicit(file, parsed, machines, mode, 'module'));
+  // React owners (spec 18.3): every top-level function whose body declares state or a ref
+  for (const [name, fn] of topLevelFunctions(parsed.program)) if (reactFields(fn)) out.push(...ownerImplicit(file, parsed, machines, mode, 'module', name));
   return out;
 }
 
-/** The fields any machine of this owner binds: its phase, its token, its flags. @param {Machine[]} machines @param {string} owner */
-function boundFields(machines, owner) {
+/** The fields any machine of this owner binds: its phase, its token, its flags. @param {Machine[]} machines @param {string} owner @param {string | null} fn */
+function boundFields(machines, owner, fn) {
   const set = new Set();
   for (const m of machines) {
     const t = m.table;
-    if (!t || t.owner !== owner) continue;
+    if (!t || t.owner !== owner || (t.function ?? null) !== fn) continue;
     for (const f of [t.field, t.token, ...t.flags]) if (f) set.add(f);
   }
   return set;
 }
 
-/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode @param {string} name */
-function ownerImplicit(file, parsed, machines, mode, name) {
-  const owner = findOwner(parsed.program, name);
+/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode @param {string} name @param {string | null} [fn] a React owner (18.3) */
+function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
+  const owner = findOwner(parsed.program, name, fn);
   if (!owner) return [];
   const isClass = owner.kind === 'class';
-  const bound = boundFields(machines, name);
-  const shadowed = isClass ? new Set() : shadowedIdentifiers(owner.node, owner.lets);
+  const isFn = owner.kind === 'function';
+  const bound = boundFields(machines, name, fn);
+  const shadowed = isClass ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass, owner, shadowed };
   const members = isClass ? owner.node.body.body : [];
   /** @type {Map<string, Field>} */
@@ -65,6 +68,13 @@ function ownerImplicit(file, parsed, machines, mode, name) {
       const k = keyName(m.key, m.computed);
       if (k) { const f = get(k); f.decl = m; f.init = m.value ? unwrap(m.value) : null; }
     }
+  } else if (isFn) {
+    // a function owner's `let`s, state and refs (14.2, 18.1); state starts as useState's argument, a ref as useRef's
+    for (const [k, d] of owner.fields) {
+      const f = get(k); f.decl = d;
+      const st = owner.react?.state.get(k), rf = owner.react?.refs.get(k);
+      f.init = st ? st.init : rf ? rf.init : d.init ? unwrap(d.init) : null;
+    }
   } else {
     for (const stmt of parsed.program.body) {
       const s = stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt;
@@ -76,11 +86,14 @@ function ownerImplicit(file, parsed, machines, mode, name) {
   const where = (parents) => {
     let fn = null;
     for (let i = parents.length - 1; i >= 0; i--) if (isFunction(parents[i])) { fn = parents[i]; break; }
-    const site = isClass ? parents.find(p => members.includes(p)) : parents.find(p => parsed.program.body.includes(p));
+    const body = isFn && owner.node.body?.type === 'BlockStatement' ? owner.node.body.body : null;
+    const site = isClass ? parents.find(p => members.includes(p)) : body ? parents.find(p => body.includes(p)) : parents.find(p => parsed.program.body.includes(p));
     return { fn, site: site ?? owner.node };
   };
   // Setters: a method (module: a top-level function) whose first parameter is assigned to a field; a call of it with a
   // literal is a write of that literal (Blueprint's `#set('off')`).
+  /** @type {Set<string>[]} */
+  const coTests = [];
   /** @type {Map<string, string>} setter name → field */
   const setters = new Map();
   for (const [mName, mNode] of owner.methods) {
@@ -98,7 +111,12 @@ function ownerImplicit(file, parsed, machines, mode, name) {
   }
   walk(owner.node, (node, parents) => {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
-    if (node.type === 'CallExpression' && node.arguments.length >= 1) {
+    // a React setter call writes its state (18.1); an updater writes what it returns
+    const sc = isFn ? setterCall(ctx, node) : null;
+    if (sc && fields.has(sc.field)) {
+      const w = where(parents);
+      get(sc.field).writes.push({ node, value: sc.value ?? node, site: w.site, fn: w.fn, parents: [...parents] });
+    } else if (node.type === 'CallExpression' && node.arguments.length >= 1) {
       const callee = unwrap(node.callee);
       const called = isClass ? (callee?.type === 'MemberExpression' && unwrap(callee.object)?.type === 'ThisExpression' ? keyName(callee.property) : null)
         : callee?.type === 'Identifier' && !shadowed.has(callee) ? callee.name : null;
@@ -128,6 +146,12 @@ function ownerImplicit(file, parsed, machines, mode, name) {
       const f = fieldOf(ctx, node.discriminant);
       if (f && fields.has(f)) for (const c of node.cases) { const t = c.test && unwrap(c.test); if (isStringLiteral(t)) get(f).compared.add(t.value); }
     }
+    // the fields one condition reads together (18.3: React booleans are one machine when read or written together)
+    if (isFn && (node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement')) {
+      const read = new Set();
+      walk(node.test, (n) => { if (isFunction(n)) return false; const f = fieldOf(ctx, n); if (f && fields.has(f)) read.add(f); });
+      if (read.size >= 2) coTests.push(read);
+    }
     // A field read as a condition steers.
     const tests = node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement' || node.type === 'DoWhileStatement'
       ? [node.test] : node.type === 'LogicalExpression' ? [node.left, node.right] : node.type === 'UnaryExpression' && node.operator === '!' ? [node.argument] : [];
@@ -138,11 +162,11 @@ function ownerImplicit(file, parsed, machines, mode, name) {
   });
 
   const out = [];
-  const fix = fixFor(mode, name, isClass);
+  const fix = isFn && owner.react ? reactFix(file, owner.name) : fixFor(mode, name, isClass);
   const at = (/** @type {Field} */ f) => f.decl ?? f.writes[0]?.node ?? owner.node;
-  const label = isClass ? name : 'module';
-  const ref = (/** @type {string} */ f) => (isClass ? `${name}.${f}` : f);
-  const beside = machines.filter(m => m.table?.owner === name).map(m => m.id).sort(cmp);
+  const label = isClass ? name : isFn ? owner.name : 'module';
+  const ref = (/** @type {string} */ f) => (isClass ? `${name}.${f}` : isFn ? `${owner.name}().${f}` : f);
+  const beside = machines.filter(m => m.table?.owner === name && (m.table?.function ?? null) === fn).map(m => m.id).sort(cmp);
   const besideText = beside.length ? ` beside its machine${beside.length > 1 ? 's' : ''} ${listed(beside)}` : '';
   const report = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {string} */ message) =>
     finding({ rule: 'sm/implicit-machine', file, lines: parsed.lines, node, machine: null, scope: label, detail, message, fix });
@@ -190,13 +214,14 @@ function ownerImplicit(file, parsed, machines, mode, name) {
     return lits.length >= 2 && values.size === 2 && f.tested > 0;
   });
 
+  if (isFn) { out.push(...reactFlags(booleans, coTests, at, ref, owner.label, besideText, report)); return out; }
   // latch: true before an await, false after it, in one function (or a then/finally callback inside it).
   const latches = booleans.filter(f => latchOf(f));
   if (booleans.length >= 2) {
     const sites = new Set(booleans.flatMap(f => f.writes.map(w => w.site)));
     const names = booleans.map(f => f.name);
     out.push(report(at(booleans[0]), `flags:${names.join(',')}`,
-      `\`${label}\` steers on ${booleans.length} booleans (${listed(names.map(ref))}) set from ${sites.size} places${besideText}; together they are a machine without a table.` +
+      `\`${isFn ? owner.label : label}\` steers on ${booleans.length} booleans (${listed(names.map(ref))}) set from ${sites.size} places${besideText}; together they are a machine without a table.` +
       (latches.length ? ` ${listed(latches.map(f => ref(f.name)))} ${latches.length > 1 ? 'are' : 'is'} held across an await with no token.` : '')));
   } else if (latches.length === 1) {
     const f = latches[0];
@@ -204,6 +229,59 @@ function ownerImplicit(file, parsed, machines, mode, name) {
       `\`${ref(f.name)}\` is set true before an await and false after it${besideText}: an in-flight state with no table and no token, so a second call or a close while it waits is decided by accident.`));
   }
   return out;
+}
+
+/**
+ * A React owner's booleans (spec 18.3), grouped: two are one machine when one function writes both or one condition reads
+ * both. A component keeps unrelated toggles side by side (a player's `playing` and its `sound`); grouping all of them
+ * would name a machine that does not exist. Each group of two or more is a flags finding; a boolean alone is a latch
+ * when it is held across an await and its release is not guarded by a token comparison.
+ * @param {Field[]} booleans @param {Set<string>[]} coTests @param {(f: Field) => Node} at @param {(f: string) => string} ref
+ * @param {string} label @param {string} besideText @param {(n: Node, d: string, m: string) => any} report
+ */
+function reactFlags(booleans, coTests, at, ref, label, besideText, report) {
+  const names = booleans.map(f => f.name);
+  /** @type {Map<string, string>} */
+  const up = new Map(names.map(n => [n, n]));
+  const find = (/** @type {string} */ n) => { while (up.get(n) !== n) n = /** @type {string} */ (up.get(n)); return n; };
+  const union = (/** @type {string} */ a, /** @type {string} */ b) => { const ra = find(a), rb = find(b); if (ra !== rb) up.set(cmp(ra, rb) < 0 ? rb : ra, cmp(ra, rb) < 0 ? ra : rb); };
+  /** @type {Map<Node, string[]>} */
+  const byFn = new Map();
+  for (const f of booleans) for (const w of f.writes) if (w.fn) byFn.set(w.fn, [...(byFn.get(w.fn) ?? []), f.name]);
+  for (const group of byFn.values()) for (const n of group) union(group[0], n);
+  for (const read of coTests) { const r = [...read].filter(n => up.has(n)); for (const n of r) union(r[0], n); }
+  /** @type {Map<string, Field[]>} */
+  const groups = new Map();
+  for (const f of booleans) groups.set(find(f.name), [...(groups.get(find(f.name)) ?? []), f]);
+  const out = [];
+  for (const group of [...groups.values()].sort((a, b) => cmp(a[0].name, b[0].name))) {
+    const latches = group.filter(f => latchOf(f) && !tokenGuarded(f));
+    if (group.length >= 2) {
+      // a component's places are the functions that write (handlers, effects, callbacks), not its body's statements
+      const sites = new Set(group.flatMap(f => f.writes.map(w => w.fn ?? w.site)));
+      const gnames = group.map(f => f.name);
+      out.push(report(at(group[0]), `flags:${gnames.join(',')}`,
+        `\`${label}\` steers on ${group.length} booleans (${listed(gnames.map(ref))}) set from ${sites.size} place${sites.size === 1 ? '' : 's'}${besideText}; together they are a machine without a table.` +
+        (latches.length ? ` ${listed(latches.map(f => ref(f.name)))} ${latches.length > 1 ? 'are' : 'is'} held across an await with no token.` : '')));
+    } else if (latches.length === 1) {
+      const f = latches[0];
+      out.push(report(at(f), `latch:${f.name}`,
+        `\`${ref(f.name)}\` is set true before an await and false after it${besideText}: an in-flight state with no table and no token, so a second call or a close while it waits is decided by accident.`));
+    }
+  }
+  return out;
+}
+
+/**
+ * True when the latch's releases after the await (its writes of `false` inside the function that set it `true`) all sit
+ * under an `if` that compares: a token check (`if (run.current === me) setPlaying(false)`). A release elsewhere (a
+ * cancel button) is not the answer landing and does not count.
+ * @param {Field} f
+ */
+function tokenGuarded(f) {
+  const trues = f.writes.filter(w => w.value?.type === 'Literal' && w.value.value === true && w.fn);
+  const releases = f.writes.filter(w => w.value?.type === 'Literal' && w.value.value === false && trues.some(t => w.parents.includes(/** @type {Node} */ (t.fn)) && w.node.start > t.node.start));
+  return releases.length > 0 && releases.every(w => w.parents.some(p => p.type === 'IfStatement' && unwrap(p.test)?.type === 'BinaryExpression' && ['===', '!=='].includes(unwrap(p.test).operator)));
 }
 
 /**
@@ -321,6 +399,11 @@ function latchOf(f) {
     }
   }
   return false;
+}
+
+/** The way out for a React owner (spec 18.3): a drafted sidecar, the code unchanged. @param {string} file @param {string} fn */
+function reactFix(file, fn) {
+  return `Run \`sm draft ${file}\` to write the table these writes make, then decide what it leaves open; or declare it in \`.state/machines/${kebab(fn)}.json\` with \`binding.function: "${fn}"\` and the field in \`binding.field\` (\`binding.flags\` for booleans). The code need not change.`;
 }
 
 /** The way out, by mode (spec 13.6): an in-file table with `#send`, or a sidecar with no code change. @param {string} mode @param {string} owner @param {boolean} isClass */

@@ -51,7 +51,10 @@ const MEANING = {
  * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null, initial: string, cancel: string[],
  *   states: { name: string, final: boolean, flight: string | null, ignores: string[], is: Record<string, boolean | null | 'set'> | null, on: { event: string, to: string }[] }[],
  *   flights: { name: string, ifLeft: string, timeout: string | null, checksPhase: boolean }[], promises: { name: string, kind: string, refs: string[], expr: string | null, why: string | null }[] }} Canonical
- * @typedef {{ kind: 'class' | 'module' | 'function', name: string, label: string, node: Node, fields: Map<string, Node>, methods: Map<string, Node>, lets: Set<string>, hasAsync: boolean }} Owner
+ * @typedef {{ kind: 'class' | 'module' | 'function', name: string, label: string, node: Node, fields: Map<string, Node>, methods: Map<string, Node>, lets: Set<string>, hasAsync: boolean, react?: React | null }} Owner
+ * @typedef {{ state: Map<string, { decl: Node, init: Node | null, setter: string | null }>, setters: Map<string, string>, refs: Map<string, { decl: Node, init: Node | null }> }} React
+ * A React owner's fields (spec 18.1): state variables (read as `x`, written through their setter) and refs (read and
+ * written as `r.current`).
  */
 
 /**
@@ -697,20 +700,84 @@ function namedFunctions(root, skip) {
   return methods;
 }
 
-/** The top-level function statement named `name`, or null (spec 14.2). @param {Node} program @param {string} name */
-function topLevelFunction(program, name) {
+/** A function, or a function wrapped in `memo(…)`/`forwardRef(…)` (spec 18.1). @param {Node | null | undefined} node @returns {Node | null} */
+function functionIn(node) {
+  const n = unwrap(node);
+  if (!n) return null;
+  if (isFunction(n)) return n;
+  if (n.type === 'CallExpression') {
+    const c = unwrap(n.callee);
+    const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
+    if ((name === 'memo' || name === 'forwardRef') && n.arguments.length) return functionIn(n.arguments[0]);
+  }
+  return null;
+}
+
+/** Every top-level function statement, by name, in source order (spec 14.2, 18.1). @param {Node} program @returns {[string, Node][]} */
+export function topLevelFunctions(program) {
+  /** @type {[string, Node][]} */
+  const out = [];
   for (const stmt of program.body) {
     const s = stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration' ? stmt.declaration : stmt;
     if (!s) continue;
-    if (s.type === 'FunctionDeclaration' && s.id?.name === name) return s;
+    if (s.type === 'FunctionDeclaration' && s.id?.name) out.push([s.id.name, s]);
     if (s.type === 'VariableDeclaration') {
       for (const d of s.declarations) {
-        const init = d.init && unwrap(d.init);
-        if (d.id?.type === 'Identifier' && d.id.name === name && init && isFunction(init)) return init;
+        const fn = functionIn(d.init);
+        if (d.id?.type === 'Identifier' && fn) out.push([d.id.name, fn]);
       }
     }
   }
-  return null;
+  return out;
+}
+
+/** The top-level function statement named `name`, or null (spec 14.2). @param {Node} program @param {string} name */
+function topLevelFunction(program, name) {
+  return topLevelFunctions(program).find(([n]) => n === name)?.[1] ?? null;
+}
+
+/** The hook a call makes, `useState`/`useRef` (or `React.useState`), or null. @param {Node | null | undefined} node */
+function hookOf(node) {
+  const n = unwrap(node);
+  if (n?.type !== 'CallExpression') return null;
+  const c = unwrap(n.callee);
+  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed && unwrap(c.object)?.type === 'Identifier' && unwrap(c.object).name === 'React' ? c.property?.name : null;
+  return name === 'useState' || name === 'useRef' ? name : null;
+}
+
+/** A literal a ref may hold as state: a string, number, boolean or null (spec 18.1). @param {Node | null | undefined} node */
+function literalValue(node) {
+  const n = unwrap(node);
+  return !n || (n.type === 'Literal' && !(n.value instanceof RegExp) && typeof n.value !== 'bigint') || (n.type === 'Identifier' && n.name === 'undefined');
+}
+
+/**
+ * The React fields of a function owner's own body (spec 18.1): `const [x, setX] = useState(init)` and `const r =
+ * useRef(literal)`. `init` is the value the field starts with (a lazy initializer's returned expression).
+ * @param {Node} fn @returns {import('./machine.mjs').React | null}
+ */
+export function reactFields(fn) {
+  const body = fn.body?.type === 'BlockStatement' ? fn.body.body : [];
+  /** @type {import('./machine.mjs').React} */
+  const r = { state: new Map(), setters: new Map(), refs: new Map() };
+  for (const s of body) {
+    if (s.type !== 'VariableDeclaration') continue;
+    for (const d of s.declarations) {
+      const hook = hookOf(d.init);
+      if (!hook) continue;
+      const arg = unwrap(d.init).arguments[0] ?? null;
+      if (hook === 'useState' && d.id?.type === 'ArrayPattern') {
+        const [x, set] = d.id.elements;
+        if (x?.type !== 'Identifier') continue;
+        const a = unwrap(arg);
+        const init = a && isFunction(a) && a.body?.type !== 'BlockStatement' ? unwrap(a.body) : a;
+        r.state.set(x.name, { decl: d, init: init ?? null, setter: set?.type === 'Identifier' ? set.name : null });
+        if (set?.type === 'Identifier') r.setters.set(set.name, x.name);
+      }
+      if (hook === 'useRef' && d.id?.type === 'Identifier' && literalValue(arg)) r.refs.set(d.id.name, { decl: d, init: arg ? unwrap(arg) : null });
+    }
+  }
+  return r.state.size || r.refs.size ? r : null;
 }
 
 /** @param {Node} program @param {string} name @param {string | null} [fn] a top-level function of the module (spec 14.2) @returns {Owner | null} */
@@ -725,7 +792,13 @@ export function findOwner(program, name, fn = null) {
       if (s.type !== 'VariableDeclaration' || (s.kind !== 'let' && s.kind !== 'var')) continue;
       for (const d of s.declarations) if (d.id?.type === 'Identifier') fields.set(d.id.name, d);
     }
-    return { kind: 'function', name: fn, label: `${fn}()`, node, fields, methods: namedFunctions(node, []), lets: new Set(fields.keys()), hasAsync: hasAsync(node) };
+    const react = reactFields(node);
+    const lets = new Set(fields.keys());
+    if (react) {
+      for (const [x, st] of react.state) { fields.set(x, st.decl); lets.add(x); }
+      for (const [x, ref] of react.refs) fields.set(x, ref.decl);
+    }
+    return { kind: 'function', name: fn, label: `${fn}()`, node, fields, methods: namedFunctions(node, []), lets, hasAsync: hasAsync(node), react };
   }
   if (name === 'module') {
     /** @type {Map<string, Node>} */
