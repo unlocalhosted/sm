@@ -6,7 +6,7 @@
 // timer it sits in. A step the code does not tie to an element (an effect, an answer from elsewhere) says so: the driver
 // cannot do it, and the state it leads to is listed as not reached, never guessed.
 import { parse, walk, unwrap, isFunction, keyName, isStringLiteral } from './parse.mjs';
-import { findOwner } from './machine.mjs';
+import { findOwner, topLevelFunctions } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 import { paths } from './graph.mjs';
@@ -15,11 +15,122 @@ import { lineTable, position } from './parse.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {{ file: string, line: number, column: number }} Place */
-/** @typedef {{ attribute: string, element: Place, tag: string }} Trigger */
+/** @typedef {{ attribute: string, element: Place, tag: string, needs?: Need[], via?: string }} Trigger */
+/** @typedef {{ test: string, when: boolean, reads: string[] }} Need */
+/** @typedef {(file: string) => string | null} Read */
 /** @typedef {{ field: string, targets: string[], handler: string | null, triggers: Trigger[], wait: { await: string, outcome: 'answer' | 'failure' } | null, timer: number | null, effect: boolean }} Write */
 
 /** @param {string} text @param {Node} node */
 const textOf = (text, node) => text.slice(node.start, node.end);
+
+/**
+ * What an element needs to be on the page: the conditions it is rendered under, from its own place up to the
+ * component (`open && <Dialog>`: `open` true; `a ? <x/> : <y/>`: `a` true for x, false for y; an item of `list.map`:
+ * `list` has items), each with the identifiers it reads.
+ * @param {string} text @param {Node[]} parents from the root down to the element @param {Node} until the component
+ * @returns {Need[]}
+ */
+function needsOf(text, parents, until) {
+  /** @type {Need[]} */
+  const out = [];
+  const reads = (/** @type {Node} */ n) => { const ids = new Set(); walk(n, (x, up) => { if (isFunction(x)) return false; const parent = up[up.length - 1]; if (x.type === 'Identifier' && !(parent?.type === 'MemberExpression' && parent.property === x && !parent.computed)) ids.add(x.name); }); return [...ids].sort(cmp); };
+  for (let i = parents.length - 1; i > 0; i--) {
+    const p = parents[i], parent = parents[i - 1];
+    if (p === until) break;
+    if (parent?.type === 'LogicalExpression' && parent.operator === '&&' && parent.right === p) out.push({ test: textOf(text, parent.left).replace(/\s+/g, ' ').slice(0, 80), when: true, reads: reads(parent.left) });
+    if (parent?.type === 'ConditionalExpression' && (parent.consequent === p || parent.alternate === p)) out.push({ test: textOf(text, parent.test).replace(/\s+/g, ' ').slice(0, 80), when: parent.consequent === p, reads: reads(parent.test) });
+    // an item of `list.map(…)`: the list must have items
+    if (isFunction(p) && parent?.type === 'CallExpression' && parent.arguments[0] === p && keyName(unwrap(parent.callee)?.property) === 'map') {
+      const list = unwrap(parent.callee).object;
+      out.push({ test: `${textOf(text, list).replace(/\s+/g, ' ').slice(0, 60)} has items`, when: true, reads: reads(list) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The handler props a component tag is given, followed into the component (same file, or the file it is imported from)
+ * to the DOM elements that call them (spec 20.1): `<MorphButton onPress={press}>` → `<button onClick={onPress}>` in
+ * MorphButton. Two components deep. Key `<tag>\0<prop>` → the elements' triggers, in the child's file.
+ * @param {string} file @param {any} parsed @param {Node} ownerNode @param {Read} read
+ */
+export async function childHandlers(file, parsed, ownerNode, read) {
+  /** @type {Map<string, Trigger[]>} */
+  const out = new Map();
+  /** @type {Map<string, any>} */
+  const files = new Map([[file, parsed]]);
+  const parseFile = async (/** @type {string} */ f) => {
+    if (files.has(f)) return files.get(f);
+    const t = read(f);
+    const pf = t == null ? null : await parse(f, t);
+    if (pf) { pf.lines = pf.lines ?? lineTable(t); pf.text = t; }
+    files.set(f, pf && !pf.errors?.length ? pf : null);
+    return files.get(f);
+  };
+  parsed.text = parsed.text ?? null;
+  /** Where a component tag is defined: this file, or the relative file it is imported from. @param {any} pf @param {string} f @param {string} tag */
+  const defined = async (pf, f, tag) => {
+    const here = topLevelFunctions(pf.program).find(([n]) => n === tag);
+    if (here) return { pf, f, fn: here[1] };
+    for (const st of pf.program.body) {
+      if (st.type !== 'ImportDeclaration' || !st.source.value.startsWith('.')) continue;
+      const spec = st.specifiers.find((/** @type {any} */ x) => x.local?.name === tag);
+      if (!spec) continue;
+      const base = f.split('/').slice(0, -1).join('/');
+      const parts = [...base.split('/'), ...st.source.value.split('/')].reduce((/** @type {string[]} */ a, x) => (x === '..' ? a.slice(0, -1) : x === '.' || !x ? a : [...a, x]), []);
+      const stem = parts.join('/').replace(/\.(m?[jt]sx?)$/, '');
+      for (const cand of ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts', '/index.jsx', '/index.js'].map((e) => stem + e)) {
+        const cpf = await parseFile(cand);
+        if (!cpf) continue;
+        const name = spec.type === 'ImportDefaultSpecifier' ? null : (spec.imported?.name ?? tag);
+        const fns = topLevelFunctions(cpf.program);
+        const hit = name ? fns.find(([n]) => n === name) : fns[0];
+        if (hit) return { pf: cpf, f: cand, fn: hit[1] };
+      }
+    }
+    return null;
+  };
+  /** The DOM elements in a component that call its prop `prop`. @param {any} pf @param {string} f @param {Node} fn @param {string} prop @param {number} depth @returns {Promise<Trigger[]>} */
+  const callersOf = async (pf, f, fn, prop, depth) => {
+    const p0 = fn.params?.[0];
+    const local = new Set(), viaProps = new Set();
+    if (p0?.type === 'ObjectPattern') for (const pr of p0.properties) { if (pr.type === 'Property' && keyName(pr.key) === prop) { const v = pr.value?.type === 'AssignmentPattern' ? pr.value.left : pr.value; if (v?.type === 'Identifier') local.add(v.name); } }
+    else if (p0?.type === 'Identifier') viaProps.add(p0.name);
+    const isProp = (/** @type {Node} */ e) => { const u = unwrap(e); return (u?.type === 'Identifier' && local.has(u.name)) || (u?.type === 'MemberExpression' && !u.computed && keyName(u.property) === prop && unwrap(u.object)?.type === 'Identifier' && viaProps.has(unwrap(u.object).name)); };
+    /** @type {Trigger[]} */
+    const found = [];
+    const jobs = [];
+    walk(fn, (n, parents) => {
+      if (n.type !== 'JSXAttribute' || n.value?.type !== 'JSXExpressionContainer') return;
+      const opening = parents[parents.length - 1];
+      if (opening?.type !== 'JSXOpeningElement') return;
+      const e = unwrap(n.value.expression);
+      let calls = isProp(e);
+      if (!calls && e && isFunction(e)) walk(e, (c) => { if (c.type === 'CallExpression' && isProp(c.callee)) calls = true; });
+      if (!calls) return;
+      const tag = tagName(opening.name), attr = keyName(n.name) ?? n.name?.name ?? '';
+      if (/^[a-z]/.test(tag)) found.push({ attribute: attr, element: { file: f, ...position(pf.lines, opening.start) }, tag, needs: needsOf(pf.text ?? '', [...parents, opening], fn), via: `${prop} of <${fn.id?.name ?? 'component'}>` });
+      else if (depth < 2) jobs.push([tag, attr]);
+    });
+    for (const [tag, attr] of jobs) { const d = await defined(pf, f, tag); if (d) found.push(...await callersOf(d.pf, d.f, d.fn, attr, depth + 1)); }
+    return found;
+  };
+  const tags = [];
+  walk(ownerNode, (n, parents) => {
+    if (n.type !== 'JSXAttribute' || n.value?.type !== 'JSXExpressionContainer') return;
+    const opening = parents[parents.length - 1];
+    const tag = opening?.type === 'JSXOpeningElement' ? tagName(opening.name) : '';
+    const attr = keyName(n.name) ?? n.name?.name ?? '';
+    if (/^[A-Z]/.test(tag) && /^on[A-Z]/.test(attr)) tags.push([tag, attr]);
+  });
+  for (const [tag, attr] of tags) {
+    const key = `${tag}\0${attr}`;
+    if (out.has(key)) continue;
+    const d = await defined(parsed, file, tag);
+    out.set(key, d ? await callersOf(d.pf, d.f, d.fn, attr, 0) : []);
+  }
+  return out;
+}
 
 /** The JSX element name, as written. @param {Node} n */
 function tagName(n) {
@@ -33,8 +144,9 @@ function tagName(n) {
  * The machine's writes, each with how it is set off: of a phase field (its string targets), or of flags (`'true'` /
  * `'false'`).
  * @param {string} file @param {string} text @param {any} parsed @param {any} owner @param {Set<string>} fields
+ * @param {Map<string, Trigger[]>} [children] handler props followed into child components
  */
-function writesOf(file, text, parsed, owner, fields) {
+function writesOf(file, text, parsed, owner, fields, children = new Map()) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   const lines = parsed.lines;
@@ -68,6 +180,7 @@ function writesOf(file, text, parsed, owner, fields) {
     const opening = parents[parents.length - 1];
     if (opening?.type !== 'JSXOpeningElement') return;
     const element = place(opening), tag = tagName(opening.name);
+    const needs = needsOf(text, parents.slice(0, -1).concat([opening]), owner.node);
     // `{...dragProps(MAG)}` / `{...handlers}`: each `onX` of the object spread on the element is a handler of it
     if (n.type === 'JSXSpreadAttribute') {
       const arg = unwrap(n.argument);
@@ -80,7 +193,7 @@ function writesOf(file, text, parsed, owner, fields) {
       for (const o of objects) for (const prop of o.properties ?? []) {
         const key = prop.type === 'Property' && !prop.computed ? keyName(prop.key) : null;
         if (!key || !/^on[A-Z]/.test(key)) continue;
-        const t = { attribute: key, element, tag };
+        const t = { attribute: key, element, tag, needs };
         const v = unwrap(prop.value);
         if (v && isFunction(v)) { inline.set(v, t); through(v, t); }
         else if (v?.type === 'Identifier') { add(v.name, t); const f = fnOf(v.name); if (f) through(f, t); }
@@ -88,12 +201,17 @@ function writesOf(file, text, parsed, owner, fields) {
       return;
     }
     if (n.type !== 'JSXAttribute' || n.value?.type !== 'JSXExpressionContainer') return;
-    const trigger = { attribute: keyName(n.name) ?? n.name?.name ?? '', element, tag };
+    const attribute = keyName(n.name) ?? n.name?.name ?? '';
+    // a component tag has no stamp of its own: its handler prop is set off by the elements inside it that call it
+    const inner = /^[A-Z]/.test(tag) ? children.get(`${tag}\0${attribute}`) ?? [] : null;
+    const triggers = inner ? inner.map((t) => ({ ...t, needs: [...needs, ...(t.needs ?? [])] })) : [{ attribute, element, tag, needs }];
     const e = unwrap(n.value.expression);
-    if (e?.type === 'Identifier') { add(e.name, trigger); const f = fnOf(e.name); if (f) through(f, trigger); }
-    else if (e && isFunction(e)) { inline.set(e, trigger); through(e, trigger); }
+    for (const trigger of triggers) {
+      if (e?.type === 'Identifier') { add(e.name, trigger); const f = fnOf(e.name); if (f) through(f, trigger); }
+      else if (e && isFunction(e)) { if (!inline.has(e)) inline.set(e, trigger); through(e, trigger); }
+    }
   });
-  /** @type {Write[]} */
+  /** @type {Write[] & { vocabulary?: any[] }} */
   const out = [];
   walk(owner.node, (n, parents) => {
     let value = null, field = null;
@@ -136,6 +254,35 @@ function writesOf(file, text, parsed, owner, fields) {
     }
     out.push({ field, targets, handler, triggers, wait, timer, effect });
   });
+  out.vocabulary = vocabulary(owner, ctx, callers, inline, fnOf);
+  return out;
+}
+
+/**
+ * The component's actions, every one (not only the machine's): each handler set off by an element, with the state
+ * variables its code writes, directly or through the owner's functions it calls. A driver takes one of these to make an
+ * element appear (its `needs` read a variable an action writes).
+ * @param {any} owner @param {any} ctx @param {Map<string, Trigger[]>} callers @param {Map<Node, Trigger>} inline @param {(n: string) => Node | null} fnOf
+ */
+function vocabulary(owner, ctx, callers, inline, fnOf) {
+  const writesIn = (/** @type {Node} */ fn) => {
+    const vars = new Set(), seen = new Set();
+    const go = (/** @type {Node} */ f, /** @type {number} */ d) => {
+      if (d > 3 || seen.has(f)) return;
+      seen.add(f);
+      walk(f, (c) => {
+        const sc = owner.react ? setterCall(ctx, c) : null;
+        if (sc) vars.add(sc.field);
+        if (c.type === 'CallExpression' && unwrap(c.callee)?.type === 'Identifier') { const g = fnOf(unwrap(c.callee).name); if (g) go(g, d + 1); }
+      });
+    };
+    go(fn, 0);
+    return [...vars].sort(cmp);
+  };
+  /** @type {{ handler: string, triggers: Trigger[], writes: string[] }[]} */
+  const out = [];
+  for (const [name, triggers] of callers) { const f = fnOf(name); if (f) { const w = writesIn(f); if (w.length) out.push({ handler: name, triggers, writes: w }); } }
+  for (const [fn, t] of inline) { const w = writesIn(fn); if (w.length) out.push({ handler: t.attribute, triggers: [t], writes: w }); }
   return out;
 }
 
@@ -155,14 +302,17 @@ function rootOf(file, parsed, owner) {
 /**
  * Every state's way in, for one machine bound in `text` (its code file).
  * @param {any} c the machine's canonical table @param {string} file @param {string} text
+ * @param {Read} [read] another file of the repo, for components imported from it (null when it cannot be read)
  */
-export async function reach(c, file, text) {
+export async function reach(c, file, text, read = () => null) {
   const parsed = await parse(file, text);
   const owner = findOwner(parsed.program, c.owner, c.function);
   if (!owner) return { machine: c.id, error: 'owner not found' };
   parsed.lines = parsed.lines ?? lineTable(text);
+  parsed.text = text;
   const flags = !c.field;
-  const writes = writesOf(file, text, parsed, owner, new Set(flags ? c.flags : [c.field]));
+  const children = await childHandlers(file, parsed, owner.node, read);
+  const writes = writesOf(file, text, parsed, owner, new Set(flags ? c.flags : [c.field]), children);
   const isOf = new Map(c.states.map((/** @type {any} */ s) => [s.name, s.is]));
   /**
    * The writes that make a step. A phase: writes of its target. Flags: writes that set a flag the step changes to the
@@ -193,5 +343,6 @@ export async function reach(c, file, text) {
     const blocked = steps.find(st => !st.how || (!st.how.triggers.length && st.how.timer === null && !st.how.effect && !(st.how.wait && steps.indexOf(st) > 0)));
     return { state: s.name, reachable: true, drivable: !blocked, path: steps, ...(blocked ? { why: `\`${blocked.event}\` (${blocked.from} → ${blocked.to}) is not tied to an element the driver can use` } : {}) };
   });
-  return { machine: c.id, file, function: c.function, owner: c.owner, initial: c.initial, root: rootOf(file, parsed, owner), states: states.sort((/** @type {any} */ a, /** @type {any} */ b) => cmp(a.state, b.state)) };
+  return { machine: c.id, file, function: c.function, owner: c.owner, initial: c.initial, root: rootOf(file, parsed, owner), states: states.sort((/** @type {any} */ a, /** @type {any} */ b) => cmp(a.state, b.state)),
+    actions: /** @type {any} */ (writes).vocabulary ?? [] };
 }

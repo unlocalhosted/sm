@@ -403,7 +403,8 @@ async function run(env, command, args, flags, cwd, argv) {
       const m = machines.find(x => x.id === id && x.canonical);
       if (!m) throw new UsageError('unknown-machine', `No machine \`${id}\`.`);
       const code = /** @type {string} */ (m.code);
-      out.push(await reach(m.canonical, code, readFileSync(join(root, code), 'utf8')));
+      const read = (/** @type {string} */ f) => { try { return readFileSync(join(root, f), 'utf8'); } catch { return null; } };
+      out.push(await reach(m.canonical, code, readFileSync(join(root, code), 'utf8'), read));
     }
     emit({ command, machines: out, schema: 1 });
     return 0;

@@ -2244,6 +2244,17 @@ code. A phase step is made by a write of its target; a flag step (13.5) by write
   `catch`, else `answer`;
 - `timer`: the delay of a `setTimeout` the write sits in; `effect`: the write runs in an effect.
 
+A handler passed to a component tag (`<MorphButton onPress={press}>`) has no stamp of its own: it is followed into the
+component, in the same file or the relative file it is imported from, to the DOM elements that call the prop
+(`onClick={() => onPress()}`), two components deep; those are its triggers, each with `via` (`onPress of
+<MorphButton>`).
+
+Each trigger carries `needs`: the conditions its element is drawn under, innermost first, `{ test, when, reads }` (the
+`&&` or `?:` around it, an item of a `.map`, with the identifiers they read). And per machine, `actions`: the
+component's whole vocabulary, every handler set off by an element with the state variables it writes (directly, or
+through the owner's functions it calls). A driver that cannot find an element takes an action that writes what its
+needs read; where nothing is read (a list always drawn, empty until filled), it tries the actions in turn.
+
 A state is `drivable` when every step of its path has a trigger, a timer, or is the outcome of the step before. Else
 `why` names the step. Also per machine: `root`, the first DOM element the component returns (where judging is scoped).
 Output: `{ command, machines: [{ machine, file, function, owner, initial, root, states: [{ state, reachable, drivable,
@@ -2254,8 +2265,8 @@ write of a bound field (a setter call, `r.current = …`, an assignment) records
 to: value }`: what the state became, with no step. `conform` leaves them out. A driver replays them to know the state
 a component is in, and every state it passed through.
 
-**Limits**: a handler passed to a child component as a prop (`<MorphButton onPress={press}>`) has its element in the
-child, which is not followed, so the steps it makes are not drivable; a write of a variable (`setPhase(next)`) gives the
+**Limits**: a child component wrapped by a library (`motion.button`) is not stamped by plumber, so a driver cannot find
+it on the page; a write of a variable (`setPhase(next)`) gives the
 draft no edge, so the state is not reachable in the table.
 
 ### 20.2 The driver (plumb, `bench/states/run.mjs`)
@@ -2274,6 +2285,13 @@ each page's stamped lines indexed, so each component's page is found by its elem
 outcome of each step's await set (the clipboard answers or refuses; the network next), the trigger used (click, pointer
 down and up, hover, focus, Enter), a timer step run out; then the app's long timers held, so the state stays while the
 element is photographed and plumber judges the component (`window.__plumb.craft({ scope })`).
+
+**The network pass** (`--network`, `--network-pages`): each request a page makes on load (fetch and XHR, not the dev
+server's modules) is held (Loading), failed with a 500 (Couldn't load) and answered empty (Nothing), each against the
+page as it loads normally. What changed is found by the stamped elements (their size and words), so the component a
+request feeds is named, not guessed; the change is photographed (an element gone is photographed at the place it had)
+and judged. A part of the page present when the request answers and gone when it fails, with nothing saying so, is a
+finding. A machine step that waits on a request gets its answer or failure through the same control.
 
 **States compared**: a failure state (its step is the await's `failure`) and an answer state reached from the same
 element that look the same (the colours, borders, fills and icons of what is visible in the element) are a finding:

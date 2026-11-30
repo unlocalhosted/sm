@@ -87,3 +87,21 @@ export function Knob() {
   const dragProps = () => ({ onPointerDown: () => begin(), onPointerUp: end })
   return <div {...dragProps()}>{dragging || !settled ? 'moving' : 'still'}</div>
 }
+
+// a handler passed to a child component, and an element that is there only while a list has items
+function PressButton({ onPress }: { onPress: () => void }) {
+  return <button onClick={(e) => { e.stopPropagation(); onPress() }}>Go</button>
+}
+export function Launcher() {
+  const [phase, setPhase] = useState<'ready' | 'going'>('ready')
+  const [notes, setNotes] = useState<string[]>([])
+  const go = () => { if (phase === 'ready') setPhase('going') }
+  const stop = () => setPhase('ready')
+  return (
+    <div>
+      <PressButton onPress={go} />
+      <button onClick={() => setNotes([...notes, 'n'])}>Note</button>
+      {notes.length > 0 && <ul>{notes.map((n) => <li key={n} onClick={stop}>{n}</li>)}</ul>}
+    </div>
+  )
+}

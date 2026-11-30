@@ -22,6 +22,7 @@ test('implicit: a copy button, a magnifier hook and a refresh latch are machines
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Refresh|latch:busy|1'],
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Key|flags:down,over|1'],
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Knob|flags:dragging,settled|1'],
+      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Launcher|phase:phase|1'],
     ]);
     assert.match(r.json.findings[0].message, /^`CopyChip\(\)\.state` is a machine without a table: it holds `copied`, `failed`, `idle`/);
     assert.match(r.json.findings[1].message, /^`useMagnifier\(\)` steers on 2 booleans/);
@@ -82,7 +83,7 @@ test('draft: the tables the code implies, with what it cannot say; --write never
   try {
     const d = sm(root, ['draft', 'components.tsx']);
     assert.equal(d.code, 0, d.stdout);
-    assert.deepEqual(d.json.drafts.map((/** @type {any} */ x) => x.id), ['copy-chip-state', 'use-magnifier-dragging-lingering', 'refresh-busy', 'key-down-over', 'knob-dragging-settled']);
+    assert.deepEqual(d.json.drafts.map((/** @type {any} */ x) => x.id), ['copy-chip-state', 'use-magnifier-dragging-lingering', 'refresh-busy', 'key-down-over', 'knob-dragging-settled', 'launcher-phase']);
     const [chip, magnifier, refresh] = d.json.drafts;
     assert.deepEqual(chip.table.binding, { field: 'state', file: 'components.tsx', function: 'CopyChip', owner: 'module' });
     assert.deepEqual(chip.table.states, {
@@ -94,7 +95,7 @@ test('draft: the tables the code implies, with what it cannot say; --write never
     assert.deepEqual(magnifier.table.states.idle, { is: { dragging: false, lingering: false }, on: { linger: 'lingering', press: 'dragging' } });
     assert.deepEqual(refresh.table.states, { busy: { is: { busy: true }, on: { goIdle: 'idle' } }, idle: { is: { busy: false }, on: { goBusy: 'busy' } } });
     const w = sm(root, ['draft', 'components.tsx', '--write']);
-    assert.deepEqual(w.json.written, ['.state/machines/copy-chip-state.json', '.state/machines/use-magnifier-dragging-lingering.json', '.state/machines/refresh-busy.json', '.state/machines/key-down-over.json', '.state/machines/knob-dragging-settled.json']);
+    assert.deepEqual(w.json.written, ['.state/machines/copy-chip-state.json', '.state/machines/use-magnifier-dragging-lingering.json', '.state/machines/refresh-busy.json', '.state/machines/key-down-over.json', '.state/machines/knob-dragging-settled.json', '.state/machines/launcher-phase.json']);
     assert.deepEqual(JSON.parse(readFileSync(join(root, '.state/machines/copy-chip-state.json'), 'utf8')), chip.table);
     const again = sm(root, ['draft', 'components.tsx', '--write']);
     assert.deepEqual([again.json.drafts, again.json.written], [[], []]);
@@ -114,7 +115,7 @@ test('reach: the way into each state as things a driver can do: the element, the
     const by = Object.fromEntries(chip.states.map((/** @type {any} */ s) => [s.state, s]));
     assert.deepEqual(by.idle.path, []);
     const step = (/** @type {string} */ st) => by[st].path[0].how;
-    assert.deepEqual(step('copied').triggers, [{ attribute: 'onClick', element: { column: 10, file: 'components.tsx', line: 13 }, tag: 'button' }]);
+    assert.deepEqual(step('copied').triggers, [{ attribute: 'onClick', element: { column: 10, file: 'components.tsx', line: 13 }, tag: 'button', needs: [] }]);
     assert.deepEqual([step('copied').wait, step('failed').wait], [
       { await: 'navigator.clipboard.writeText(text)', outcome: 'answer' },
       { await: 'navigator.clipboard.writeText(text)', outcome: 'failure' },
@@ -137,5 +138,22 @@ test('reach, flag form: inline handlers, and handlers in a spread object that re
     const moving = knob.states.find((/** @type {any} */ s) => s.state === 'dragging');
     assert.deepEqual(moving.path.at(-1).how.triggers.map((/** @type {any} */ t) => [t.attribute, t.tag]), [['onPointerDown', 'div']]);
     assert.equal(moving.path.at(-1).how.handler, 'begin');
+  } finally { remove(root); }
+});
+
+test('reach: a handler passed to a child is followed to its element; an element under a condition says what it needs; the vocabulary', () => {
+  const root = repo({ 'components.tsx': F('components.tsx') }, { config });
+  try {
+    sm(root, ['draft', 'components.tsx', '--write']);
+    const r = sm(root, ['reach', 'launcher-phase']);
+    assert.equal(r.code, 0, r.stdout);
+    const [m] = r.json.machines;
+    const going = m.states.find((/** @type {any} */ s) => s.state === 'going').path[0].how;
+    assert.deepEqual(going.triggers.map((/** @type {any} */ t) => [t.attribute, t.tag, t.via]), [['onClick', 'button', 'onPress of <PressButton>']]);
+    const ready = m.states.find((/** @type {any} */ s) => s.state === 'ready');
+    assert.deepEqual(ready.path, []);
+    const stop = m.actions.find((/** @type {any} */ a) => a.handler === 'stop');
+    assert.deepEqual(stop.triggers[0].needs.map((/** @type {any} */ n) => [n.test, n.when, n.reads]), [['notes has items', true, ['notes']], ['notes.length > 0', true, ['notes']]]);
+    assert.ok(m.actions.some((/** @type {any} */ a) => a.writes.includes('notes')), JSON.stringify(m.actions));
   } finally { remove(root); }
 });
