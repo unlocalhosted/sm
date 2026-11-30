@@ -94,6 +94,19 @@ export function thisMember(node) {
   return keyName(n.property);
 }
 
+/**
+ * False for an identifier that names no variable: a member's non-computed property (`w.backend`), an object key that is
+ * not shorthand, a method or property name in a class, a JSX attribute name.
+ * @param {Node} node @param {Node | undefined} parent
+ */
+export function isReference(node, parent) {
+  if (!parent) return true;
+  if (parent.type === 'MemberExpression' && parent.property === node && !parent.computed) return false;
+  if ((parent.type === 'Property' || parent.type === 'MethodDefinition' || parent.type === 'PropertyDefinition') && parent.key === node && !parent.computed && !parent.shorthand) return false;
+  if (parent.type === 'JSXAttribute') return false;
+  return true;
+}
+
 /** @param {Node} node */
 export function isStringLiteral(node) {
   return node?.type === 'Literal' && typeof node.value === 'string';

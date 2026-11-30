@@ -219,11 +219,13 @@ function analyseFunction(ctx, fn, parents) {
   else expression(ctx, fn.body, new Map());
 }
 
-const LATER = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'queueMicrotask', 'requestIdleCallback']);
+// callbacks that run later; a frame or a microtask runs within the same frame, so the value it reads is old only in
+// theory, and is not counted (18.2)
+const LATER = new Set(['setTimeout', 'setInterval', 'requestIdleCallback']);
 
 /**
  * True when a function is a callback that runs later, with the values of the render that made it (spec 18.2): an argument
- * of `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, or of `.then`/`.catch`/`.finally`.
+ * of `setTimeout`, `setInterval`, `requestIdleCallback`, or of `.then`/`.catch`/`.finally`.
  * @param {Node} fn @param {Node[]} parents
  */
 export function deferred(fn, parents) {

@@ -6,7 +6,7 @@
 //   latch: one boolean set true before an await and false after it in the same function (a flight with no token)
 // Every shape is a finding at the field's declaration (or its first write), one per owner and shape.
 import { finding, listed, kebab, cmp } from './findings.mjs';
-import { walk, unwrap, isFunction, keyName, isStringLiteral, topLevelClass } from './parse.mjs';
+import { walk, unwrap, isFunction, keyName, isStringLiteral, topLevelClass, isReference } from './parse.mjs';
 import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
 import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
@@ -153,7 +153,11 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
     const chain = node.type === 'LogicalExpression' && parent?.type !== 'LogicalExpression';
     if (isFn && (node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement' || chain)) {
       const read = new Set();
-      walk(chain ? node : node.test, (n) => { if (isFunction(n)) return false; const f = fieldOf(ctx, n); if (f && fields.has(f)) read.add(f); });
+      walk(chain ? node : node.test, (n, up) => {
+        if (isFunction(n)) return false;
+        const f = n.type !== 'Identifier' || isReference(n, up[up.length - 1]) ? fieldOf(ctx, n) : null;
+        if (f && fields.has(f)) read.add(f);
+      });
       if (read.size >= 2) coTests.push(read);
     }
     // a function that calls one of the owner's named functions acts through it (one call deep, 18.3)

@@ -2027,18 +2027,28 @@ oracle does not follow it.
 ### 18.2 What reads see: the render's value
 
 A state variable holds the value of the render that made the function reading it. After an `await`, and inside a
-callback that runs later (`setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, `.then`, `.catch`,
-`.finally`), a read of `x` is that render's value, not the current one. A ref has no such limit: `r.current` is always
-current. So for state fields:
+callback that runs later (`setTimeout`, `setInterval`, `requestIdleCallback`, `.then`, `.catch`, `.finally`), a read of
+`x` is that render's value, not the current one. A ref has no such limit: `r.current` is always current. A
+`requestAnimationFrame` or `queueMicrotask` callback runs within the frame, so the value it reads is old only in theory
+(crafting-ui's menu reads `speed` two frames after the click), and it is not counted. So for state fields:
 
-- 13.4's walk resets K at an await as before, and a test on `x` after an await **does not** narrow it again. The same
-  holds for the whole body of a deferred callback.
-- **`sm/stale-read`** (error), on React owners whether or not a table binds the field: a test or comparison of a state
-  variable after an `await` in the same function, or inside a deferred callback. Message:
-  `` `<x>` here is the value from the render that started this <work / callback>, not the current one: it cannot see a change made since. ``
+- 13.4's walk resets K at an await as before, and a test on `x` after an await, after a setter call of `x`, or anywhere in
+  a callback that runs later, **does not** narrow it again.
+- **`sm/stale-read`** (error), on React owners whether or not a table binds the field: a **decision** on a state variable
+  (it is read in the test of an `if`, `?:`, loop or `switch`, or in a comparison, `===` to `>=`) after an `await` that
+  every path to it passed (a path that returns, throws or breaks after the await does not reach it), or inside a callback
+  that runs later. Message:
+  `` `<x>` here is the value from the render that started this <work, after its await / callback>, not the current one: it cannot see a change made since. ``
   Fix: `` Keep the value in a ref as well (`<x>Ref.current`) and read that, or decide in an updater: `set<X>(prev => …)`. ``
-  Key detail `<x>`. A read that only passes the value on (an argument, a returned value) is not reported: it is often
-  meant.
+  Key detail `<x>`.
+- Not reported: a read that passes the value on (an argument, a returned value: often meant), and a read after the
+  function's own setter call of `x` (`if (p > 0.6 && !ended) setEnded(true); if (p < 0.2 && ended) setEnded(false)` reads
+  the old value on purpose, and the syntax cannot tell that from a mistake). A property named like the state
+  (`w.renderer.backend`) is no read of it.
+
+On crafting-ui: no stale reads. Every candidate on the way there (five) was a branch that returned, a frame callback, a
+deliberate old value, or a property name, and each became one of the rules above. A constructed save handler that
+re-reads `status` after its await, and a timer that tests `count`, are both found.
 
 ### 18.3 Implicit machines in React owners
 
