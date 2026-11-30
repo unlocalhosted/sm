@@ -28,7 +28,8 @@ export function finish(list) {
     counts.set(f.key, n);
     f.key += n;
   }
-  return sortFindings(bySource.map(({ _start, ...f }) => f));
+  // keys starting with `_` are for the pipeline (the source offset, a draft's states), never output
+  return sortFindings(bySource.map(f => Object.fromEntries(Object.entries(f).filter(([k]) => !k.startsWith('_')))));
 }
 
 /** @param {Finding[]} list */

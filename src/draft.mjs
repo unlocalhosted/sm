@@ -1,0 +1,320 @@
+// @ts-check
+// Spec 18.5, `sm draft`: for each machine with no table that the code holds (3.10, 18.3), the sidecar the code already
+// implies. States, the start and every transition whose source the syntax pins down are read from the code; a write
+// whose source is unknown is an edge from every other state. What the code cannot say (which events cancel, what a late
+// answer does, edges that were widened) is listed as `open`, never invented.
+import { parse } from './parse.mjs';
+import { walk, unwrap, isFunction, keyName, isStringLiteral } from './parse.mjs';
+import { extractMachines, findOwner, topLevelFunctions } from './machine.mjs';
+import { implicitFindings } from './implicit.mjs';
+import { configFindings, deferred } from './writes.mjs';
+import { fieldOf, setterCall, ownerNames } from './lint.mjs';
+import { shadowedIdentifiers } from './scope.mjs';
+import { readSidecar } from './sidecar.mjs';
+import { graphFindings } from './graph.mjs';
+import { kebab, cmp } from './findings.mjs';
+
+/** @typedef {import('./parse.mjs').Node} Node */
+/** @typedef {import('./machine.mjs').Owner} Owner */
+/** @typedef {{ kind: string, message: string }} Open */
+/** @typedef {{ id: string, file: string, sidecar: string, table: any, open: Open[] }} Draft */
+
+const NAME = /^[a-z][a-zA-Z0-9]*$/;
+const LATER = { setTimeout: 'Timeout', setInterval: 'Interval', requestAnimationFrame: 'Frame', queueMicrotask: 'Microtask', requestIdleCallback: 'Idle', then: 'Then', catch: 'Catch', finally: 'Finally' };
+const MAX_STATES = 16;
+
+/** A lower-camel name from any identifier-ish text, or null. @param {string} s */
+function camel(s) {
+  const parts = s.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  const out = parts.map((p, i) => (i ? p[0].toUpperCase() + p.slice(1) : p[0].toLowerCase() + p.slice(1))).join('');
+  return NAME.test(out) ? out : null;
+}
+
+/** @param {string} s */
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+/**
+ * The event a write is drafted as: the function that writes (`copy`), an inline JSX handler's attribute without `on`
+ * (`pointerDown`), an effect (`effect`), a callback that runs later named after where it was made and when it runs
+ * (`copyTimeout`), or `render` for the component's own body.
+ * @param {Node[]} parents from the root to the write @param {Node} ownerNode
+ */
+function eventOf(parents, ownerNode) {
+  let suffix = '';
+  for (let i = parents.length - 1; i >= 0; i--) {
+    const p = parents[i];
+    if (p === ownerNode) break;
+    if (!isFunction(p)) continue;
+    const parent = parents[i - 1];
+    if (deferred(p, parents.slice(0, i))) {
+      const c = unwrap(parent.callee);
+      const name = c?.type === 'Identifier' ? c.name : keyName(c?.property);
+      suffix = /** @type {any} */ (LATER)[name ?? ''] ?? 'Later';
+      continue;
+    }
+    let name = null;
+    if (p.type === 'FunctionDeclaration' && p.id) name = p.id.name;
+    else if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') name = parent.id.name;
+    else if ((parent?.type === 'MethodDefinition' || parent?.type === 'Property') && !parent.computed) name = keyName(parent.key);
+    else if (parent?.type === 'JSXExpressionContainer' && parents[i - 2]?.type === 'JSXAttribute') {
+      const attr = parents[i - 2].name?.name ?? '';
+      name = /^on[A-Z]/.test(attr) ? attr.slice(2) : attr;
+    } else if (parent?.type === 'CallExpression' && parent.arguments[0] === p) {
+      const c = unwrap(parent.callee);
+      const callee = c?.type === 'Identifier' ? c.name : keyName(c?.property);
+      if (callee && /^use(Layout|Insertion)?Effect$/.test(callee)) name = 'effect';
+      else if (callee && /^use(Callback|Memo)$/.test(callee)) continue;
+    }
+    const n = name && camel(name);
+    if (n) return n + suffix;
+  }
+  return (suffix ? 'render' + suffix : 'render');
+}
+
+/** Every write node under the owner by its start offset, with its parents. @param {Node} root */
+function index(root) {
+  /** @type {Map<number, Node[]>} */
+  const at = new Map();
+  walk(root, (node, parents) => {
+    if (node.type === 'CallExpression' || node.type === 'AssignmentExpression') at.set(node.start, [...parents, node]);
+  });
+  return at;
+}
+
+/**
+ * Edges `from --event--> to`, one name per meaning: an event that leads to two different states anywhere in the table
+ * takes its target everywhere (`copyCopied`, `copyFailed`), so one name never means two moves.
+ * @param {{ from: string, event: string, to: string }[]} edges
+ */
+function nameEdges(edges) {
+  /** @type {Map<string, Set<string>>} */
+  const targets = new Map();
+  for (const e of edges) targets.set(e.event, (targets.get(e.event) ?? new Set()).add(e.to));
+  return edges.map(e => ((/** @type {Set<string>} */ (targets.get(e.event))).size > 1 ? { ...e, event: e.event + cap(e.to) } : e));
+}
+
+/** @param {{ from: string, event: string, to: string }[]} edges @param {string[]} states */
+function statesWith(edges, states) {
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const s of [...states].sort(cmp)) {
+    const on = {};
+    for (const e of edges.filter(x => x.from === s).sort((a, b) => cmp(a.event, b.event))) /** @type {any} */ (on)[e.event] = e.to;
+    out[s] = Object.keys(on).length ? { on } : {};
+  }
+  return out;
+}
+
+/**
+ * A phase field's table (spec 18.5): the 13.4 walk run against a table with every value as a state and no transitions,
+ * so each write it reads comes back with the states it can leave.
+ * @param {string} file @param {any} parsed @param {Owner} owner @param {string} field @param {string[]} values @param {string} initial
+ */
+function phaseTable(file, parsed, owner, field, values, initial) {
+  /** @type {any} */
+  const states = {};
+  for (const v of values) states[v] = { on: {}, ignores: [], flight: null, final: false, is: null };
+  const t = { id: 'draft', form: 'config', owner: owner.kind === 'class' ? owner.name : 'module', function: owner.kind === 'function' ? owner.name : null, field, flags: [], token: null, send: null, initial, cancel: [], states, flights: {}, domains: {}, queue: [], serialCalls: false, promises: [] };
+  const m = /** @type {any} */ ({ id: 'draft', file: 'draft', table: t, owner });
+  const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
+  const found = configFindings(file, parsed, m, shadowed);
+  const nodes = index(owner.node);
+  /** @type {{ from: string, event: string, to: string }[]} */
+  const edges = [];
+  /** @type {Open[]} */
+  const open = [];
+  for (const f of found) {
+    const path = nodes.get(f._start);
+    const event = path ? eventOf(path.slice(0, -1), owner.node) : 'write';
+    const detail = f.key.split('|')[3];
+    if (f.rule === 'sm/write-transition') {
+      const [from, to] = detail.split('->');
+      edges.push({ from, event, to });
+    } else if (f.rule === 'sm/source-unknown') {
+      const to = detail;
+      for (const s of values) if (s !== to) edges.push({ from: s, event, to });
+      open.push({ kind: 'unknown-source', message: `Line ${f.line}: \`${event}\` sets \`${to}\` with no guard that says which state it leaves, so it is drafted from every other state. Keep the ones the code means, or guard the write.` });
+    } else if (f.rule === 'sm/target-unknown' && f.key.split('|')[2] !== `${owner.name}.${field}`) {
+      open.push({ kind: 'unknown-target', message: `Line ${f.line}: \`${field}\` is set to a value the oracle cannot read, so that write is not in the table.` });
+    }
+  }
+  return { states: statesWith(nameEdges(dedupe(edges)), values), open };
+}
+
+/** @param {{ from: string, event: string, to: string }[]} edges */
+function dedupe(edges) {
+  const seen = new Set();
+  return edges.filter(e => { const k = `${e.from}\0${e.event}\0${e.to}`; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/**
+ * A boolean machine's table (flag form, 13.5): the start is the initializers' combination; each run of literal writes in
+ * one block is a step, drafted as possible from every state reached so far. States are named after the flags that are
+ * true (`dragging`, `draggingGliding`; none: `idle`).
+ * @param {Owner} owner @param {string[]} flags @param {Map<string, Node | null>} inits
+ */
+function flagTable(owner, flags, inits) {
+  const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
+  const ctx = { isClass: owner.kind === 'class', owner, shadowed };
+  /** @type {Map<Node, { event: string, set: Map<string, boolean> }>} */
+  const groups = new Map();
+  /** @type {Open[]} */
+  const open = [];
+  walk(owner.node, (node, parents) => {
+    /** @type {{ flag: string, value: Node | null } | null} */
+    let w = null;
+    const sc = owner.react ? setterCall(ctx, node) : null;
+    if (sc && flags.includes(sc.field)) w = { flag: sc.field, value: sc.value };
+    else if (node.type === 'AssignmentExpression' && node.operator === '=') { const f = fieldOf(ctx, node.left); if (f && flags.includes(f)) w = { flag: f, value: unwrap(node.right) }; }
+    if (!w) return;
+    const v = w.value?.type === 'Literal' && typeof w.value.value === 'boolean' ? w.value.value : null;
+    if (v === null) return;
+    const block = [...parents].reverse().find(p => p.type === 'BlockStatement' || isFunction(p)) ?? owner.node;
+    const g = groups.get(block) ?? { event: eventOf(parents, owner.node), set: new Map() };
+    g.set.set(w.flag, v);
+    groups.set(block, g);
+  });
+  const nameOf = (/** @type {Record<string, boolean>} */ c) => camel(flags.filter(f => c[f]).map(f => f.replace(/Ref$/, '')).join(' ')) ?? 'idle';
+  /** @type {Record<string, boolean>} */
+  const start = {};
+  for (const f of flags) {
+    const i = inits.get(f);
+    start[f] = i?.type === 'Literal' && i.value === true;
+    if (!(i?.type === 'Literal' && typeof i.value === 'boolean')) open.push({ kind: 'unknown-start', message: `\`${f}\` does not start as \`true\` or \`false\`; it is drafted as \`false\`.` });
+  }
+  /** @type {Map<string, Record<string, boolean>>} */
+  const states = new Map([[nameOf(start), start]]);
+  /** @type {{ from: string, event: string, to: string }[]} */
+  const edges = [];
+  const queue = [nameOf(start)];
+  let capped = false;
+  while (queue.length) {
+    const s = /** @type {string} */ (queue.shift());
+    const c = /** @type {Record<string, boolean>} */ (states.get(s));
+    for (const g of [...groups.values()].sort((a, b) => cmp(a.event, b.event))) {
+      const next = { ...c };
+      for (const [f, v] of g.set) next[f] = v;
+      const n = nameOf(next);
+      if (n === s) continue;
+      if (!states.has(n)) {
+        if (states.size >= MAX_STATES) { capped = true; continue; }
+        states.set(n, next); queue.push(n);
+      }
+      edges.push({ from: s, event: g.event, to: n });
+    }
+  }
+  open.push({ kind: 'widened', message: 'Each write is drafted as possible from every state it can reach; keep the edges the code means, or guard the writes.' });
+  if (capped) open.push({ kind: 'capped', message: `More than ${MAX_STATES} combinations: the draft stops there. These flags are probably more than one machine.` });
+  /** @type {Record<string, any>} */
+  const table = statesWith(nameEdges(dedupe(edges)), [...states.keys()]);
+  for (const [n, c] of states) table[n].is = Object.fromEntries(flags.map(f => [f, c[f]]));
+  return { states: table, initial: nameOf(start), open };
+}
+
+/**
+ * Drafts for the files given: one per implicit machine of shape phase, flags or latch.
+ * @param {string} file @param {string} text @param {string} mode @param {Set<string>} taken ids already used in the repo
+ * @returns {Promise<{ drafts: Draft[], skipped: { file: string, machine: string, reason: string }[] }>}
+ */
+export async function draftFile(file, text, mode, taken) {
+  const parsed = await parse(file, text);
+  /** @type {Draft[]} */
+  const drafts = [];
+  /** @type {{ file: string, machine: string, reason: string }[]} */
+  const skipped = [];
+  if (parsed.errors.length) return { drafts, skipped: [{ file, machine: '', reason: 'The file does not parse.' }] };
+  const { machines } = extractMachines(file, parsed, text, { mode });
+  const fns = new Set(topLevelFunctions(parsed.program).map(([n]) => n));
+  for (const f of implicitFindings(file, parsed, machines, mode)) {
+    const [, , scope, detail] = f.key.split('|');
+    const [shape, rest] = [detail.slice(0, detail.indexOf(':')), detail.slice(detail.indexOf(':') + 1)];
+    // the finding's scope is the owner: `module`, a class, or a function owner (18.3)
+    const owner = scope === 'module' ? findOwner(parsed.program, 'module') : findOwner(parsed.program, scope) ?? (fns.has(scope) ? findOwner(parsed.program, 'module', scope) : null);
+    if (!owner) continue;
+    const label = owner.kind === 'function' ? `${owner.name}()` : owner.name;
+    const binding = { file, owner: owner.kind === 'class' ? owner.name : 'module', ...(owner.kind === 'function' ? { function: owner.name } : {}) };
+    const base = kebab(owner.kind === 'module' ? 'module' : owner.name);
+    /** @type {Open[]} */
+    let open = [];
+    /** @type {any} */
+    let table;
+    let id;
+    if (shape === 'phase') {
+      const field = rest;
+      const init = initOf(owner, field);
+      const stateValues = /** @type {any} */ (f)._states && (!init || isStringLiteral(init))
+        ? { values: /** @type {string[]} */ (/** @type {any} */ (f)._states), initial: init ? init.value : /** @type {any} */ (f)._states[0] }
+        : valuesOf(owner, field);
+      if (!stateValues) { skipped.push({ file, machine: `${label}.${field}`, reason: 'Its values are numbers, not state names; write its table by hand.' }); continue; }
+      const bad = stateValues.values.filter(v => !NAME.test(v));
+      if (bad.length) { skipped.push({ file, machine: `${label}.${field}`, reason: `Its values ${bad.map(v => `\`${v}\``).join(', ')} are not state names (lower camel case); write its table by hand.` }); continue; }
+      const drafted = phaseTable(file, parsed, owner, field, stateValues.values, stateValues.initial);
+      id = unique(`${base}-${kebab(field)}`, taken);
+      table = { schema: 1, id, binding: { ...binding, field }, initial: stateValues.initial, states: drafted.states };
+      open = drafted.open;
+    } else if (shape === 'flags' || shape === 'latch') {
+      const flags = rest.split(',').sort(cmp);
+      const inits = new Map(flags.map(fl => [fl, initOf(owner, fl)]));
+      const drafted = flagTable(owner, flags, inits);
+      id = unique(`${base}-${kebab(flags.length === 1 ? flags[0] : flags.join('-'))}`, taken);
+      table = { schema: 1, id, binding: { ...binding, flags }, initial: drafted.initial, states: drafted.states };
+      open = drafted.open;
+    } else continue;
+    // what the code cannot say: the graph checks on the drafted table, the cancel events, the flights
+    const sidecar = `.state/machines/${id}.json`;
+    const m = await readSidecar(sidecar, JSON.stringify(table));
+    if (m.canonical) for (const g of graphFindings(sidecar, m.lines, m)) open.push({ kind: g.rule.replace('sm/graph-', ''), message: g.message });
+    open.push({ kind: 'cancel', message: 'Which events end every state (Escape, close, unmount) is intent, not syntax: add them to `cancel` and decide them in each state.' });
+    if (owner.hasAsync) open.push({ kind: 'flight', message: `\`${label}\` awaits; decide which state owns that work (\`flight\`), what a late answer does (\`ifLeft\`), and name the token in \`binding.token\`.` });
+    drafts.push({ id, file, sidecar, table, open: open.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.message, b.message)) });
+  }
+  return { drafts, skipped };
+}
+
+/** @param {string} id @param {Set<string>} taken */
+function unique(id, taken) {
+  let out = id, n = 2;
+  while (taken.has(out)) out = `${id}-${n++}`;
+  taken.add(out);
+  return out;
+}
+
+/** A field's initializer node (state: useState's argument; ref: useRef's; else the declaration's). @param {Owner} owner @param {string} f */
+function initOf(owner, f) {
+  const st = owner.react?.state.get(f), rf = owner.react?.refs.get(f);
+  if (st) return st.init;
+  if (rf) return rf.init;
+  const d = owner.fields.get(f);
+  return d ? unwrap(d.value ?? d.init) : null;
+}
+
+/**
+ * A phase field's states: every string it is set to, starts as or is compared with; null when it is numbered.
+ * @param {Owner} owner @param {string} field
+ */
+function valuesOf(owner, field) {
+  const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
+  const ctx = { isClass: owner.kind === 'class', owner, shadowed };
+  const values = new Set();
+  const init = initOf(owner, field);
+  if (init && !isStringLiteral(init)) return null;
+  if (init) values.add(init.value);
+  const lits = (/** @type {Node | null} */ v) => {
+    const u = unwrap(v);
+    if (isStringLiteral(u)) values.add(u.value);
+    else if (u?.type === 'ConditionalExpression') { lits(u.consequent); lits(u.alternate); }
+  };
+  walk(owner.node, (node) => {
+    const sc = owner.react ? setterCall(ctx, node) : null;
+    if (sc?.field === field) lits(sc.value);
+    if (node.type === 'AssignmentExpression' && node.operator === '=' && fieldOf(ctx, node.left) === field) lits(node.right);
+    if (node.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(node.operator)) {
+      for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) if (fieldOf(ctx, a) === field && isStringLiteral(unwrap(b))) values.add(unwrap(b).value);
+    }
+    if (node.type === 'SwitchStatement' && fieldOf(ctx, node.discriminant) === field) for (const c of node.cases) if (isStringLiteral(unwrap(c.test))) values.add(unwrap(c.test).value);
+  });
+  if (!values.size) return null;
+  const sorted = [...values].sort(cmp);
+  return { values: sorted, initial: init ? init.value : sorted[0] };
+}

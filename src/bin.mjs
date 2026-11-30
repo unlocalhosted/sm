@@ -11,8 +11,8 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
-const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform'];
+const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write']);
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -197,6 +197,41 @@ async function baseline(env, cwd, args, flags) {
   return 0;
 }
 
+/**
+ * `sm draft [files…] [--write]` (spec 18.5): the sidecar each machine with no table already implies. Without files, every
+ * included file. `--write` writes them under `.state/machines/`, never over an existing file.
+ * @param {any} env @param {string} cwd @param {string[]} args @param {Record<string, string | boolean>} flags
+ */
+async function draft(env, cwd, args, flags) {
+  const { draftFile } = await import('./draft.mjs');
+  const files = args.length ? args.map(a => relPath(env.root, cwd, a)).sort(cmp) : await discover(env.root, env.config);
+  const dir = join(env.root, '.state/machines');
+  const { readdirSync } = await import('node:fs');
+  const existing = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)) : [];
+  const taken = new Set(existing);
+  const drafts = [];
+  const skipped = [];
+  for (const file of files) {
+    const path = join(env.root, file);
+    if (!existsSync(path)) throw new UsageError('no-such-file', `\`${file}\` does not exist.`);
+    const r = await draftFile(file, readFileSync(path, 'utf8'), env.config.mode, taken);
+    drafts.push(...r.drafts);
+    skipped.push(...r.skipped);
+  }
+  const written = [];
+  if (flags.write) {
+    mkdirSync(dir, { recursive: true });
+    for (const d of drafts) {
+      const target = join(env.root, d.sidecar);
+      if (existsSync(target)) { skipped.push({ file: d.file, machine: d.id, reason: `${d.sidecar} exists; it is never overwritten.` }); continue; }
+      writeFileSync(target, JSON.stringify(d.table, null, 2) + '\n');
+      written.push(d.sidecar);
+    }
+  }
+  emit({ command: 'draft', drafts, schema: 1, skipped, written });
+  return 0;
+}
+
 /** @param {string[]} argv */
 async function main(argv) {
   const { positional, flags } = parseArgs(argv);
@@ -306,6 +341,7 @@ async function run(env, command, args, flags, cwd, argv) {
     emit({ command, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, kept: count('kept'), broken: count('broken'), errors: count('error'), invalid: results.filter(r => r.status === 'invalid').length } });
     return failed.length ? 1 : 0;
   }
+  if (command === 'draft') return draft(env, cwd, args, flags);
   if (command === 'conform') {
     asked(env.log, argv, null);
     if (!args.length) throw new UsageError('bad-args', '`conform` needs the recorded runs: sm conform <runs.jsonl…> (spec 17).');

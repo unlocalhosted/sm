@@ -2043,7 +2043,10 @@ current. So for state fields:
 ### 18.3 Implicit machines in React owners
 
 3.10 runs on every React owner, with the React fields as candidates (its plain `let`s too, as for any function owner).
-Writes, comparisons and tests are 18.1's. Shapes, unchanged: **phase**, **numbered phase**, **flags**, **latch**. The
+Writes, comparisons and tests are 18.1's. Shapes: **phase**, **numbered phase**, **flags**, **latch**, with two differences. Booleans are one machine only when
+one function writes them (directly or one call deep) or one condition or `&&`/`||` chain reads them together: a component
+keeps unrelated toggles side by side, so each group is its own finding. A latch whose release after the await sits under
+a comparison (`if (run.current === me)`) has a token and is not reported. The
 message names the field as `` `<Component>().<x>` ``; the fix names the sidecar and `sm draft`:
 `` Run `sm draft <file>` to write the table these writes make, then decide what it leaves open; or declare it in `.state/machines/<kebab id>.json` with `binding.function: "<Component>"` and `binding.field: "<x>"`. The code need not change. ``
 A component's machine is often written once per copy of a pattern (the copy button's `idle | copied | failed` ten
@@ -2077,9 +2080,17 @@ cannot say is listed as `open`, for a person or agent to decide.
   is named, with no decision).
 
 Without `--write` the sidecars are printed: `{ command: "draft", drafts: [{ id, file, sidecar, table, open }], schema:
-1 }`. With it they are written to `.state/machines/<id>.json` (an existing file is never overwritten: it is listed in
-`skipped`). A drafted table describes what the code does; `check` on it finds the code clean on day one. What it buys is
-the graph checks on that table, and every later change checked against it.
+1, skipped, written }`. With it they are written to `.state/machines/<id>.json` (an existing file is never overwritten:
+it is listed in `skipped`). A phase whose values are numbers, or are not lower-camel names, is skipped with its reason.
+
+A drafted table describes what the code does, so the writes it read are clean against it. What `check` still reports
+after `--write` is what the draft could not see, and that is the point: a write of a value the oracle cannot read
+(`setPhase(next)`) leaves a state with no way in or out, and the graph checks say so; a bound owner also gets the lint
+rules that need a table, such as `sm/timer-handle` (a timer whose handle is dropped can end a later run of the same
+state early). Every later change is checked against the table.
+
+Flags are drafted by applying each run of literal writes in one block from every state reached so far, starting from
+the initializers' combination: a widening the `open` list names.
 
 ### 18.6 Tests (added to section 9)
 

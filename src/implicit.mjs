@@ -94,6 +94,8 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
   // literal is a write of that literal (Blueprint's `#set('off')`).
   /** @type {Set<string>[]} */
   const coTests = [];
+  /** @type {{ from: Node, to: Node }[]} */
+  const calls = [];
   /** @type {Map<string, string>} setter name → field */
   const setters = new Map();
   for (const [mName, mNode] of owner.methods) {
@@ -147,10 +149,20 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
       if (f && fields.has(f)) for (const c of node.cases) { const t = c.test && unwrap(c.test); if (isStringLiteral(t)) get(f).compared.add(t.value); }
     }
     // the fields one condition reads together (18.3: React booleans are one machine when read or written together)
-    if (isFn && (node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement')) {
+    const parent = parents[parents.length - 1];
+    const chain = node.type === 'LogicalExpression' && parent?.type !== 'LogicalExpression';
+    if (isFn && (node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement' || chain)) {
       const read = new Set();
-      walk(node.test, (n) => { if (isFunction(n)) return false; const f = fieldOf(ctx, n); if (f && fields.has(f)) read.add(f); });
+      walk(chain ? node : node.test, (n) => { if (isFunction(n)) return false; const f = fieldOf(ctx, n); if (f && fields.has(f)) read.add(f); });
       if (read.size >= 2) coTests.push(read);
+    }
+    // a function that calls one of the owner's named functions acts through it (one call deep, 18.3)
+    if (isFn && node.type === 'CallExpression') {
+      const c = unwrap(node.callee);
+      if (c?.type === 'Identifier' && !shadowed.has(c) && owner.methods.has(c.name)) {
+        const fn = [...parents].reverse().find(p => isFunction(p) && p !== owner.node);
+        if (fn) calls.push({ from: fn, to: /** @type {Node} */ (owner.methods.get(c.name)) });
+      }
     }
     // A field read as a condition steers.
     const tests = node.type === 'IfStatement' || node.type === 'ConditionalExpression' || node.type === 'WhileStatement' || node.type === 'DoWhileStatement'
@@ -185,8 +197,10 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
     const byCompare = isStringLiteral(f.init) && f.compared.size >= 2 && f.writes.length >= 2;
     if (!byLiterals && !byCompare) continue;
     const states = [...new Set([...written, ...f.compared])].sort(cmp);
-    out.push(report(at(f), `phase:${f.name}`,
-      `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`));
+    const r = report(at(f), `phase:${f.name}`,
+      `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`);
+    r._states = states;   // for \`sm draft\` (18.5): the values read here, setter functions included
+    out.push(r);
   }
 
   // a numbered phase (a walkthrough's step 0..4): numbers written from two or more places, compared with the numbers it
@@ -214,7 +228,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
     return lits.length >= 2 && values.size === 2 && f.tested > 0;
   });
 
-  if (isFn) { out.push(...reactFlags(booleans, coTests, at, ref, owner.label, besideText, report)); return out; }
+  if (isFn) { out.push(...reactFlags(booleans, coTests, calls, at, ref, owner.label, besideText, report)); return out; }
   // latch: true before an await, false after it, in one function (or a then/finally callback inside it).
   const latches = booleans.filter(f => latchOf(f));
   if (booleans.length >= 2) {
@@ -236,10 +250,11 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
  * both. A component keeps unrelated toggles side by side (a player's `playing` and its `sound`); grouping all of them
  * would name a machine that does not exist. Each group of two or more is a flags finding; a boolean alone is a latch
  * when it is held across an await and its release is not guarded by a token comparison.
- * @param {Field[]} booleans @param {Set<string>[]} coTests @param {(f: Field) => Node} at @param {(f: string) => string} ref
+ * A function that calls another of the owner's named functions writes what that one writes (one call deep).
+ * @param {Field[]} booleans @param {Set<string>[]} coTests @param {{ from: Node, to: Node }[]} calls @param {(f: Field) => Node} at @param {(f: string) => string} ref
  * @param {string} label @param {string} besideText @param {(n: Node, d: string, m: string) => any} report
  */
-function reactFlags(booleans, coTests, at, ref, label, besideText, report) {
+function reactFlags(booleans, coTests, calls, at, ref, label, besideText, report) {
   const names = booleans.map(f => f.name);
   /** @type {Map<string, string>} */
   const up = new Map(names.map(n => [n, n]));
@@ -248,6 +263,7 @@ function reactFlags(booleans, coTests, at, ref, label, besideText, report) {
   /** @type {Map<Node, string[]>} */
   const byFn = new Map();
   for (const f of booleans) for (const w of f.writes) if (w.fn) byFn.set(w.fn, [...(byFn.get(w.fn) ?? []), f.name]);
+  for (const { from, to } of calls) if (byFn.has(to)) byFn.set(from, [...(byFn.get(from) ?? []), .../** @type {string[]} */ (byFn.get(to))]);
   for (const group of byFn.values()) for (const n of group) union(group[0], n);
   for (const read of coTests) { const r = [...read].filter(n => up.has(n)); for (const n of r) union(r[0], n); }
   /** @type {Map<string, Field[]>} */
