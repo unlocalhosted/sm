@@ -12,7 +12,7 @@ import { collect, loadAll, filesWithMachines } from './collect.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
 const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft'];
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -162,9 +162,58 @@ async function hook(env, cwd, flags, check) {
   if (typeof file !== 'string' || !file) return 0;
   const { staged, 'changed-since': since, ...own } = flags;   // the hook names its one file; git selection does not apply
   const { answer } = await check({ env, cwd, files: [file], flags: own, includeMatcher, relPath, statSync, updateIndex });
-  if (!answer.summary.error) return 0;
-  process.stderr.write(render(answer));
+  // spec 19.3: what the edit changed in behaviour, said before any finding
+  const changed = await behaviourOf(env, cwd, file);
+  if (!answer.summary.error) {
+    if (changed) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: changed } }) + '\n');
+    return 0;
+  }
+  process.stderr.write((changed ? changed + '\n\n' : '') + render(answer));
   return 2;
+}
+
+/** The change in behaviour an edit made to the tables of one file, against HEAD (spec 19.3), or null. @param {Env} env @param {string} cwd @param {string} file */
+async function behaviourOf(env, cwd, file) {
+  try {
+    const { diffMachines } = await import('./diff.mjs');
+    const { behaviour } = await import('./contract.mjs');
+    const rel = relPath(env.root, cwd, file);
+    const diffs = await diffMachines({
+      root: env.root, ref: 'HEAD', files: [rel], included: await includeMatcher(env.config),
+      working: async () => { const r = await loadMachines(env); return r.machines; },
+      analyze: (f, text) => analyzeCached(env.cache, f, text, false),
+    });
+    return behaviour(diffs);
+  } catch { return null; }   // no git, no HEAD: the findings still stand on their own
+}
+
+/**
+ * `sm contract <file>` and `sm contract --hook` (spec 19.3): the machines a file holds, their tables, promises and links,
+ * for an agent about to edit it. The hook form reads Claude Code's PostToolUse JSON (after a Read) and answers with the
+ * contract as context, or silence for a file with no machine.
+ * @param {Env} env @param {string} cwd @param {string[]} args @param {Record<string, string | boolean>} flags
+ */
+async function contract(env, cwd, args, flags) {
+  let target = args[0];
+  if (flags.hook) {
+    /** @type {any} */
+    let input = null;
+    try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { /* not JSON */ }
+    target = input?.tool_input?.file_path;
+    if (typeof target !== 'string' || !target) return 0;
+  }
+  if (!target) throw new UsageError('bad-args', '`contract` needs a file: sm contract <file> (spec 19.3).');
+  const rel = relPath(env.root, cwd, target);
+  const { machines } = await loadMachines(env);
+  const systems = await systemsOf(env, machines);
+  const { contractOf } = await import('./contract.mjs');
+  const c = contractOf(rel, /** @type {any} */ (machines), /** @type {any} */ (systems));
+  if (flags.hook) {
+    if (c) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: c.text } }) + '\n');
+    return 0;
+  }
+  emit({ command: 'contract', file: rel, machines: c?.machines ?? [], schema: 1, systems: c?.systems ?? [], text: c?.text ?? null });
+  return 0;
 }
 
 /**
@@ -343,6 +392,42 @@ async function run(env, command, args, flags, cwd, argv) {
     return failed.length ? 1 : 0;
   }
   if (command === 'draft') return draft(env, cwd, args, flags);
+  if (command === 'contract') return contract(env, cwd, args, flags);
+  if (command === 'affected') {
+    asked(env.log, argv, null);
+    if (args.length < 2) throw new UsageError('bad-args', '`affected` needs a ref and the recorded runs: sm affected <ref> <runs.jsonl…> (spec 19.2).');
+    const [ref, ...files] = args;
+    const texts = files.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
+    const { git } = await import('./diff.mjs');
+    const lines = (/** @type {string} */ t) => t.split('\n').map(x => x.trim()).filter(Boolean);
+    // tracked files only: a run is of a commit, and an untracked file is in none (it is never in a bundle or CI checkout)
+    const changed = lines(git(root, ['diff', '--name-only', ref, '--'])).sort(cmp);
+    const { machines, entries } = await loadMachines(env);
+    updateIndex(env, machines, entries, true);
+    const systems = await systemsOf(env, machines);
+    const { readRuns } = await import('./conform.mjs');
+    const { affected, readLoads } = await import('./coverage.mjs');
+    const { runs, bad } = readRuns(texts);
+    const isTest = (/** @type {string} */ f) => /(^|\/)[^/]+\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
+    const result = affected(changed, machines.filter(m => m.canonical), systems, runs, isTest, readLoads(texts));
+    emit({ command, ref, changed, ...result, schema: 1, unreadable: bad });
+    return 0;
+  }
+  if (command === 'coverage') {
+    asked(env.log, argv, null);
+    if (!args.length) throw new UsageError('bad-args', '`coverage` needs the recorded runs: sm coverage <runs.jsonl…> (spec 19.1).');
+    const texts = args.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
+    const { machines, entries } = await loadMachines(env);
+    updateIndex(env, machines, entries, true);
+    const systems = await systemsOf(env, machines);
+    const { readRuns } = await import('./conform.mjs');
+    const { coverage } = await import('./coverage.mjs');
+    const { runs, bad } = readRuns(texts);
+    const valid = machines.filter(m => m.canonical);
+    const result = coverage(valid, systems, runs);
+    emit({ command, ...result, schema: 1, summary: { ...result.summary, unreadable: bad } });
+    return 0;
+  }
   if (command === 'conform') {
     asked(env.log, argv, null);
     if (!args.length) throw new UsageError('bad-args', '`conform` needs the recorded runs: sm conform <runs.jsonl…> (spec 17).');
