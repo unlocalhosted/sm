@@ -426,6 +426,35 @@ nothing.
   recorder faults, fixed in `trace.mjs` and plumb's server: keepalive posts fail outside an https page's certificate,
   and a route-forwarded post had no peer address.
 
+## Directions, triaged (2026-11-30)
+
+The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
+what exists, and in the order it should be built:
+
+1. **Every reachable state, rendered and judged (plumb + sm), first slice next.** `sm paths` gives the way into each
+   state; stamping (`data-plumb-source`) ties a handler to the element that runs it; plumber's page runner already
+   routes the page's network, so an answer can be held (a `loading` state) or failed (a `failed` one). The hard part is
+   reaching a state: an event the code sends with no element (a timer, an answer) needs a held network or a clock.
+   First slice: the copy buttons and drags of crafting-ui, every state reached and judged by plumber. Unique to the two
+   products, and it shows.
+2. **Behaviour diff on every change, thin version next.** Mostly built: `draft` derives tables from code, `diff` and the
+   edit hook say what changed. Missing: draft at the base and at the head of a change and diff the two, so a change
+   with no hand-written table still gets a behaviour diff. Not true as stated: "no one writes tables" holds for states
+   and edges, not for promises, which are intent; a derived table proves only what someone promised.
+3. **Proof-carrying agent edits, small, after 2.** The behaviour delta already exists; what is missing is the agent's
+   claim to check it against (a commit trailer, or a declared delta the hook compares). Strong guardrail for little.
+4. **One model across the stack, a slice in plumb.** plumb has both halves: the overlay's machines and eleven engine
+   sidecars (`engine-transaction`, `engine-batch`, the worker). A system linking Changes' Apply to the engine's
+   transaction would prove apply-versus-retry in one model. Recording the engine side waits on recording sidecar
+   machines (open gap above).
+5. **Production as the test suite, later.** It needs a collector, sampling, privacy and shrinking a trace to its
+   smallest counterexample. Its development half (conformance always on while clicking) is the earlier deferred idea
+   and comes first.
+6. **A global atlas of state bugs, later.** A research project: mining fix commits and reducing each to a promise. The
+   classes sm already checks (late answer, latch, drag without cancel, dropped timer, stale read) are its seed.
+7. **The spec writes the code, not now.** A skeleton (`#send`, token, scope) is small, and the fixes already print the
+   canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
+
 ## Open gaps
 
 - React state kept in a reducer, a store or a ref holding an object is not read (chapter 15). A drag's
