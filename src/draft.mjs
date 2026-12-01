@@ -254,9 +254,10 @@ function flagTable(owner, flags, inits) {
  * Drafts for the files given: one per implicit machine of shape phase, flags or latch.
  * @param {string} file @param {string} text @param {string} mode @param {Set<string>} taken ids already used in the repo
  * @param {import('./machine.mjs').Machine[]} [sidecars] the sidecars bound to this file: what they bind has a table
+ * @param {{ singles?: boolean }} [options] singles: one React boolean is drafted as a two-state table (implicitFindings)
  * @returns {Promise<{ drafts: Draft[], skipped: { file: string, machine: string, reason: string }[] }>}
  */
-export async function draftFile(file, text, mode, taken, sidecars = []) {
+export async function draftFile(file, text, mode, taken, sidecars = [], options = {}) {
   const parsed = await parse(file, text);
   /** @type {Draft[]} */
   const drafts = [];
@@ -265,7 +266,7 @@ export async function draftFile(file, text, mode, taken, sidecars = []) {
   if (parsed.errors.length) return { drafts, skipped: [{ file, machine: '', reason: 'The file does not parse.' }] };
   const { machines } = extractMachines(file, parsed, text, { mode, sidecars });
   const fns = new Set(topLevelFunctions(parsed.program).map(([n]) => n));
-  for (const f of implicitFindings(file, parsed, machines, mode)) {
+  for (const f of implicitFindings(file, parsed, machines, mode, options)) {
     const [, , scope, detail] = f.key.split('|');
     const [shape, rest] = [detail.slice(0, detail.indexOf(':')), detail.slice(detail.indexOf(':') + 1)];
     // the finding's scope is the owner: `module`, a class, or a function owner (18.3)

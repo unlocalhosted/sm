@@ -21,16 +21,21 @@ import { shadowedIdentifiers } from './scope.mjs';
  *   compared: Set<string>, comparedNum: Set<number>, tested: number, counted: boolean }} Field
  */
 
-/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode */
-export function implicitFindings(file, parsed, machines, mode) {
+/**
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode
+ * @param {{ singles?: boolean }} [options] singles: a React component's one boolean, set true and false from two or more
+ *   places and read in a condition, is a two-state machine too. Off for the lint (a lone toggle in every component would
+ *   be noise); on where a table is drafted to be shown or played (a states row), not reported.
+ */
+export function implicitFindings(file, parsed, machines, mode, options = {}) {
   const out = [];
   for (const stmt of parsed.program.body) {
     const cls = topLevelClass(stmt);
-    if (cls) out.push(...ownerImplicit(file, parsed, machines, mode, cls.name));
+    if (cls) out.push(...ownerImplicit(file, parsed, machines, mode, cls.name, null, options));
   }
-  out.push(...ownerImplicit(file, parsed, machines, mode, 'module'));
+  out.push(...ownerImplicit(file, parsed, machines, mode, 'module', null, options));
   // React owners (spec 18.3): every top-level function whose body declares state or a ref
-  for (const [name, fn] of topLevelFunctions(parsed.program)) if (reactFields(fn)) out.push(...ownerImplicit(file, parsed, machines, mode, 'module', name));
+  for (const [name, fn] of topLevelFunctions(parsed.program)) if (reactFields(fn)) out.push(...ownerImplicit(file, parsed, machines, mode, 'module', name, options));
   return out;
 }
 
@@ -46,7 +51,7 @@ function boundFields(machines, owner, fn) {
 }
 
 /** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode @param {string} name @param {string | null} [fn] a React owner (18.3) */
-function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
+function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = {}) {
   const owner = findOwner(parsed.program, name, fn);
   if (!owner) return [];
   const isClass = owner.kind === 'class';
@@ -232,7 +237,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
     return lits.length >= 2 && values.size === 2 && f.tested > 0;
   });
 
-  if (isFn) { out.push(...reactFlags(booleans, coTests, calls, at, ref, owner.label, besideText, report)); return out; }
+  if (isFn) { out.push(...reactFlags(booleans, coTests, calls, at, ref, owner.label, besideText, report, !!options.singles)); return out; }
   // latch: true before an await, false after it, in one function (or a then/finally callback inside it).
   const latches = booleans.filter(f => latchOf(f));
   if (booleans.length >= 2) {
@@ -258,7 +263,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null) {
  * @param {Field[]} booleans @param {Set<string>[]} coTests @param {{ from: Node, to: Node }[]} calls @param {(f: Field) => Node} at @param {(f: string) => string} ref
  * @param {string} label @param {string} besideText @param {(n: Node, d: string, m: string) => any} report
  */
-function reactFlags(booleans, coTests, calls, at, ref, label, besideText, report) {
+function reactFlags(booleans, coTests, calls, at, ref, label, besideText, report, singles = false) {
   const names = booleans.map(f => f.name);
   /** @type {Map<string, string>} */
   const up = new Map(names.map(n => [n, n]));
@@ -287,6 +292,10 @@ function reactFlags(booleans, coTests, calls, at, ref, label, besideText, report
       const f = latches[0];
       out.push(report(at(f), `latch:${f.name}`,
         `\`${ref(f.name)}\` is set true before an await and false after it${besideText}: an in-flight state with no table and no token, so a second call or a close while it waits is decided by accident.`));
+    } else if (singles) {
+      // one toggle on its own (a copy button's `copied`): two states, drafted to be shown, never reported as a finding
+      const f = group[0];
+      out.push(report(at(f), `flags:${f.name}`, `\`${label}\` toggles ${ref(f.name)}: two states, no table.`));
     }
   }
   return out;

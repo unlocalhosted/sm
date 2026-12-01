@@ -157,3 +157,20 @@ test('reach: a handler passed to a child is followed to its element; an element 
     assert.ok(m.actions.some((/** @type {any} */ a) => a.writes.includes('notes')), JSON.stringify(m.actions));
   } finally { remove(root); }
 });
+
+// A component's one toggle (a copy button's `copied`) is not a lint finding, but a tool that shows states (plumber's states
+// row) asks for it: with `singles`, it is drafted as a two-state table.
+test('one boolean toggle: no finding for the lint, a two-state table when singles is asked for', async () => {
+  const { draftFile } = await import('../src/draft.mjs');
+  const text = `import { useState } from 'react';
+export function Copy() {
+  const [copied, setCopied] = useState(false);
+  const copy = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  return <button onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>;
+}
+`;
+  const lint = await draftFile('Copy.tsx', text, 'both', new Set());
+  assert.deepEqual(lint.drafts.map((d) => d.id), []);
+  const shown = await draftFile('Copy.tsx', text, 'both', new Set(), [], { singles: true });
+  assert.deepEqual(shown.drafts.map((d) => [d.id, d.table.binding.flags, Object.keys(d.table.states).sort()]), [['copy-copied', ['copied'], ['copied', 'idle']]]);
+});
