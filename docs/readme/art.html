@@ -1,0 +1,113 @@
+<!doctype html>
+<!--
+  The README's pictures, drawn in sm's own terms: a table of states is text, so the type is monospace; what sm does is
+  try every order of events and find the one that breaks a promise, so the picture is that tree, every path kept but
+  one, traced in red with its steps named. Ink on paper, a red for broken and a green for kept, nothing else.
+  Photographed by shoot.mjs into this folder:  ?part=head&scheme=light|dark   ?part=glyph&name=data|orders|react|agents
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --paper: #f5f3ee; --ink: #191817; --muted: #77736b; --rule: #d6d1c6; --faint: #c3bdb0; --broken: #d9402f; --kept: #23905f; }
+  :root[data-scheme="dark"] { --paper: #141413; --ink: #eeebe4; --muted: #8f8b82; --rule: #34322e; --faint: #4a4741; --broken: #ff6a55; --kept: #4bc58f; }
+  html, body { margin: 0; background: var(--paper); }
+  body { font-family: 'SF Mono', Menlo, ui-monospace, monospace; color: var(--ink); }
+  .head { position: relative; width: 1280px; height: 400px; overflow: hidden; }
+  .name { position: absolute; left: 68px; top: 62px; font-weight: 800; font-size: 120px; line-height: 1; letter-spacing: -0.05em; }
+  .line { position: absolute; left: 74px; top: 204px; margin: 0; font-weight: 500; font-size: 21px; line-height: 1.5; color: var(--muted); }
+  .line b { color: var(--ink); font-weight: 500; }
+  .cmd { position: absolute; left: 72px; bottom: 56px; padding: 12px 18px; border: 1.5px solid var(--rule); border-radius: 10px; font-size: 18px; color: var(--ink); }
+  .cmd span { color: var(--muted); }
+  svg text { font-family: 'SF Mono', Menlo, ui-monospace, monospace; paint-order: stroke; stroke: var(--paper); stroke-width: 6px; stroke-linejoin: round; }
+  .glyph { width: 96px; height: 96px; }
+</style>
+</head>
+<body>
+<script>
+  const q = new URLSearchParams(location.search), part = q.get('part') ?? 'head';
+  document.documentElement.dataset.scheme = q.get('scheme') ?? 'light';
+  const NS = 'http://www.w3.org/2000/svg';
+
+  // every order of events: from the start, each step is one of two events, three steps deep. Eight orders; one of them
+  // breaks the promise and is drawn in red with its steps named
+  function tree() {
+    const x = [610, 760, 910, 1060], leafX = 1150, top = 60, height = 260;
+    const ys = (n) => Array.from({ length: n }, (_, i) => top + (height * (i + 0.5)) / n);
+    const levels = [[top + height / 2], ys(2), ys(4), ys(8)];
+    const broken = [0, 1, 2]; // child index taken at each level: the counterexample
+    const steps = ['notice.show', 'upload.send', 'upload.cancel'];
+    let out = '';
+    // the hairlines of every order, then the one that breaks, on top
+    for (let l = 0; l < 3; l++) for (let i = 0; i < levels[l].length; i++) for (let c = 0; c < 2; c++) {
+      const j = i * 2 + c;
+      out += `<path d="M${x[l]} ${levels[l][i]} C ${x[l] + 70} ${levels[l][i]}, ${x[l + 1] - 70} ${levels[l + 1][j]}, ${x[l + 1]} ${levels[l + 1][j]}" fill="none" stroke="var(--faint)" stroke-width="1.5"/>`;
+    }
+    let i = 0, path = '', badges = '';
+    for (let l = 0; l < 3; l++) {
+      const j = i * 2 + (broken[l] % 2);
+      path += `<path d="M${x[l]} ${levels[l][i]} C ${x[l] + 70} ${levels[l][i]}, ${x[l + 1] - 70} ${levels[l + 1][j]}, ${x[l + 1]} ${levels[l + 1][j]}" fill="none" stroke="var(--broken)" stroke-width="3" stroke-linecap="round"/>`;
+      // the step's number on the path itself, at the curve's middle (this curve passes through the midpoint of its ends)
+      const mx = (x[l] + x[l + 1]) / 2, my = (levels[l][i] + levels[l + 1][j]) / 2;
+      badges += `<circle cx="${mx}" cy="${my}" r="11" fill="var(--broken)"/><text x="${mx}" y="${my + 4.5}" text-anchor="middle" font-size="13" font-weight="800" fill="var(--paper)" style="stroke:none">${l + 1}</text>`;
+      i = j;
+    }
+    out += path;
+    // the steps named once, under the tree: the order that breaks the promise, as sm reports it
+    const legend = steps.map((s, k) => `<tspan font-weight="800">${k + 1}</tspan> ${s}`).join('<tspan fill="var(--muted)">  ·  </tspan>');
+    out += `<text x="${x[0] - 14}" y="356" font-size="14" fill="var(--broken)">${legend}</text>`;
+    // the states passed through
+    for (let l = 0; l < 4; l++) for (const y of levels[l]) out += `<circle cx="${x[l]}" cy="${y}" r="${l === 0 ? 7 : 4.5}" fill="var(--paper)" stroke="var(--ink)" stroke-width="2"/>`;
+    out += badges;
+    // where each order ends: kept, or the one that breaks the promise
+    levels[3].forEach((y, k) => {
+      if (k === i) {
+        out += `<line x1="${x[3]}" y1="${y}" x2="${leafX - 14}" y2="${y}" stroke="var(--broken)" stroke-width="3" stroke-linecap="round"/>`;
+        out += `<circle cx="${leafX}" cy="${y}" r="12" fill="var(--broken)"/><path d="M${leafX - 4.5} ${y - 4.5} l9 9 m0 -9 l-9 9" stroke="var(--paper)" stroke-width="2.6" stroke-linecap="round"/>`;
+        out += `<text x="${leafX + 20}" y="${y - 4}" font-size="13" font-weight="500" fill="var(--broken)">broken</text><text x="${leafX + 20}" y="${y + 13}" font-size="13" fill="var(--muted)">3 steps</text>`;
+      } else {
+        out += `<line x1="${x[3]}" y1="${y}" x2="${leafX - 10}" y2="${y}" stroke="var(--faint)" stroke-width="1.5"/>`;
+        out += `<path d="M${leafX - 6} ${y} l4 4.5 l8 -9" fill="none" stroke="var(--kept)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+    });
+    out += `<text x="${x[0] - 14}" y="${levels[0][0] + 5}" text-anchor="end" font-size="13" fill="var(--muted)">start</text>`;
+    return `<svg width="1280" height="400" viewBox="0 0 1280 400" style="position:absolute;inset:0" xmlns="${NS}">${out}</svg>`;
+  }
+
+  // the four features, each a small drawing in the same terms
+  const GLYPHS = {
+    // state as data: a table, its header filled
+    data: `<rect x="14" y="18" width="68" height="60" rx="8" fill="none" stroke="var(--ink)" stroke-width="3"/>
+      <path d="M14 34h68" stroke="var(--ink)" stroke-width="3"/><rect x="14" y="18" width="68" height="16" rx="8" fill="var(--ink)"/>
+      <path d="M40 34v44M14 50h68M14 64h68" stroke="var(--ink)" stroke-width="2"/>`,
+    // every order: a fan of paths, one of them broken
+    orders: `<path d="M16 48 C 34 48, 40 24, 58 24 M16 48 C 34 48, 40 48, 58 48" fill="none" stroke="var(--faint)" stroke-width="3"/>
+      <path d="M16 48 C 34 48, 40 72, 58 72" fill="none" stroke="var(--broken)" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="16" cy="48" r="6" fill="var(--paper)" stroke="var(--ink)" stroke-width="3"/>
+      <path d="M66 24 l4 4.5 l8 -9 M66 48 l4 4.5 l8 -9" fill="none" stroke="var(--kept)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="72" cy="72" r="9" fill="var(--broken)"/><path d="M68.5 68.5 l7 7 m0 -7 l-7 7" stroke="var(--paper)" stroke-width="2.6" stroke-linecap="round"/>`,
+    // read from React: two states and the setter between them
+    react: `<circle cx="24" cy="48" r="12" fill="var(--paper)" stroke="var(--ink)" stroke-width="3"/>
+      <circle cx="72" cy="48" r="12" fill="var(--ink)"/>
+      <path d="M37 39 C 43 32, 49 32, 54 37" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linecap="round"/><path d="M48 36.5 l6 0.5 l-0.5 -6" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M57 58 C 51 64, 45 64, 39 58" fill="none" stroke="var(--faint)" stroke-width="3" stroke-linecap="round"/>`,
+    // answers for agents: a prompt, and braces
+    agents: `<rect x="12" y="18" width="72" height="60" rx="8" fill="none" stroke="var(--ink)" stroke-width="3"/>
+      <path d="M24 38 l8 7 l-8 7" fill="none" stroke="var(--ink)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M38 62h14" stroke="var(--ink)" stroke-width="3.5" stroke-linecap="round"/>
+      <text x="72" y="54" text-anchor="end" font-size="22" font-weight="800" fill="var(--kept)">{}</text>`,
+  };
+
+  if (part === 'glyph') {
+    document.body.style.background = 'transparent';
+    document.documentElement.style.background = 'transparent';
+    document.body.innerHTML = `<svg class="glyph" viewBox="0 0 96 96" xmlns="${NS}">${GLYPHS[q.get('name')] ?? ''}</svg>`;
+  } else {
+    document.body.innerHTML = `<div class="head">${tree()}
+      <div class="name">sm</div>
+      <p class="line"><b>a state oracle for coding agents.</b><br>every order tried; the one that breaks, found.</p>
+      <div class="cmd"><span>$</span> npm i -D @unlocalhosted/sm</div></div>`;
+  }
+</script>
+</body>
+</html>

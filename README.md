@@ -1,23 +1,103 @@
-# sm
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-dark.png">
+    <img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-light.png" width="840" alt="sm, a state oracle for coding agents: every order of events tried, the one that breaks found. A tree of eight orders from start; seven end in a tick, one is traced in red through notice.show, upload.send and upload.cancel and ends broken.">
+  </picture>
+</p>
 
-A deterministic state oracle for coding agents. Each piece of state declares its machine as plain data: a
-`/** @machine */` object literal in its own file, or a sidecar in `.state/machines/<id>.json` bound to code that never
-changed for the oracle. `sm` reads those declarations by parsing alone, checks the code against them, and answers
-questions about them as JSON: the same input always gives the same output, with no LLM inside.
+<p align="center">
+  <a href="https://www.npmjs.com/package/@unlocalhosted/sm"><img src="https://img.shields.io/npm/v/@unlocalhosted/sm?style=flat-square&label=npm&labelColor=191817&color=f5f3ee" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/@unlocalhosted/sm"><img src="https://img.shields.io/npm/dm/@unlocalhosted/sm?style=flat-square&label=downloads&labelColor=191817&color=f5f3ee" alt="npm downloads a month"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/npm/l/@unlocalhosted/sm?style=flat-square&label=license&labelColor=191817&color=f5f3ee" alt="license"></a>
+  <img src="https://img.shields.io/badge/node-22%2B-f5f3ee?style=flat-square&labelColor=191817" alt="Node 22 or newer">
+  <img src="https://img.shields.io/badge/llm%20inside-none-23905f?style=flat-square&labelColor=191817" alt="No LLM inside">
+</p>
+
+<p align="center">
+  <a href="#get-started">Get started</a> · <a href="docs/spec.md">Spec</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://react-plumber.com/docs/sm">In React Plumber</a>
+</p>
+
+Every piece of state in your app has a table: the states it can be in, the events that move it, what must always hold.
+`sm` reads the tables and your code by parsing alone, checks the one against the other, and tries every order of
+events against what the tables promise. The same input always gives the same answer, as JSON an agent can act on.
+
+Here, an upload and the notice that says it is on its way. In one order of events the notice shows while nothing is
+sending, which breaks the promise its system makes, and `sm check` says so at the line that made the promise:
+
+```text
+sm/promise-broken  .state/systems/upload-notice.json:24
+```
+
+> `upload-notice` breaks its promise `noticeOnlyWhileSending` (a notice says something is on its way): starts with
+> `upload` in `idle`, `notice` in `hidden`; `notice`: `show` in `hidden` → `shown`.
+>
+> **Fix:** Make one wait for the other. When the code already keeps them apart, say how: a link on the event that
+> starts one, `{ "when": "<machine>.<event>", "unless": ["<machine>.<state>"] }` (or `only`). When it does not, make
+> that event wait in the code first, then add the link.
+
+The same finding comes as JSON, with `rule`, `file`, `line`, `message` and `fix`, for an agent to act on.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-data-dark.png"><img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-data-light.png" width="48" height="48" alt="A table with its header row filled"></picture>
+      <h3>State as data</h3>
+      <p>A table is a <code>/** @machine */</code> object beside the state it describes, or a sidecar for code that never changes for it. Parsed, never run.</p>
+    </td>
+    <td width="50%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-orders-dark.png"><img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-orders-light.png" width="48" height="48" alt="A fan of paths from one state: two end in a tick, one in a red cross"></picture>
+      <h3>Every order tried</h3>
+      <p><code>sm prove</code> tries every order of clicks, late answers and closes against what each table promises, and names the steps of the one that breaks.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-react-dark.png"><img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-react-light.png" width="48" height="48" alt="Two states, one empty and one filled, with an arrow from the first to the second"></picture>
+      <h3>Read from React</h3>
+      <p><code>useState</code> and refs are read as fields. State that acts like a machine with no table blocks <code>sm check</code>, and <code>sm draft</code> writes the table the code implies.</p>
+    </td>
+    <td width="50%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-agents-dark.png"><img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-agents-light.png" width="48" height="48" alt="A terminal prompt beside a pair of braces"></picture>
+      <h3>Answers for agents</h3>
+      <p><code>sm contract</code> hands an agent what a file's machines may do before it edits; the edit hook says what the edit changed in behaviour.</p>
+    </td>
+  </tr>
+</table>
+
+## Get started
 
 ```sh
 npm install --save-dev @unlocalhosted/sm   # Node 22 or later
 ```
 
-```sh
-sm list | show <machine|system> | on <machine> <state> <event> | paths <machine> <state> | gaps | check [files…] | prove [machines|systems…] | conform <runs.jsonl…> | coverage <runs.jsonl…> | affected <ref> <runs.jsonl…> | contract <file> | reach <machine…> | draft [files…] [--write] | diff <ref> | baseline write|show
+A project opts in with `.state/config.json`: which files to read, and whether tables live in the code, in sidecars, or
+both.
+
+```json
+{ "schema": 1, "mode": "both", "include": ["src/**/*.ts", "src/**/*.tsx"], "exclude": ["**/*.test.*"] }
 ```
 
-A project opts in with `.state/config.json` (which files to read, and `mode`: `in-file`, `config` or `both`). See
-`docs/spec.md` for the in-file format and its binding pattern (`#send` as the only writer, flight tokens around `await`),
-the sidecar format and write-site checking (section 13), every rule and the CLI's JSON shapes.
+```sh
+npx sm check            # what in the code breaks its table, and state that acts like a machine with no table
+npx sm draft --write    # write the tables your components already imply, to .state/machines/
+npx sm prove            # every table's promises, over every order of events
+```
 
-`check` also blocks state that behaves like a machine and has no table (spec 3.10).
+Every command, each answering as JSON:
+
+| Command | What it answers |
+| --- | --- |
+| `list`, `show <machine\|system>` | The machines and systems, and one in full |
+| `on <machine> <state> <event>`, `paths <machine> <state>`, `gaps` | Where an event leads, the ways into a state, what a table leaves undecided |
+| `check [files…]` | What the code does that its table does not say, and machines with no table |
+| `prove [machines\|systems…]` | Each promise, kept or broken, with the steps that break it |
+| `conform`, `coverage`, `affected` | Recorded runs against the tables, the edges no test took, the tests a change needs |
+| `contract <file>`, `reach <machine…>` | What a file's machines may do, and how a driver gets into each state in a running app |
+| `draft [files…] [--write]` | The table the code already implies, for state that has none |
+| `diff <ref>`, `baseline write\|show` | What changed in the tables since a commit, and findings recorded as known |
+
+The format, the binding pattern (`#send` as the only writer, flight tokens around `await`), every rule and the JSON
+shapes are in [`docs/spec.md`](docs/spec.md).
 
 ## React
 
