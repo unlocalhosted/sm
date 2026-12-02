@@ -1,6 +1,6 @@
 {
   "name": "@unlocalhosted/sm",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "A deterministic state oracle for coding agents: machines declared as data, checked statically, queried as JSON.",
   "license": "MIT",
   "author": "Vijay Singh",

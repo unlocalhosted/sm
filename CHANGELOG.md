@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0 (2026-12-02)
+
+- **`singles`, for tools that show states**: `draftFile(file, text, mode, taken, sidecars, { singles: true })` drafts
+  a React component's one boolean (set true and false from two or more places, read in a condition) as a two-state
+  table. A copy button's `copied` becomes Idle and Copied. The lint never asks for it, so `sm check` reports nothing
+  new for a lone toggle.
+- **A phase written through a condition or an updater** is found and drafted: `setTheme(t => t === 'dark' ? 'light' :
+  'dark')` writes both strings, and a start of `null` (read from storage on mount) is no state of its own. `sm check`
+  can now report such a field as a machine without a table, as it does a phase written with plain strings.
+
 ## 0.10.0 (2026-11-30)
 
 - **`sm reach <machine…>`**: the way into every state of a machine, as things a driver can do in the running app: for
