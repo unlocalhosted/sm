@@ -39,6 +39,16 @@ export function implicitFindings(file, parsed, machines, mode, options = {}) {
   return out;
 }
 
+/** The strings a written value can be: a literal, the sides of a condition, an updater's answer. @param {Node | null | undefined} v @returns {string[]} */
+function stringsOf(v) {
+  const u = v && unwrap(v);
+  if (!u) return [];
+  if (isStringLiteral(u)) return [u.value];
+  if (u.type === 'ConditionalExpression') return [...stringsOf(u.consequent), ...stringsOf(u.alternate)];
+  if ((u.type === 'ArrowFunctionExpression' || u.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') return stringsOf(u.body);
+  return [];
+}
+
 /** The fields any machine of this owner binds: its phase, its token, its flags. @param {Machine[]} machines @param {string} owner @param {string | null} fn */
 function boundFields(machines, owner, fn) {
   const set = new Set();
@@ -196,9 +206,11 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
 
   // phase: string literals written from two or more places, steered on by comparison.
   for (const f of candidates) {
-    const written = new Set(f.writes.filter(w => isStringLiteral(w.value)).map(w => w.value.value));
+    // a write is its string, or each string a condition picks between (`t === 'dark' ? 'light' : 'dark'`), also inside
+    // an updater (`setTheme(t => …)`)
+    const written = new Set(f.writes.flatMap(w => stringsOf(w.value)));
     if (isStringLiteral(f.init)) written.add(/** @type {Node} */ (f.init).value);
-    const literalWrites = f.writes.filter(w => isStringLiteral(w.value)).length;
+    const literalWrites = f.writes.filter(w => stringsOf(w.value).length).length;
     const steered = [...f.compared].filter(v => written.has(v));
     // Written as literals and steered on; or a string field computed from elsewhere and compared against two or more values
     // (the dock's `#health = next`).

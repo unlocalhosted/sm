@@ -337,13 +337,15 @@ function valuesOf(owner, field) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   const values = new Set();
-  const init = initOf(owner, field);
+  // a start of `null` (not chosen yet, read on mount) is no state of its own: the first value it is set to is
+  const raw = initOf(owner, field), init = raw?.type === 'Literal' && raw.value === null ? null : raw;
   if (init && !isStringLiteral(init)) return null;
   if (init) values.add(init.value);
   const lits = (/** @type {Node | null} */ v) => {
     const u = unwrap(v);
     if (isStringLiteral(u)) values.add(u.value);
     else if (u?.type === 'ConditionalExpression') { lits(u.consequent); lits(u.alternate); }
+    else if ((u?.type === 'ArrowFunctionExpression' || u?.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') lits(u.body);
   };
   walk(owner.node, (node) => {
     const sc = owner.react ? setterCall(ctx, node) : null;

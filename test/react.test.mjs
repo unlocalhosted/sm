@@ -174,3 +174,19 @@ export function Copy() {
   const shown = await draftFile('Copy.tsx', text, 'both', new Set(), [], { singles: true });
   assert.deepEqual(shown.drafts.map((d) => [d.id, d.table.binding.flags, Object.keys(d.table.states).sort()]), [['copy-copied', ['copied'], ['copied', 'idle']]]);
 });
+
+// A toggle written through a condition (`setTheme(t => t === 'dark' ? 'light' : 'dark')`), starting from null until read on
+// mount: its states are the strings the condition picks between.
+test('a phase written through a condition or an updater, starting from null, is drafted with its strings', async () => {
+  const { draftFile } = await import('../src/draft.mjs');
+  const text = `import { useEffect, useState } from 'react';
+export function ThemeToggle() {
+  const [theme, setTheme] = useState<'dark' | 'light' | null>(null);
+  useEffect(() => { setTheme(localStorage.getItem('t') === 'light' ? 'light' : 'dark'); }, []);
+  const toggle = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  return <button onClick={toggle}>{theme === 'dark' ? 'Light' : 'Dark'}</button>;
+}
+`;
+  const { drafts } = await draftFile('ThemeToggle.tsx', text, 'both', new Set());
+  assert.deepEqual(drafts.map((d) => [d.id, Object.keys(d.table.states).sort()]), [['theme-toggle-theme', ['dark', 'light']]]);
+});
