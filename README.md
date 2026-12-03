@@ -111,6 +111,25 @@ the one that cannot be skipped. A pre-push hook adds nothing CI does not, and a 
 dirty after every commit, so neither is used. A failure of sm itself never blocks an edit or a commit: the hook says so
 in a line and lets it through.
 
+## How long it takes
+
+Measured on vm-agent (8 cores, Node 22), on each codebase as a fresh git repository, 2026-12-03:
+
+| Codebase | Files | `init` | Tables | Known | Check, first | Check, cached | Edit hook | Commit hook | CI `sync --check` | `init` memory |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| VS Code `src/vs` | 8,485 | 34 s | 188 | 40 | 27 s | 1.7 s | 1.3 s | 1.0 s | 4.2 s | 531 MB |
+| Twenty front end | 6,727 | 4.6 s | 2 | 15 | 3.5 s | 0.4 s | 0.6 s | 0.5 s | 0.6 s | 406 MB |
+| Next.js `packages/next/src` | 2,414 | 14 s | 5 | 37 | 12 s | 0.7 s | 0.5 s | 0.5 s | 2.0 s | 745 MB |
+| cal.com web, features, ui | 1,867 | 2.7 s | 6 | 6 | 2.2 s | 0.2 s | 0.4 s | 0.4 s | 0.4 s | 179 MB |
+| Excalidraw `packages` | 517 | 1.7 s | 4 | 5 | 1.5 s | 0.2 s | 0.3 s | 0.3 s | 0.2 s | 216 MB |
+| NestJS `packages` | 736 | 1.0 s | 1 | 0 | 0.8 s | 0.2 s | 0.2 s | 0.3 s | 0.2 s | 142 MB |
+| Node.js `lib` | 436 | 2.0 s | 10 | 2 | 1.7 s | 0.2 s | 0.2 s | 0.3 s | 0.3 s | 208 MB |
+
+*Known* is the number of findings recorded in the baseline. *Edit hook* is one edit to a file with a machine: it syncs
+that file's tables, checks it, and compares with the file as committed. The edit hook peaks at 148 MB on VS Code. The
+first VS Code run found two slow spots: a class check that read every file once per table (cached check: 20 s) and one
+git process per table in the hook (4.4 s). Both now run once per check.
+
 ## What the agent sees
 
 After an edit, the hook answers in a few lines of text, only for what that edit brought, measured against the file as

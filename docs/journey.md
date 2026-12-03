@@ -554,8 +554,12 @@ missing.
 **The fix and the proof.** `test/onboard.test.mjs` walks it end to end on a git repository: init edits no code and
 generates tables for the two real machines and none for the tab bar; a rename is followed; a new step updates the table;
 a dropped `finally` is the one finding the hook reports; a moved file is rebound by the staged sync and its known
-finding stays known; deleted code removes the untouched table and keeps the edited one. Timings on seven codebases are in
-the README.
+finding stays known; deleted code removes the untouched table and keeps the edited one. Then seven codebases on
+vm-agent, timed end to end. VS Code found two more faults. A controller with twenty flags made a table name longer than a
+file name may be, and `init` crashed (ids are now cut to 64 characters with a hash). And the cached check took 20 s and
+the edit hook 4.4 s: a class check read every file once per table, and the hook started one git process per table. Both
+were fixed and measured again: cached check 1.7 s, edit hook 1.3 s, CI's `sync --check` 4.2 s (from 23 s). On the six
+other codebases every hook answers in under 0.7 s. The table is in the README.
 
 ## Directions, triaged (2026-11-30)
 
