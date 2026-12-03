@@ -115,7 +115,9 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   // spacing layer, found by a person). Read from the text of every included file: `new Owner`, `extends Owner`, or a
   // custom element defined with it.
   {
-    const classOwned = machines.filter(m => m.canonical && m.owner && m.owner !== 'module' && m.code && (!named.length || codeFiles.has(m.code)));
+    // a whole-repository question (who creates this class?), so asked by a whole check, not by one file's (the edit hook
+    // and sync would read every file to answer an advice the hook never shows)
+    const classOwned = named.length ? [] : machines.filter(m => m.canonical && m.owner && m.owner !== 'module' && m.code);
     if (classOwned.length) {
       const { readFileSync } = await import('node:fs');
       const { basename } = await import('node:path');
