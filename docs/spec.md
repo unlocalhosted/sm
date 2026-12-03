@@ -2423,3 +2423,75 @@ Run on Node's `lib/`, Bun's `src/js`, Next.js, NestJS, socket.io, Fastify, Excal
 Over the twelve codebases: 139 of 144 labelled machines found, 0.91 of reported machines real; 25 of 32 judged bug
 findings real, 5 more unsure. VS Code's large classes are the weakest (0.78): flags one method happens to set together.
 
+## 22. Onboarding a codebase that may not be edited (2026-12-03)
+
+In most teams an agent or a tool may not edit source files to add a table. Everything sm needs lives in `.state/`, and
+sm keeps the tables in step with the code at three points: the agent's edit, the commit, and CI.
+
+### 22.1 `sm init [--claude] [--git] [--ci]`
+
+Runs where `.state/config.json` may not exist yet (the repository root, from git when inside one). It writes:
+- `.state/config.json` when absent: `mode: "config"`; `include` the source folders found (`src`, `app`, `apps`, `lib`,
+  `packages`, `pages`, `components`, `client`, `server`; the whole tree when none), every TS and JS extension; `exclude`
+  tests, stories, mocks, fixtures, builds, declarations, generated and minified files.
+- a generated table for every machine `check` reports (22.2, `drafted`), and `.state/generated.json`.
+- `.state/baseline.json` when absent: today's error keys, so a team starts from where it is.
+- `.state/hooks/pre-commit`, `.state/hooks/claude-settings.json`, `.state/hooks/github-workflow.yml`, and
+  `.state/.gitignore` (the cache and the log are the machine's, not the repository's).
+Each flag wires one of them where it runs, never over a file that is there: `--claude` merges the hooks into
+`.claude/settings.json`, keeping every hook already there; `--git` writes `.git/hooks/pre-commit` unless a hook manager
+owns the hooks (`core.hooksPath`, `.husky`, `lefthook.yml`) or a pre-commit hook exists, and then says the line to add;
+`--ci` writes `.github/workflows/sm.yml` when absent. The hooks call `./node_modules/.bin/sm`: the package named `sm` on
+npm is someone else's, and `npx sm` from outside a project with sm installed would fetch it. The answer lists each step
+with what it wrote, how long the generated tables and the baseline took, and what is left to wire.
+
+### 22.2 `sm sync [files…] [--staged] [--check] [--stage] [--hook]`
+
+For the files given (all included files when none; the staged ones with `--staged`), and every sidecar bound to them or
+to a file that is gone:
+- **drafted**: a machine `check` reports (`sm/implicit-machine`) gets a sidecar drafted from the code (18.5, drafting
+  only what is reported, so a tab bar gets none).
+- **moved**: a sidecar whose binding no longer resolves (`machine-owner-missing`, `machine-field-missing`,
+  `machine-file-missing`) is bound to the fresh draft most like it: the same field or flags (3), the same owner (2), the
+  same file (1), and the share of states they have in common (up to 3). The best must score 3 or more, share a state, and
+  beat the next. A generated, untouched sidecar takes the draft whole; an edited one keeps its table and gets only the
+  new binding.
+- **updated**: a generated sidecar whose text still has the hash in `generated.json` is redrafted from its code (as if
+  it had no table) and rewritten when the draft differs; the action says what changed.
+- **removed** and **orphaned**: a broken sidecar with no match is deleted when generated and untouched; an edited one is
+  left and reported.
+`generated.json` holds `{ tables: { id: hash } }`: the first 16 hex characters of the SHA-256 of the text sync wrote. A
+sidecar whose text no longer has that hash is a person's. `--check` writes nothing and exits 1 when anything would
+change (CI). `--stage` adds what it wrote to git's index (the pre-commit hook). `--hook` reads Claude Code's PostToolUse
+JSON and syncs the edited file. The answer: `{ actions: [{ id, action, file?, from?, to?, why? }] }`.
+
+A generated table describes what the code does; until a person adopts it (edits it), its shape is not a decision, so the
+graph checks on it (`sm/graph-*`) are advice, not errors. A wizard's last step has no way back, and is meant to.
+
+### 22.3 What the agent reads
+
+`sm check --hook` (19.3, 8.1), after an edit:
+1. where `.state/generated.json` exists, syncs the edited file first;
+2. checks the file, with the baseline;
+3. reads the file as committed (`git show HEAD:<file>`), analyses it alone, and takes its error keys (without the
+   ordinal) as a multiset: a finding now that matches one of those is not the edit's. With no HEAD the file is new and
+   every finding is the edit's; outside a repository the old behaviour holds (all are);
+4. writes to stdout, as `additionalContext`, what the edit changed in behaviour (against HEAD, sidecars included), what
+   sync did, and a count of the findings that were there before; exit 0 when the edit brought none;
+5. otherwise writes the same context and the edit's findings to stderr as text, and exits 2:
+   ```text
+   Your edit to <file> brought <n> finding(s):
+
+   <file>:<line>  <rule without sm/>
+     <message>
+     Fix: <fix>
+   ```
+A failure of sm inside the hook writes one line (`sm could not check this edit (…); the edit stands.`) and exits 0.
+`sm check --text` prints the error findings in the same form, with the number the baseline kept. The JSON forms are
+unchanged.
+
+### 22.4 The baseline follows a moved file
+
+A baseline key names its file. When that file no longer exists, a finding with the same rule, owner and detail in any
+file is the same finding moved with its code, and is kept as known (once per key).
+

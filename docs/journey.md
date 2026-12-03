@@ -525,6 +525,38 @@ not allow yet. A labelling slip of mine (a shuffled sample read in the wrong ord
 was found by a finding that looked wrong, and fixed. Across twelve codebases: 139 of 144 labelled machines found, 0.91
 of reported machines real, 25 of 32 judged bug findings real.
 
+## 19. Onboarding without touching the code (2026-12-03)
+
+**The itch.** The owner: "in most of the organizations editing a file would be a no, like a straightforward no. So we
+need to come up with the side loading kind of pattern ... Let's make it robust ... it keeps getting updated with time as
+agents keep changing", and asked for timings on a large codebase and for how findings reach an agent.
+
+**How we found it.** A scratch repository with the bug fixture, walked through what a team would do. Five things broke.
+`sm draft --write` drafted tables for a tab bar and a hover toggle too, and its drafted wizard raised "no way home"
+errors on day one. Renaming the component left its table pointing at nothing. The edit hook printed every finding in the
+file as 4 KB of JSON (12 findings for an edit that brought one), so an agent in a codebase with debt would chase old
+bugs or learn to ignore the hook. The behaviour summary called every sidecar machine new on every edit. And after a file
+moved, the baseline no longer matched, so all accepted debt came back.
+
+**The system behind it.** sm assumed a person writes tables and keeps them. In a team where code is off limits, the
+tables have to be sm's to keep, and sm has to know which ones a person took over.
+
+**What we chose.** `sm init` writes `.state/` only, and `sm sync` keeps generated tables in step: drafted, moved (by
+field and states, so a rename or a moved file is followed), redrafted, removed. A hash per generated table says whether a
+person edited it; an edited table is never rewritten, only rebound. Sync runs at the agent's edit (immediate), at the
+commit (people and agents without the hook) and in CI (`sync --check`, the one place that cannot be skipped). Pre-push
+and post-commit hooks were weighed and left out: the first repeats CI, the second leaves the tree dirty. The hook now
+answers in text with only the edit's findings; old ones are a count. A dead end on the way: the hook scripts first
+called `npx sm`, and `sm` on npm is another person's package; `npx --no-install` refused to fetch it, the hook took the
+refusal for findings, and blocked the commit. The scripts now call `./node_modules/.bin/sm` and step aside when it is
+missing.
+
+**The fix and the proof.** `test/onboard.test.mjs` walks it end to end on a git repository: init edits no code and
+generates tables for the two real machines and none for the tab bar; a rename is followed; a new step updates the table;
+a dropped `finally` is the one finding the hook reports; a moved file is rebound by the staged sync and its known
+finding stays known; deleted code removes the untouched table and keeps the edited one. Timings on seven codebases are in
+the README.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against

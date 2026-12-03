@@ -68,20 +68,66 @@ The same finding comes as JSON, with `rule`, `file`, `line`, `message` and `fix`
 
 ```sh
 npm install --save-dev @unlocalhosted/sm   # Node 22 or later
+npx sm init                                # onboard this repository without editing a line of its code
 ```
 
-A project opts in with `.state/config.json`: which files to read, and whether tables live in the code, in sidecars, or
-both.
+`sm init` writes only `.state/`:
 
-```json
-{ "schema": 1, "mode": "both", "include": ["src/**/*.ts", "src/**/*.tsx"], "exclude": ["**/*.test.*"] }
+| File | What it is |
+| --- | --- |
+| `.state/config.json` | which files to read (the source folders it found; tests, stories and builds left out) |
+| `.state/machines/<id>.json` | a table for each real machine it found, generated from the code: the code is never edited |
+| `.state/generated.json` | which tables sm generated, with a hash of each, so it knows the ones no person has touched |
+| `.state/baseline.json` | today's findings, recorded as known: only what is new fails from here on |
+| `.state/hooks/` | the hook scripts (pre-commit, the agent hook settings, a CI workflow) |
+
+Then `sm check` and `sm prove` work on the whole codebase from the first day, and the tables stay in step as people and
+agents change the code (below). Teams that may edit their code can keep tables in it instead (`"mode": "both"`).
+
+## Keeping the tables in step
+
+Generated tables follow the code. On every run, `sm sync`:
+
+| When the code… | the table… |
+| --- | --- |
+| gains a machine | is drafted, and recorded as generated |
+| renames the component, class or field, or moves the file | is bound again to where the code went (matched by its field and states) |
+| changes (a new step, a removed state) | is redrafted, if no person has edited it |
+| loses the machine | is removed, if no person has edited it; an edited one is kept and reported as orphaned |
+
+A table a person edited is theirs: sync rebinds it when its code moves, and never rewrites its states. The baseline
+follows a moved file too, so a rename never brings back findings the team already accepted.
+
+Where sync runs, from fastest feedback to last word:
+
+| Where | Wire it with | What it does |
+| --- | --- | --- |
+| The agent's edit | `sm init --claude` (merges into `.claude/settings.json`) | after each edit: syncs that file's tables, then tells the agent only what its edit brought (below); before an edit, a Read hands it the file's contract |
+| The commit | `sm init --git`, or `sh .state/hooks/pre-commit` in husky or lefthook | syncs the staged files, adds the updated tables to the commit, blocks only on new findings |
+| CI | `sm init --ci`, or copy `.state/hooks/github-workflow.yml` | `sm sync --check` fails when a change came in without its tables; `sm check --text` fails on new findings |
+
+The agent hook keeps tables in step while the work happens; the commit hook catches people and agents without it; CI is
+the one that cannot be skipped. A pre-push hook adds nothing CI does not, and a post-commit hook would leave the tree
+dirty after every commit, so neither is used. A failure of sm itself never blocks an edit or a commit: the hook says so
+in a line and lets it through.
+
+## What the agent sees
+
+After an edit, the hook answers in a few lines of text, only for what that edit brought, measured against the file as
+last committed:
+
+```text
+Your edit to src/billing/Checkout.tsx brought 1 finding:
+
+src/billing/Checkout.tsx:42  stuck-wait
+  `Checkout().paying` is set to `true` before the await on line 44 and put back only when it succeeds: if `pay(…)` fails, `paying` stays `true` until the component remounts.
+  Fix: Put it back in a `finally`: `try { await … } finally { setPaying(false) }`, or in the `catch` as well.
 ```
 
-```sh
-npx sm check            # what in the code breaks its table, and state that acts like a machine with no table
-npx sm draft --write    # write the tables your components already imply, to .state/machines/
-npx sm prove            # every table's promises, over every order of events
-```
+The exit code is 2, which Claude Code shows to the agent. Findings that were in the file before the edit are counted in
+one line and not listed, so the agent fixes what it did and is not sent after old debt. When the edit changed a table,
+the hook says how first ("This edit adds state `review`…"), and when sync updated a table, which one. `sm check --text`
+prints the same form for people and CI logs; without `--text`, every command answers in JSON with a `fix` on each finding.
 
 Every command, each answering as JSON:
 
@@ -93,6 +139,7 @@ Every command, each answering as JSON:
 | `prove [machines\|systems…]` | Each promise, kept or broken, with the steps that break it |
 | `conform`, `coverage`, `affected` | Recorded runs against the tables, the edges no test took, the tests a change needs |
 | `contract <file>`, `reach <machine…>` | What a file's machines may do, and how a driver gets into each state in a running app |
+| `init`, `sync [files…] [--staged] [--check]` | Onboard a repository from `.state/` alone; keep its tables in step with the code |
 | `draft [files…] [--write]` | The table the code already implies, for state that has none |
 | `diff <ref>`, `baseline write\|show` | What changed in the tables since a commit, and findings recorded as known |
 

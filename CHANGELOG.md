@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.13.0 (unreleased)
+
+- **`sm init`**: onboard a repository without editing its code. Writes `.state/` only: a config for the source folders it
+  finds, a generated table for each real machine, today's findings as the baseline, and the hook scripts. `--claude`,
+  `--git` and `--ci` wire them, never over a file that is there.
+- **`sm sync`**: generated tables follow the code: drafted for a new machine, bound again when the code is renamed or
+  moved, redrafted when it changes (unless a person edited the table), removed with their code (an edited one is kept
+  and reported). `--staged --stage` for a pre-commit hook, `--check` for CI.
+- **The edit hook** syncs the edited file, then blocks only on the findings that edit brought, measured against the file
+  as committed, in a few lines of text instead of the full JSON. Findings that were already there are counted, not
+  listed. A failure of sm never blocks an edit or a commit.
+- **`sm check --text`**: the same short form, for people and CI logs.
+- The baseline follows a file that moved; graph checks on a generated table nobody edited are advice, not errors; the
+  behaviour summary reads the sidecars as committed (it called every sidecar machine new).
+
 ## 0.12.0 (2026-12-03)
 
 - **Only real machines**: `sm check` reports a React value as a machine with no table only when what it becomes next

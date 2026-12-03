@@ -120,15 +120,27 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
       const { readFileSync } = await import('node:fs');
       const { basename } = await import('node:path');
       const texts = (await discover(root, config)).map(f => { try { return readFileSync(join(root, f), 'utf8'); } catch { return ''; } }).join('\n');
+      // one pass over the text, not one per machine (VS Code: 188 class tables over 8,485 files took 16 s): each import's
+      // clause by the stem of the file it names, and every name created, extended or registered
+      /** @type {Map<string, string[]>} */
+      const importsOf = new Map();
+      for (const x of texts.matchAll(/import\s+([^;]*?)\s+from\s+['"]([^'"]*)['"]/g)) {
+        const stem = x[2].slice(x[2].lastIndexOf('/') + 1).replace(/\.[mc]?[jt]sx?$/, '');
+        importsOf.set(stem, [...(importsOf.get(stem) ?? []), x[1]]);
+      }
+      const made = new Set();
+      for (const x of texts.matchAll(/\b(?:new|extends)\s+([A-Za-z_$][\w$]*)/g)) made.add(x[1]);
+      for (const x of texts.matchAll(/\.define\(([^)]*)\)/g)) for (const n of x[1].matchAll(/[A-Za-z_$][\w$]*/g)) made.add(n[0]);
       for (const m of classOwned) {
-        const o = /** @type {string} */ (m.owner).replace(/[$]/g, '\\$');
+        const o = /** @type {string} */ (m.owner);
         // only a live file's unused class: the file is imported somewhere (a one-file repo, or a library's class made by
         // its users, is not this), and the class is never named in an import, created, extended or registered
-        const stem = basename(/** @type {string} */ (m.code)).replace(/\.(m?[jt]sx?|cjs)$/, '').replace(/[.$]/g, '\\$&');
-        const imports = [...texts.matchAll(new RegExp(`import\\s+([^;]*?)\\s+from\\s+['"][^'"]*\\b${stem}(?:\\.[mc]?[jt]sx?)?['"]`, 'g'))].map(x => x[1]);
+        const stem = basename(/** @type {string} */ (m.code)).replace(/\.(m?[jt]sx?|cjs)$/, '');
+        const imports = importsOf.get(stem) ?? [];
         if (!imports.length) continue;
-        if (imports.some(clause => new RegExp(`\\b${o}\\b|\\*`).test(clause))) continue;
-        if (new RegExp(`\\bnew\\s+${o}\\b|\\bextends\\s+${o}\\b|\\.define\\([^)]*\\b${o}\\b`).test(texts)) continue;
+        const named = new RegExp(`\\b${o.replace(/[$]/g, '\\$')}\\b|\\*`);
+        if (imports.some(clause => named.test(clause))) continue;
+        if (made.has(o)) continue;
         findings.push({ rule: 'sm/owner-unused', level: 'advice', file: m.file, line: m.line, column: 1, endLine: m.line, endColumn: 1, machine: m.id,
           key: `sm/owner-unused|${m.file}|machine:${m.id}|${m.owner}|1`,
           message: `Nothing in the code creates \`${m.owner}\` (no \`new ${m.owner}\`), so machine \`${m.id}\` describes code that never runs.`,

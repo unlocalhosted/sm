@@ -84,6 +84,25 @@ export function git(root, args) {
   }
 }
 
+/** Many files at a ref through one `git cat-file --batch`. @param {string} root @param {string} ref @param {string[]} files */
+export function showMany(root, ref, files) {
+  /** @type {Map<string, string>} */
+  const out = new Map();
+  if (!files.length) return out;
+  const raw = execFileSync('git', ['cat-file', '--batch'], { cwd: root, input: files.map(f => `${ref}:${f}`).join('\n') + '\n', maxBuffer: 512 * 1024 * 1024 });
+  let at = 0;
+  for (const f of files) {
+    const nl = raw.indexOf(10, at);
+    const head = raw.subarray(at, nl).toString('utf8');
+    at = nl + 1;
+    if (head.endsWith(' missing')) continue;
+    const size = Number(head.split(' ')[2]);
+    out.set(f, raw.subarray(at, at + size).toString('utf8'));
+    at += size + 1;
+  }
+  return out;
+}
+
 /**
  * The machines at `ref` and in the working tree, compared.
  * @param {object} o
@@ -99,8 +118,10 @@ export async function diffMachines({ root, ref, files, included, working, analyz
   const atRef = listed.filter(f => (included(f) || isSidecar(f)) && (!files.length || files.includes(f) || isSidecar(f))).sort(cmp);
   /** @type {Map<string, Canonical>} */
   const before = new Map();
+  // every file at the ref in one git process (a hook on VS Code read 188 tables with 188 processes: 1.8 s)
+  const texts = showMany(root, ref, atRef);
   for (const file of atRef) {
-    const text = git(root, ['show', `${ref}:${file}`]);
+    const text = texts.get(file) ?? '';
     if (isSidecar(file)) {
       // A sidecar's table stands on its own (spec 13.6): read it as at the ref, binding aside.
       const m = await readSidecar(file, text);
