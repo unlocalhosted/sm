@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.0 (unreleased)
+## 0.13.0 (2026-12-03)
 
 - **`sm init`**: onboard a repository without editing its code. Writes `.state/` only: a config for the source folders it
   finds, a generated table for each real machine, today's findings as the baseline, and the hook scripts. `--claude`,
