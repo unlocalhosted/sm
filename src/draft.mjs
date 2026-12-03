@@ -1,4 +1,5 @@
 // @ts-check
+import { createHash } from 'node:crypto';
 // Spec 18.5, `sm draft`: for each machine with no table that the code holds (3.10, 18.3), the sidecar the code already
 // implies. States, the start and every transition whose source the syntax pins down are read from the code; a write
 // whose source is unknown is an edge from every other state. What the code cannot say (which events cancel, what a late
@@ -315,6 +316,9 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
 
 /** @param {string} id @param {Set<string>} taken */
 function unique(id, taken) {
+  // a name a file system takes: an id made of twenty flags (VS Code's voice controller) is cut, with a hash of the whole
+  // so it stays the same id run after run
+  if (id.length > 64) id = `${id.slice(0, 48).replace(/-[^-]*$/, '')}-${createHash('sha256').update(id).digest('hex').slice(0, 8)}`;
   let out = id, n = 2;
   while (taken.has(out)) out = `${id}-${n++}`;
   taken.add(out);
