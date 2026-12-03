@@ -58,3 +58,8 @@ export function lineOf(file, snippet) {
 export function sorted(value) {
   return JSON.stringify(value, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(k => [k, v[k]])) : v), 2) + '\n';
 }
+
+/** The findings in the edit hook's text (spec 22.3): \`<file>:<line>  <rule>\` heads each one. @param {string} text */
+export function hookFindings(text) {
+  return [...text.matchAll(/^(\S+):(\d+)  ([a-z-]+)$/gm)].map(m => ({ file: m[1], line: Number(m[2]), rule: `sm/${m[3]}` }));
+}

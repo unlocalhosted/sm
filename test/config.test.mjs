@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { fixture, lineOf, remove, repo, sm, sorted } from './helpers.mjs';
+import { fixture, lineOf, remove, repo, sm, sorted, hookFindings } from './helpers.mjs';
 
 const F = (/** @type {string[]} */ ...p) => fixture('config', ...p);
 const SIDECAR = (/** @type {string} */ id) => `.state/machines/${id}.json`;
@@ -306,9 +306,9 @@ test('config: the hook answers for a sidecar path and for its code file; the bas
       const r = sm(root, ['check', '--hook'], { input: payload(file) });
       assert.equal(r.code, 2, file);
       assert.equal(r.stdout, '');
-      const answer = JSON.parse(r.stderr);
-      assert.deepEqual(answer.files, [file]);
-      assert.deepEqual(answer.findings.filter(f => f.level === 'error').map(f => f.rule), ['sm/graph-unreachable', 'sm/write-transition', 'sm/write-state'], 'the sidecar target covers its code file and the code file its sidecars');
+      const found = hookFindings(r.stderr);
+      assert.deepEqual(found.map(f => f.rule), ['sm/graph-unreachable', 'sm/write-transition', 'sm/write-state'], 'the sidecar target covers its code file and the code file its sidecars');
+      assert.ok(found.every(f => f.file === SIDECAR('fix-panel') || f.file === 'fixpanel.js'));
     }
     const written = sm(root, ['baseline', 'write']);
     assert.equal(written.code, 0, written.stdout);

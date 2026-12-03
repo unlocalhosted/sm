@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fixture, remove, repo, sm, sorted } from './helpers.mjs';
+import { fixture, remove, repo, sm, sorted, hookFindings } from './helpers.mjs';
 
 const BASELINE = '.state/baseline.json';
 const SCRUB = 'sm/pointer-pair|scrub.js|module||1';
@@ -46,12 +46,10 @@ test('hook: the edited file is checked alone; findings go to stderr with exit 2,
       const result = hook(root, postToolUse(root, 'scrub.js', tool));
       assert.equal(result.code, 2, `${tool}: exit 2 is the hook contract's "show stderr to Claude"`);
       assert.equal(result.stdout, '', `${tool}: nothing on stdout`);
-      const answer = JSON.parse(result.stderr);
-      assert.equal(result.stderr, sorted(answer), 'stderr carries the sorted check JSON');
-      assert.deepEqual(answer.files, ['scrub.js'], 'only the edited file, never the whole repo');
-      assert.deepEqual(answer.findings.map(f => [f.rule, f.key]), [['sm/pointer-pair', SCRUB]]);
-      assert.equal(answer.baseline, null);
-      assert.deepEqual(answer.summary, { advice: 0, error: 1 });
+      // spec 22.3: text an agent reads, one finding to a few lines, only from the edited file
+      assert.match(result.stderr, /^Your edit to scrub\.js brought 1 finding:/);
+      assert.deepEqual(hookFindings(result.stderr).map(f => [f.file, f.rule]), [['scrub.js', 'sm/pointer-pair']]);
+      assert.match(result.stderr, /\n  Fix: /);
     }
     assert.deepEqual(logLines(root).map(l => [l.kind, l.key]), [['drift', SCRUB]], 'a hook run is a real check: it opens the drift once');
 
@@ -161,8 +159,8 @@ test('hook with the baseline: an edit to a file with old debt is silence; a new 
     appendFileSync(join(root, 'scrub.js'), "\nexport class Knob {\n  constructor() { addEventListener('keydown', () => this.turn()); }\n  turn() {}\n}\n");
     const drift = hook(root, postToolUse(root, 'scrub.js'));
     assert.equal(drift.code, 2);
-    const answer = JSON.parse(drift.stderr);
-    assert.deepEqual(answer.findings.map(f => f.key), ['sm/listener-pair|scrub.js|Knob.constructor|keydown:(anonymous)|1']);
-    assert.deepEqual([answer.baseline, answer.suppressed], [BASELINE, 1]);
+    // the old debt (in the baseline) is not shown; the new finding is
+    assert.deepEqual(hookFindings(drift.stderr).map(f => [f.file, f.rule]), [['scrub.js', 'sm/listener-pair']]);
+    assert.match(drift.stderr, /`keydown`/);
   } finally { remove(root); }
 });
