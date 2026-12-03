@@ -134,6 +134,8 @@ function listenerPair(ctx, root, skip) {
     if (!handler) return;
     if (rem) { removed.add(`${ev.value}\0${handler}`); return; }
     if (exempt(node.arguments[2])) return;
+    // added once at a module's top level, as it loads: it lives as long as the page, and nothing is left to remove it
+    if (!parents.some(p => isFunction(p))) return;
     added.push({ node, parents: [...parents], target, ev: ev.value, handler });
   });
   const out = [];

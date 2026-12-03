@@ -1,0 +1,8 @@
+{
+ "sm/effect-race|packages/twenty-front/src/modules/object-record/record-merge/hooks/usePerformMergePreview.ts|usePerformMergePreview.fetchPreview|mergePreviewRecord|1": "bug",
+ "sm/stuck-wait|packages/twenty-front/src/modules/activities/hooks/useCustomResolver.ts|useCustomResolver.fetchMoreRecords|isFetchingMore|1": "bug",
+ "sm/stuck-wait|packages/twenty-front/src/modules/object-record/hooks/useLazyFetchAllRecords.ts|useLazyFetchAllRecords|isDownloading|1": "unsure",
+ "sm/stuck-wait|packages/twenty-front/src/modules/settings/billing/hooks/useHandleCheckoutSession.ts|useHandleCheckoutSession.handleCheckoutSession|isSubmitting|1": "bug",
+ "sm/stuck-wait|packages/twenty-front/src/modules/spreadsheet-import/steps/components/UploadStep/components/DropZone.tsx|DropZone.onDropAccepted|loading|1": "bug",
+ "sm/stuck-wait|packages/twenty-front/src/pages/settings/members/tabs/SettingsWorkspaceMembersTeamTab.tsx|SettingsWorkspaceMembersTeamTab.onChange|isFetchingMore|1": "bug"
+}

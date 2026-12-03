@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0 (2026-12-03)
+
+- **Only real machines**: `sm check` reports a React value as a machine with no table only when what it becomes next
+  depends on what it is now: a write under a test of the value itself, or a step after an await or a timer that the
+  same function started. A tab bar, a radio choice and a value copied from data are no longer reported; booleans are
+  joined only when one handler moves them, not when one condition reads them. On Twenty and cal.com, precision on
+  hand-labelled findings went from 0.20 and 0.36 to 1.00, with every labelled machine still found. `sm draft` drafts as
+  before. Spec 18.3; the labels and scoring scripts are in `bench/precision`.
+- **Bugs with no table** (spec 21): `sm/stuck-wait` (a value set before a request and put back only when it succeeds),
+  `sm/late-answer` (a cancel undone by the answer that lands after it), `sm/effect-race` (an effect's older answer
+  landing last) and `sm/timer-overlap` (a second click cut short by the first timer). A busy flag held across an await
+  is no longer a machine finding; it is read by `sm/stuck-wait`, which says what goes wrong.
+- **`sm/stale-read`** is reported only when another handler can change the value while the work waits.
+- **`sm/listener-pair`** leaves alone a listener added at a module's top level, which lives as long as the page.
+
 ## 0.11.0 (2026-12-02)
 
 - **`singles`, for tools that show states**: `draftFile(file, text, mode, taken, sidecars, { singles: true })` drafts

@@ -48,6 +48,8 @@ export async function analyzeFile(file, text, options = {}) {
     findings.push(...implicitFindings(file, parsed, machines, options.mode ?? 'both'));
     const { reactFindings } = await import('./react.mjs');
     findings.push(...reactFindings(file, parsed));
+    const { bugFindings } = await import('./bugs.mjs');
+    findings.push(...bugFindings(file, parsed, machines));
   }
   return { machines, findings, parsed };
 }

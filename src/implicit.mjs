@@ -8,6 +8,7 @@
 import { finding, listed, kebab, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, keyName, isStringLiteral, topLevelClass, isReference } from './parse.mjs';
 import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
+import { deferred } from './writes.mjs';
 import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 
@@ -23,7 +24,8 @@ import { shadowedIdentifiers } from './scope.mjs';
 
 /**
  * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode
- * @param {{ singles?: boolean }} [options] singles: a React component's one boolean, set true and false from two or more
+ * @param {{ singles?: boolean, draft?: boolean }} [options] draft: drafting, so every shape is drafted as before, with
+ *   no history test and booleans joined by a shared condition too (`sm draft` is asked for, `check` reports). singles: a React component's one boolean, set true and false from two or more
  *   places and read in a condition, is a two-state machine too. Off for the lint (a lone toggle in every component would
  *   be noise); on where a table is drafted to be shown or played (a states row), not reported.
  */
@@ -202,7 +204,13 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
   const report = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {string} */ message) =>
     finding({ rule: 'sm/implicit-machine', file, lines: parsed.lines, node, machine: null, scope: label, detail, message, fix });
 
-  const candidates = [...fields.values()].filter(f => !bound.has(f.name)).sort((a, b) => cmp(a.name, b.name));
+  // A component's plain `let` starts over on every render, so it can hold no state between events: only its state and
+  // refs are candidates (a `let view = 'table'` picked during render is a derived value).
+  const candidates = [...fields.values()].filter(f => !bound.has(f.name))
+    .filter(f => !isFn || !owner.react || owner.react.state.has(f.name) || owner.react.refs.has(f.name))
+    .sort((a, b) => cmp(a.name, b.name));
+  // `sm draft` (singles) drafts what it is pointed at, as before; `check` reports only values with a history (spec 18.3)
+  const history = isFn && owner.react && !options.draft ? historyOf(ctx, owner) : null;
 
   // phase: string literals written from two or more places, steered on by comparison.
   for (const f of candidates) {
@@ -218,6 +226,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     const byCompare = isStringLiteral(f.init) && f.compared.size >= 2 && f.writes.length >= 2;
     if (!byLiterals && !byCompare) continue;
     const states = [...new Set([...written, ...f.compared])].sort(cmp);
+    if (history && !history(f, states.length, w => stringsOf(w.value).length > 0)) continue;
     const r = report(at(f), `phase:${f.name}`,
       `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`);
     r._states = states;   // for \`sm draft\` (18.5): the values read here, setter functions included
@@ -233,6 +242,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     const held = new Set([/** @type {Node} */ (f.init).value, ...numWrites.map(w => w.value.value)]);
     if (numWrites.length < 2 || held.size < 2 || ![...f.comparedNum].some(v => held.has(v))) continue;
     const states = [...held].sort((a, b) => a - b);
+    if (history && !history(f, states.length, w => isNum(w.value))) continue;
     out.push(report(at(f), `phase:${f.name}`,
       `\`${ref(f.name)}\` is a numbered machine without a table${besideText}: it holds ${states.map(v => `\`${v}\``).join(', ')}, is written from ${f.writes.length} places and steered on by comparing it with ${[...f.comparedNum].sort((a, b) => a - b).map(v => `\`${v}\``).join(', ')}.`));
   }
@@ -249,7 +259,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     return lits.length >= 2 && values.size === 2 && f.tested > 0;
   });
 
-  if (isFn) { out.push(...reactFlags(booleans, coTests, calls, at, ref, owner.label, besideText, report, !!options.singles)); return out; }
+  if (isFn) { out.push(...reactFlags(booleans, calls, at, ref, owner.label, besideText, report, !!options.singles, options.draft ? coTests : null)); return out; }
   // latch: true before an await, false after it, in one function (or a then/finally callback inside it).
   const latches = booleans.filter(f => latchOf(f));
   if (booleans.length >= 2) {
@@ -267,26 +277,47 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
 }
 
 /**
- * A React owner's booleans (spec 18.3), grouped: two are one machine when one function writes both or one condition reads
- * both. A component keeps unrelated toggles side by side (a player's `playing` and its `sound`); grouping all of them
- * would name a machine that does not exist. Each group of two or more is a flags finding; a boolean alone is a latch
- * when it is held across an await and its release is not guarded by a token comparison.
+ * A React owner's booleans (spec 18.3), grouped: two are one machine when one function writes both, so the code moves
+ * them together. Reading them together is no reason (`disabled={saving || deleting}` reads two unrelated waits), and
+ * neither is a function that only puts each one back to where it started (a reset touches everything).
  * A function that calls another of the owner's named functions writes what that one writes (one call deep).
- * @param {Field[]} booleans @param {Set<string>[]} coTests @param {{ from: Node, to: Node }[]} calls @param {(f: Field) => Node} at @param {(f: string) => string} ref
+ * A boolean alone is two states its name already describes; it is not reported here (the bug checks read it, spec 20),
+ * only drafted when `singles` asks for it.
+ * @param {Field[]} booleans @param {{ from: Node, to: Node }[]} calls @param {(f: Field) => Node} at @param {(f: string) => string} ref
  * @param {string} label @param {string} besideText @param {(n: Node, d: string, m: string) => any} report
  */
-function reactFlags(booleans, coTests, calls, at, ref, label, besideText, report, singles = false) {
+function reactFlags(booleans, calls, at, ref, label, besideText, report, singles = false, coTests = /** @type {Set<string>[] | null} */ (null)) {
   const names = booleans.map(f => f.name);
   /** @type {Map<string, string>} */
   const up = new Map(names.map(n => [n, n]));
   const find = (/** @type {string} */ n) => { while (up.get(n) !== n) n = /** @type {string} */ (up.get(n)); return n; };
   const union = (/** @type {string} */ a, /** @type {string} */ b) => { const ra = find(a), rb = find(b); if (ra !== rb) up.set(cmp(ra, rb) < 0 ? rb : ra, cmp(ra, rb) < 0 ? ra : rb); };
-  /** @type {Map<Node, string[]>} */
+  const initOf = (/** @type {Field} */ f) => (f.init?.type === 'Literal' ? f.init.value : false);
+  /** @type {Map<Node, { name: string, back: boolean }[]>} what each function writes, and whether the write puts it back */
   const byFn = new Map();
-  for (const f of booleans) for (const w of f.writes) if (w.fn) byFn.set(w.fn, [...(byFn.get(w.fn) ?? []), f.name]);
-  for (const { from, to } of calls) if (byFn.has(to)) byFn.set(from, [...(byFn.get(from) ?? []), .../** @type {string[]} */ (byFn.get(to))]);
-  for (const group of byFn.values()) for (const n of group) union(group[0], n);
-  for (const read of coTests) { const r = [...read].filter(n => up.has(n)); for (const n of r) union(r[0], n); }
+  // a write puts a value back when it writes the starting value on every path through the function (no branch picks it)
+  const branched = (/** @type {Field['writes'][number]} */ w) => w.parents.slice(w.parents.indexOf(/** @type {Node} */ (w.fn)) + 1)
+    .some(p => p.type === 'IfStatement' || p.type === 'ConditionalExpression' || p.type === 'LogicalExpression' || p.type === 'SwitchCase');
+  // the handler a write belongs to: the outermost function inside the component (a frame or timer callback made in a
+  // click handler is that handler's work)
+  const handler = (/** @type {Field['writes'][number]} */ w) => {
+    // climb from the innermost function while it is a callback handed on (a frame, a timer, a listener, an effect's
+    // body), stopping below the component: a render callback (`items.map(i => <input onChange={…} />)`) is no handler
+    const fns = w.parents.map((p, i) => [p, i]).filter(([p]) => isFunction(p));
+    let k = fns.length - 1;
+    while (k > 1 && handedOn(fns[k][0], w.parents.slice(0, fns[k][1]))) k--;
+    return k >= 1 ? fns[k][0] : w.fn;
+  };
+  for (const f of booleans) for (const w of f.writes) if (w.fn) { const h = /** @type {Node} */ (handler(w)); byFn.set(h, [...(byFn.get(h) ?? []), { name: f.name, back: w.value?.type === 'Literal' && w.value.value === initOf(f) && !branched(w) }]); }
+  const reset = (/** @type {Node} */ fn) => (byFn.get(fn) ?? []).every(g => g.back);
+  for (const { from, to } of calls) if (byFn.has(to) && !reset(to)) byFn.set(from, [...(byFn.get(from) ?? []), .../** @type {any[]} */ (byFn.get(to))]);
+  for (const group of byFn.values()) {
+    const moved = [...new Set(group.map(g => g.name))];
+    if (moved.length < 2 || group.every(g => g.back)) continue;
+    for (const n of moved) union(moved[0], n);
+  }
+  // a draft also joins booleans one condition reads together, as it always has: it draws what it is asked to
+  if (coTests) for (const read of coTests) { const r = [...read].filter(n => up.has(n)); for (const n of r) union(r[0], n); }
   /** @type {Map<string, Field[]>} */
   const groups = new Map();
   for (const f of booleans) groups.set(find(f.name), [...(groups.get(find(f.name)) ?? []), f]);
@@ -300,7 +331,8 @@ function reactFlags(booleans, coTests, calls, at, ref, label, besideText, report
       out.push(report(at(group[0]), `flags:${gnames.join(',')}`,
         `\`${label}\` steers on ${group.length} booleans (${listed(gnames.map(ref))}) set from ${sites.size} place${sites.size === 1 ? '' : 's'}${besideText}; together they are a machine without a table.` +
         (latches.length ? ` ${listed(latches.map(f => ref(f.name)))} ${latches.length > 1 ? 'are' : 'is'} held across an await with no token.` : '')));
-    } else if (latches.length === 1) {
+    } else if (coTests && latches.length === 1) {
+      // a draft drafts a lone latch as before; `check` leaves it to the bug checks (spec 21)
       const f = latches[0];
       out.push(report(at(f), `latch:${f.name}`,
         `\`${ref(f.name)}\` is set true before an await and false after it${besideText}: an in-flight state with no table and no token, so a second call or a close while it waits is decided by accident.`));
@@ -311,6 +343,123 @@ function reactFlags(booleans, coTests, calls, at, ref, label, besideText, report
     }
   }
   return out;
+}
+
+/**
+ * The test a React value must pass to be a machine: what it becomes next depends on what it is now (spec 18.3). A tab
+ * bar's value is set by whichever tab is clicked, from any tab; a value copied from data (`setMode(value)`) follows the
+ * data. Neither has a history a table could check. A value is a machine when:
+ * - every write is one of its own states (a literal), never data; and
+ * - at least one write is pinned to where it comes from: under a test of the value itself (`if (phase !== 'pick')
+ *   return`, `phase === 'hook' && <Button onClick={() => setPhase('gate')} />`, also through a named handler only used
+ *   there), or a timer's or an answer's step after the function entered another state (`setState('copied');
+ *   setTimeout(() => setState('idle'))`, `setStatus('loading'); await load(); setStatus('done')`); and
+ * - it has three or more states, or two where one is left by time or an answer.
+ * @param {any} ctx @param {Owner} owner
+ * @returns {(f: Field, states: number, isState: (w: Field['writes'][number]) => boolean) => boolean}
+ */
+function historyOf(ctx, owner) {
+  const reads = (/** @type {Node | null | undefined} */ test, /** @type {string} */ name) => {
+    let hit = false;
+    if (test) walk(test, (u, up) => {
+      if (hit || isFunction(u)) return false;
+      const f = u.type === 'Identifier' ? (isReference(u, up[up.length - 1] ?? test) ? fieldOf(ctx, u) : null) : fieldOf(ctx, u);
+      if (f === name) hit = true;
+    });
+    return hit;
+  };
+  const leaves = (/** @type {Node} */ s) => s.type === 'ReturnStatement' || s.type === 'ThrowStatement'
+    || (s.type === 'BlockStatement' && s.body.some(x => x.type === 'ReturnStatement' || x.type === 'ThrowStatement'));
+  /** True when the node runs only while the value passed a test of itself. @param {Node} node @param {Node[]} parents @param {string} name */
+  const guarded = (node, parents, name) => {
+    for (let i = parents.length - 1; i >= 0; i--) {
+      const p = parents[i], c = parents[i + 1] ?? node;
+      if (p === owner.node) return false;
+      if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && c !== p.test && reads(p.test, name)) return true;
+      if (p.type === 'LogicalExpression' && c === p.right && reads(p.left, name)) return true;
+      if (p.type === 'SwitchStatement' && c !== p.discriminant && reads(p.discriminant, name)) return true;
+      if (p.type === 'BlockStatement') {
+        const k = p.body.indexOf(c);
+        if (p.body.slice(0, k).some(s => s.type === 'IfStatement' && leaves(s.consequent) && reads(s.test, name))) return true;
+      }
+    }
+    return false;
+  };
+  /** every reference to an owner's named function, with its parents */
+  /** @type {Map<string, Node[][]>} */
+  const refs = new Map();
+  walk(owner.node, (n, parents) => {
+    const up = parents[parents.length - 1];
+    if (n.type === 'Identifier' && isReference(n, up) && !(up?.type === 'VariableDeclarator' && up.id === n)) refs.set(n.name, [...(refs.get(n.name) ?? []), [...parents, n]]);
+  });
+  /** The name a function is held by: `function go`, `const go = () => …`, `const go = useCallback(() => …)`. @param {Node} fn @param {Node[]} parents */
+  const nameOf = (fn, parents) => {
+    if (fn.type === 'FunctionDeclaration') return fn.id?.name ?? null;
+    const i = parents.indexOf(fn);
+    let p = parents[i - 1];
+    if (p?.type === 'CallExpression') p = parents[i - 2];
+    return p?.type === 'VariableDeclarator' && p.id?.type === 'Identifier' ? p.id.name : null;
+  };
+  /** @param {Field['writes'][number]} w @param {string} name */
+  const pinnedByTest = (w, name) => {
+    if (guarded(w.node, w.parents, name)) return true;
+    // through a named handler: every place that names it runs under a test of the value
+    for (let i = w.parents.length - 1; i >= 0; i--) {
+      const fn = w.parents[i];
+      if (fn === owner.node) break;
+      if (!isFunction(fn)) continue;
+      const n = nameOf(fn, w.parents);
+      const uses = n ? (refs.get(n) ?? []).filter(chain => !chain.includes(fn)) : [];
+      if (uses.length && uses.every(chain => guarded(chain[chain.length - 1], chain.slice(0, -1), name))) return true;
+    }
+    return false;
+  };
+  /** A step after the same function entered another state: past an await in it, or in a timer or answer callback made in it. @param {Field} f @param {Field['writes'][number]} w */
+  const pinnedByTime = (f, w) => f.writes.some(w0 => {
+    if (w0 === w || !w0.fn || w0.node.end > w.node.start) return false;
+    if (w0.value?.type === 'Literal' && w.value?.type === 'Literal' && w0.value.value === w.value.value) return false;
+    const i = w.parents.indexOf(w0.fn);
+    if (i === -1 && w.fn !== w0.fn) return false;
+    // a callback made in w0's function that runs later
+    for (let j = Math.max(i, 0) + 1; j < w.parents.length; j++) if (isFunction(w.parents[j]) && handedOn(w.parents[j], w.parents.slice(0, j))) return true;
+    if (w.fn !== w0.fn) return false;
+    let waited = false;
+    walk(w0.fn, (n) => {
+      if (waited) return false;
+      if (n !== w0.fn && isFunction(n)) return false;
+      if (n.type === 'AwaitExpression' && n.start >= w0.node.end && n.end <= w.node.start) waited = true;
+    });
+    return waited;
+  });
+  return (f, states, isState) => {
+    if (!f.writes.every(w => isState(w) || isNothing(w.value))) return false;
+    const timed = f.writes.some(w => pinnedByTime(f, w));
+    if (!timed && !f.writes.some(w => pinnedByTest(w, f.name))) return false;
+    return states >= 3 || timed;
+  };
+}
+
+/** Calls that run a callback now, for each item: a callback given to one of these is no later step. */
+const NOW = new Set(['map', 'forEach', 'filter', 'reduce', 'some', 'every', 'find', 'findIndex', 'flatMap', 'sort', 'useMemo', 'useCallback', 'flushSync', 'startTransition']);
+
+/**
+ * A callback that runs later: a timer's or an answer's (`deferred`), or one handed to any other call, such as an app's own
+ * timer helper (`after(300, () => setPhase('fill'))`) or a player's event (`p.on('ended', …)`); a callback that runs
+ * now, for each item, is not one. @param {Node} fn @param {Node[]} parents
+ */
+function handedOn(fn, parents) {
+  if (deferred(fn, parents)) return true;
+  const call = parents[parents.length - 1];
+  if (call?.type !== 'CallExpression' || !call.arguments.includes(fn)) return false;
+  const c = unwrap(call.callee);
+  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
+  return !!name && !NOW.has(name);
+}
+
+/** A write of nothing (`null`, `undefined`): a value cleared, one of a machine's resting states. @param {Node | null | undefined} v */
+function isNothing(v) {
+  const u = v && unwrap(v);
+  return !!u && ((u.type === 'Literal' && u.value === null) || (u.type === 'Identifier' && u.name === 'undefined'));
 }
 
 /**

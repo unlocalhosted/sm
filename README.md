@@ -54,7 +54,7 @@ The same finding comes as JSON, with `rule`, `file`, `line`, `message` and `fix`
     <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-react-dark.png"><img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-react-light.png" width="48" height="48" alt="Two states, one empty and one filled, with an arrow from the first to the second"></picture>
       <h3>Read from React</h3>
-      <p><code>useState</code> and refs are read as fields. State that acts like a machine with no table blocks <code>sm check</code>, and <code>sm draft</code> writes the table the code implies.</p>
+      <p><code>useState</code> and refs are read as fields. A value whose next state depends on its last, with no table, blocks <code>sm check</code>; four bugs a component's state can have are found with no table at all.</p>
     </td>
     <td width="50%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-agents-dark.png"><img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/glyph-agents-light.png" width="48" height="48" alt="A terminal prompt beside a pair of braces"></picture>
@@ -102,9 +102,10 @@ shapes are in [`docs/spec.md`](docs/spec.md).
 ## React
 
 State in React components is read too (spec 18): `const [x, setX] = useState(…)` is a field written by `setX`, and a
-`useRef` holding a literal is a field read and written as `r.current`. A component or custom hook with a phase, booleans
-that move together, or a flag held across an `await` and no table is reported, and `sm draft` writes the table its code
-already implies:
+`useRef` holding a literal is a field read and written as `r.current`. A value is reported as a machine with no table when
+what it becomes next depends on what it is now: a step reached only from the one before it, a "Copied" that goes back
+to idle, booleans one handler moves together. A tab bar, a radio choice or a value copied from data is not one: any
+value can follow any other. `sm draft` writes the table the code already implies:
 
 ```sh
 sm draft src/components/CopyChip.tsx           # print the drafted sidecars, with what the code leaves open
@@ -115,7 +116,24 @@ A drafted table holds the states the code writes and compares, and each transiti
 write with no guard is drafted from every other state, and the `open` list says so, along with what only a person can
 decide: which events cancel, and what a late answer does. React tables are sidecars; the component does not change.
 `sm/stale-read` reports a decision made on state after an `await`, or in a timer or promise callback, where it is an
-earlier render's value.
+earlier render's value and another handler can change it meanwhile.
+
+## Bugs found without a table
+
+Four mistakes in a component's state are plain in the code alone (spec 21). Each is an order of events a person can
+cause, and the message says what they would see:
+
+| Rule | The order of events | What goes wrong |
+| --- | --- | --- |
+| `sm/stuck-wait` | the request fails | `saving` was set before the await and is put back only on success: the button stays disabled |
+| `sm/late-answer` | Cancel while a load is out | the answer lands anyway and moves the state back to `done` |
+| `sm/effect-race` | the prop changes while the effect's request is out | the older answer can land last and show data for the old prop |
+| `sm/timer-overlap` | a second click within the delay | the first timer puts "Copied" back early |
+
+How often it is right, on apps it was not built on (hand labels and the scripts in [`bench/precision`](bench/precision)):
+on Twenty and cal.com, all 7 machines it reports are real (before this rule, 6 of the 21 it reported were, besides 26
+busy flags that the bug checks now read); of its 11 bug findings there, 8 are bugs a person can hit, 2 are not, and 1
+turns on whether a library call can fail.
 
 ## Promises and systems
 

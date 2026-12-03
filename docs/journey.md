@@ -463,6 +463,53 @@ nothing.
   animation ends cannot be held yet; a handler passed to a child component is not followed; a state that needs another
   machine's state first (a toast to hover) is not reached.
 
+## 18. Only real machines and the bugs in them (2026-12-03)
+
+**The itch.** The owner was about to announce sm and asked whether it finds what it says it finds. Run on algorecall, an
+app it had never seen, it reported 670 machines with no table. The owner: "we lack data and your algorecall test proved
+it ... make the library robust so it stops picking false signal, only find real machines and then can i also make it
+so i find bugs as well not just machine?"
+
+**How we found it.** Labels, by hand, on four apps: Twenty and cal.com (public, never used to tune sm), algorecall (the
+owner's, never used), crafting-ui (the app spec 18 was tuned on). Each finding's code was read and called real or not.
+On Twenty, 2 of the 10 phase and flag findings were machines; on cal.com, 4 of 11. The rest were tab bars, radio
+choices, monthly or yearly, focus left or right, a text field's value, a measured alignment, and loading flags joined
+because one `disabled={a || b}` read them together. Twenty's other 20 findings, and cal.com's other 6, were single busy
+flags: real states, but a finding that says "no table" tells nobody what goes wrong.
+
+**The system behind it.** 3.10 judged a machine by its syntax: strings written from two places and compared. That is
+true of a tab bar too. What a table adds is the order of events, and a tab bar has none: any tab follows any tab.
+
+**What we chose.** A value is a machine when what it becomes next depends on what it is now (spec 18.3): a write under a
+test of the value itself (directly, in JSX, or through a named handler used only there), or a later step of a function
+that entered another state first (after its await, in its timer). Three or more states, or two where one is left by
+time. Booleans join only when one handler moves them. Every rule came from a labelled miss: the named handler from
+algorecall's `useCallback` steppers, the app's own `after(300, …)` timer helper, the handler climbed out of a frame
+callback for crafting-ui's menu, a reset that joins nothing, a branch that is no reset (cal.com's login). Dead ends: the
+first version kept only 11 of 26 real algorecall machines, because it missed handlers named once and the declaration
+counted as a use.
+
+Then the bugs. A busy flag across an await is the most common state in a React app, and its common mistake is the
+failure path. Four checks, each named for what a person would see (spec 21): a request that fails leaves the button
+disabled (`sm/stuck-wait`); a cancel undone by the answer that lands after it (`sm/late-answer`, the loader bug the
+review found only after a table was drafted, now found with none); an effect's older answer landing last
+(`sm/effect-race`, React's own warning); a second click cut short by the first timer (`sm/timer-overlap`). Each was cut
+back by its own labelled misses: Twenty's metadata calls report failure as a value (`result.status`), its import steps'
+own handlers catch, cal.com's integration forms clear an error message (not a wait), `sleep(200)` before a mutation
+cannot fail but the mutation can, a closing animation's timer finishes the close and ends the same from either click,
+an answer of `true` is the same from every run. The old `sm/stale-read` had 7 findings on the two apps and none was a
+bug; it now needs another handler that can change the value meanwhile, and 1 is left.
+
+**The fix and the proof.** `bench/precision` holds the labels and two scoring scripts. Same final labels, before and
+after: Twenty 0.20 to 1.00, cal.com 0.36 to 1.00, algorecall 0.88 to 0.98, crafting-ui 0.73 to 0.95; 77 of 78 labelled
+machines still found (the lost one, a game session written from three functions with no test of itself, cannot be told
+from a tab bar by its code). Bug findings: 15 real of the 17 labelled, 1 more unsure. On Twenty's 20 busy flags, the 15
+not reported each put the flag back in a `finally` or `catch`, or waited on a call that reports failure as a value.
+`sm check` on Twenty (6,654 files) takes 2.8 s. The suite: 153 of 153.
+
+**Media hooks.** A before/after count per app (30 to 2 on Twenty); cal.com's `PremiumTextfield`, a username check whose
+older answer can land last as you type; the copy button that loses its "Copied" on a second click.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -578,3 +625,7 @@ what exists, and in the order it should be built:
 - `sm coverage` shows which edges no test takes (on plumb: 204 of 251), `sm affected` which tests a change needs (on
   plumb's last 60 commits: 44% of the browser tests' time), an agent reads a machine's contract before it edits, and a
   broken promise comes with its reproduction. [Chapter 16](#16-the-tables-at-work-on-the-tests-and-the-edit-2026-11-30)
+- sm reports a React value as a machine only when it has a history, and finds four bugs with no table: on Twenty and
+  cal.com every machine it reports is real (6 of 21 were), and 8 of its 11 bug findings there are bugs a person can
+  hit. [Chapter 18](#18-only-real-machines-and-the-bugs-in-them-2026-12-03)
+

@@ -1,0 +1,14 @@
+{
+ "sm/implicit-machine|apps/web/components/apps/btcpayserver/Setup.tsx|BTCPaySetupPage|flags:loading,updatable,validating|1": "not",
+ "sm/implicit-machine|apps/web/components/apps/btcpayserver/Setup.tsx|BTCPaySetupPage|flags:loading,validating|1": "machine",
+ "sm/implicit-machine|apps/web/components/security/TwoFactorAuthSection.tsx|TwoFactorAuthSection|flags:disableModalOpen,enableModalOpen,enabled|1": "machine",
+ "sm/implicit-machine|apps/web/modules/auth/forgot-password/forgot-password-view.tsx|ForgotPassword|flags:loading,success|1": "machine",
+ "sm/implicit-machine|apps/web/modules/auth/login-view.tsx|Login|flags:twoFactorLostAccess,twoFactorRequired|1": "machine",
+ "sm/implicit-machine|apps/web/modules/data-table/components/DataTableWrapper.tsx|DataTableWrapper|phase:view|1": "not",
+ "sm/implicit-machine|apps/web/modules/data-table/components/segment/SaveFilterSegmentButton.tsx|SaveFilterSegmentButton|phase:saveMode|1": "not",
+ "sm/implicit-machine|apps/web/modules/event-types/components/MultiplePrivateLinksController.tsx|MultiplePrivateLinksController|phase:selectedType|1": "not",
+ "sm/implicit-machine|apps/web/modules/onboarding/components/onboarding-continuation-prompt.tsx|OnboardingContinuationPrompt|phase:entityType|1": "not",
+ "sm/implicit-machine|apps/web/modules/settings/security/two-factor-auth-view.tsx|TwoFactorAuthView|flags:disableModalOpen,enableModalOpen|1": "machine",
+ "sm/implicit-machine|packages/ui/components/editor/plugins/ToolbarPlugin.tsx|ToolbarPlugin|phase:blockType|1": "not",
+ "sm/implicit-machine|packages/ui/components/popover/AnimatedPopover.tsx|AnimatedPopover|phase:align|1": "not"
+}

@@ -266,7 +266,7 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
   if (parsed.errors.length) return { drafts, skipped: [{ file, machine: '', reason: 'The file does not parse.' }] };
   const { machines } = extractMachines(file, parsed, text, { mode, sidecars });
   const fns = new Set(topLevelFunctions(parsed.program).map(([n]) => n));
-  for (const f of implicitFindings(file, parsed, machines, mode, options)) {
+  for (const f of implicitFindings(file, parsed, machines, mode, { ...options, draft: true })) {
     const [, , scope, detail] = f.key.split('|');
     const [shape, rest] = [detail.slice(0, detail.indexOf(':')), detail.slice(detail.indexOf(':') + 1)];
     // the finding's scope is the owner: `module`, a class, or a function owner (18.3)

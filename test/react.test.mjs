@@ -11,7 +11,7 @@ const F = (/** @type {string} */ name) => fixture('react', name);
 const config = { schema: 1, include: ['*.tsx'], exclude: [] };
 const keys = (/** @type {any} */ r) => r.json.findings.map((/** @type {any} */ f) => [f.rule, f.level, f.key]);
 
-test('implicit: a copy button, a magnifier hook and a refresh latch are machines; a token-guarded latch, two loose toggles and an effect flag are not', () => {
+test('implicit: a copy button, a magnifier hook and a drag are machines; a refresh latch is a stuck wait, not a machine; a token-guarded latch, loose toggles, hover and press, two states and an effect flag are not', () => {
   const root = repo({ 'components.tsx': F('components.tsx') }, { config });
   try {
     const r = sm(root, ['check', 'components.tsx']);
@@ -19,10 +19,8 @@ test('implicit: a copy button, a magnifier hook and a refresh latch are machines
     assert.deepEqual(keys(r), [
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|CopyChip|phase:state|1'],
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|useMagnifier|flags:dragging,lingering|1'],
-      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Refresh|latch:busy|1'],
-      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Key|flags:down,over|1'],
+      ['sm/stuck-wait', 'error', 'sm/stuck-wait|components.tsx|Refresh.go|busy|1'],
       ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Knob|flags:dragging,settled|1'],
-      ['sm/implicit-machine', 'error', 'sm/implicit-machine|components.tsx|Launcher|phase:phase|1'],
     ]);
     assert.match(r.json.findings[0].message, /^`CopyChip\(\)\.state` is a machine without a table: it holds `copied`, `failed`, `idle`/);
     assert.match(r.json.findings[1].message, /^`useMagnifier\(\)` steers on 2 booleans/);
@@ -99,8 +97,9 @@ test('draft: the tables the code implies, with what it cannot say; --write never
     assert.deepEqual(JSON.parse(readFileSync(join(root, '.state/machines/copy-chip-state.json'), 'utf8')), chip.table);
     const again = sm(root, ['draft', 'components.tsx', '--write']);
     assert.deepEqual([again.json.drafts, again.json.written], [[], []]);
+    // with the tables written, what is left is the refresh's bug, which a table does not fix
     const c = sm(root, ['check', 'components.tsx']);
-    assert.equal(c.code, 0, c.stdout);
+    assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.level === 'error').map((/** @type {any} */ f) => f.key), ['sm/stuck-wait|components.tsx|Refresh.go|busy|1']);
   } finally { remove(root); }
 });
 

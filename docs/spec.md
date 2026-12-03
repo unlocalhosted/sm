@@ -536,6 +536,8 @@ or arrow (it has no name, so it can never be removed), under the same `once`/`si
 **Not matched**: element targets (`this.#el.addEventListener`, the owner's own DOM goes with the owner); `once` and
 `signal` listeners; handlers that are member expressions (`this.#unhint`): these are matched by text equality of the
 member chain instead (`addEventListener('keydown', this.#unhint, true)` pairs with `removeEventListener('keydown', this.#unhint, true)`).
+A call at a module's top level, outside any function (an app's entry file listening for `load`): it runs once, as the
+module loads, and lives as long as the page; nothing is left to remove it (2026-12-03, algorecall's two entry files).
 
 **Message**: `` `<ev>` is listened for on <target> and never removed in this owner. `` (inline: `` …with a handler that has no name, so it cannot be removed. ``)
 **Fix**: `` Name the handler, add `removeEventListener('<ev>', <h>)` on the exit path (`close`/`destroy`/`disconnectedCallback`), or pass `{ signal }` from an AbortController the exit aborts. ``
@@ -2041,6 +2043,11 @@ callback that runs later (`setTimeout`, `setInterval`, `requestIdleCallback`, `.
   `` `<x>` here is the value from the render that started this <work, after its await / callback>, not the current one: it cannot see a change made since. ``
   Fix: `` Keep the value in a ref as well (`<x>Ref.current`) and read that, or decide in an updater: `set<X>(prev => …)`. ``
   Key detail `<x>`.
+- Reported only when something else can change `x` while the work waits: a setter call of `x` in another function
+  directly inside the component (a handler), not in an effect's body (an effect's write follows its dependencies, not
+  the person). A callback made in an effect that lists `x` in its dependencies is remade on each change and sees it.
+  (2026-12-03: on Twenty and cal.com, all seven earlier findings had no such writer, or sat in an effect that watched
+  the value; one is left, on cal.com.)
 - Not reported: a read that passes the value on (an argument, a returned value: often meant), and a read after the
   function's own setter call of `x` (`if (p > 0.6 && !ended) setEnded(true); if (p < 0.2 && ended) setEnded(false)` reads
   the old value on purpose, and the syntax cannot tell that from a mistake). A property named like the state
@@ -2052,11 +2059,40 @@ re-reads `status` after its await, and a timer that tests `count`, are both foun
 
 ### 18.3 Implicit machines in React owners
 
-3.10 runs on every React owner, with the React fields as candidates (its plain `let`s too, as for any function owner).
-Writes, comparisons and tests are 18.1's. Shapes: **phase**, **numbered phase**, **flags**, **latch**, with two differences. Booleans are one machine only when
-one function writes them (directly or one call deep) or one condition or `&&`/`||` chain reads them together: a component
-keeps unrelated toggles side by side, so each group is its own finding. A latch whose release after the await sits under
-a comparison (`if (run.current === me)`) has a token and is not reported. The
+3.10 runs on every React owner, with its state and refs as candidates (a plain `let` starts over on every render and
+holds nothing between events). Writes, comparisons and tests are 18.1's. Shapes: **phase**, **numbered phase**,
+**flags**.
+
+**A value is a machine when what it becomes next depends on what it is now** (2026-12-03). A tab bar's value is set by
+whichever tab is clicked, from any tab; a value copied from data (`setMode(e.target.value)`) follows the data. Neither
+has a history a table could check, and on Twenty and cal.com such values were 15 of the 21 findings. A phase or
+numbered phase is reported only when:
+- every write is one of its states (a literal, `null` or `undefined`), never data;
+- at least one write is **pinned** to where it comes from: under a test of the value itself (`if (phase !== 'pick')
+  return`; `phase === 'hook' && <Button onClick={() => setPhase('gate')} />`; a named handler, also through
+  `useCallback`, used only in such places), or a later step of a function that entered another state first (after an
+  await in it, or in a callback it handed on: a timer, an answer, an app's own `after(300, …)`; not one run now, as
+  `map` or `forEach` do);
+- it has three or more states, or two where one is left by time or an answer (`'copied'`, then `'idle'` 1.5 s later).
+  Two states with neither (`left | right`, `ready | going`) are described by their name.
+
+Booleans are one machine only when one handler writes them, directly or one call deep. The handler is the function a
+write runs in, climbed out of any callback it handed on (a frame or timer made in a click handler is that handler's
+work), stopping below the component (a render callback such as `items.map(i => <input onChange={…} />)` is no handler).
+A handler that puts each value back where it started, on every path (a reset), joins nothing. Reading two booleans in
+one condition joins nothing either: `disabled={saving || deleting}` reads two unrelated waits, and hover and press are
+two values side by side. A lone boolean is not reported here: a busy flag held across an await is read by 21's
+`sm/stuck-wait`, which says what goes wrong with it.
+
+`sm draft` drafts as before (2026-11-30): every shape, no history test, booleans joined by a shared condition too, a
+lone latch drafted with its flight. A draft is asked for; `check` reports.
+
+Measured on four apps (bench/precision, hand labels): precision on the labelled findings went from 0.20 to 1.00 on
+Twenty, 0.36 to 1.00 on cal.com, 0.88 to 0.98 on algorecall, 0.73 to 0.95 on crafting-ui; 77 of 78 labelled machines are
+still found. The one lost (a game session's `idle | playing | complete`) is written from three functions with no test of
+its value, and the code alone cannot tell it from a tab bar.
+
+The
 message names the field as `` `<Component>().<x>` ``; the fix names the sidecar and `sm draft`:
 `` Run `sm draft <file>` to write the table these writes make, then decide what it leaves open; or declare it in `.state/machines/<kebab id>.json` with `binding.function: "<Component>"` and `binding.field: "<x>"`. The code need not change. ``
 A component's machine is often written once per copy of a pattern (the copy button's `idle | copied | failed` ten
@@ -2301,3 +2337,58 @@ state looked fine.
 On crafting-ui (copy at `e3a0fc9`): 12 machines with a phase; 10 driven through all three states (30 states), 1 with
 its two other states not reachable in its table, 1 whose handler is in a child component. All 10 copy buttons draw
 their failure ("Clipboard blocked") exactly like their success ("Copied").
+
+
+## 21. Bugs in a component's state found without a table (2026-12-03)
+
+A table lets `prove` try every order of events. Most React state has none, and four mistakes in it are plain in the code
+alone: each is an order of events a person causes (a request that fails, a second click, a cancel while waiting, a prop
+that changes while an answer is out) and what the state then does wrong. Each check runs on every React owner, with a
+table or without one, except where noted. Findings are errors. Key detail: the field.
+
+- **`sm/stuck-wait`**: a function sets a value to a waiting value (`true`, or a non-empty string) before an await that
+  leaves the page, and puts it back (a literal) only on the path where the await succeeds. If the call fails, the value
+  stays set (the button stays disabled, the spinner keeps spinning) until the component remounts.
+  - *Leaves the page*: `fetch`, a dynamic `import()`, a mutation or query, a call named for a request (`save…`,
+    `delete…`, `create…`, `upload`, `send`, `checkout…`, `readText`, …; the list is `OUT` in `src/bugs.mjs`), or
+    `Promise.all` over one. A wait for time (`sleep`, `wait`, `tween`) or a computation in the page fails only on a bug
+    in the code. Each await between the set and the release is tried, not only the first.
+  - *Put back on failure*: a `finally` around the await that puts it back; a `catch` that puts it back; or a `catch`
+    that swallows the failure and lets the function reach a release after the `try`. A `catch` that rethrows hands the
+    question to the next `try` out.
+  - Not reported: an awaited call that catches its own failure (`await x().catch(…)`, `Promise.allSettled`); one whose
+    answer is asked whether it worked (`result.status`, `const { error } = await …`; such an API reports failure as a
+    value; not `fetch`, which still throws on a dropped connection); a call to the component's own function whose every
+    await sits in a `try` that does not rethrow.
+  - Message: `` `<C>().<x>` is set to `<v>` before the await on line <n> and put back only when it succeeds: if `<call>` fails, `<x>` stays `<v>` until the component remounts. ``
+    Fix: `` Put it back in a `finally`: `try { await … } finally { set<X>(<release>) }`, or in the `catch` as well. ``
+- **`sm/late-answer`**: a function sets a waiting value, awaits, then sets an answer value; another handler moves the
+  value to a third value (a cancel, a close, a reset; not an effect that runs once on mount) while the await is out; and
+  the answer's write asks nothing about whether this run is still current (a test of a ref's `current`, an `aborted`
+  signal, or a name like `cancelled`, `ignore`, `active`, `run`, `latest`). The answer lands and undoes the move. Not
+  reported for a field a table binds: its flight-check says the same with the flight's name.
+  - Message: `` If <handler> moves `<x>` to `<v>` while the await on line <n> is out, the answer still lands and moves it to `<answer>`: the move is undone. ``
+- **`sm/effect-race`**: an effect with dependencies sets state from an answer (past an await, or in a `.then`) to a value
+  taken from the answer (not a literal: `setReady(true)` is the same from every run), the request is made from one of
+  the dependencies (named in the awaited call's arguments, the call a `.then` hangs on, or the arguments of a call that
+  starts the effect's own async function), and the effect returns no cleanup. When the dependency changes while the
+  request is out, both answers land and the older can land last. The fix is React's own (react.dev, "Synchronizing with
+  Effects", fetching data): an `ignore` flag the cleanup sets, or an abort.
+  - Message: `` When `<dep>` changes while this effect's request is out, the effect runs again and both answers land; the older one can land last, and `<x>` then shows the answer for the old `<dep>`. ``
+- **`sm/timer-overlap`**: a handler (not an effect) sets a value and starts a `setTimeout` whose callback only puts
+  values back (how long a label shows), without clearing a timer or keeping the one it starts, and nothing stops the
+  handler running again while the value is set (no test of the value or a busy ref before the write, no `disabled` or
+  `loading` on the element that reads it). A second run within the delay is cut short by the first timer. A timer that
+  finishes work (removes the dialog it was closing) ends the same way from either run and is not reported. One finding
+  per timer.
+  - Message: `` Running this again within <ms> ms starts a second timer while the first is still set: the first puts `<x>` back to `<v>` early, cutting the second `<set>` short. ``
+
+Measured on the same four apps (hand labels in bench/precision; the private apps' labels stay local): Twenty 5 real and
+1 unsure (whether a lazy query's promise rejects), cal.com 3 real and 1 not (a local validation that cannot race; plus
+the one 18.2 finding left), crafting-ui 7 real, algorecall none. Of Twenty's 20 busy flags held across an await, the 15
+not reported are each put back in a `finally` or `catch`, or wait on a call that reports failure as a value.
+
+What these checks do not see: a double submit (a handler with no state to read), a wait whose callee's name says nothing
+(an app's own `runCheck()`), state kept outside React (`useAtom`, a store), and any failure path through a function in
+another file.
+

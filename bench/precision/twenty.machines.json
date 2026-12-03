@@ -1,0 +1,12 @@
+{
+ "sm/implicit-machine|packages/twenty-front/src/modules/ai/components/RoutingDebugDisplay.tsx|RoutingDebugDisplay|phase:activeTab|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/modules/ai/components/ToolStepRenderer.tsx|ToolStepRenderer|phase:activeTab|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/modules/object-record/record-field/ui/meta-types/input/components/MultiItemFieldInput.tsx|MultiItemFieldInput|flags:isAddingNewItem,isInputDisplayed|1": "machine",
+ "sm/implicit-machine|packages/twenty-front/src/modules/object-record/record-title-cell/components/RecordTitleDoubleTextInput.tsx|RecordTitleDoubleTextInput|phase:focusPosition|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/modules/settings/billing/components/SettingsBillingSubscriptionInfo.tsx|SettingsBillingSubscriptionInfo|flags:isCancellingIntervalSwitch,isCancellingMeteredSwitch,isCancellingPlanSwitch,isSwitchingInterval,isSwitchingPlan|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/modules/settings/enterprise/components/EnterprisePlanModal.tsx|EnterprisePlanModal|phase:selectedInterval|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/modules/ui/field/input/components/DoubleTextInput.tsx|DoubleTextInput|phase:focusPosition|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/modules/ui/input/components/internal/date/components/RelativeDatePickerHeader.tsx|RelativeDatePickerHeader|phase:draftAmountValue|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/modules/ui/utilities/drag-select/components/DragSelect.tsx|DragSelect|flags:isDragging,isSelecting|1": "machine",
+ "sm/implicit-machine|packages/twenty-front/src/modules/workflow/workflow-run/observability/WorkflowRunStepLogsToolCallRow.tsx|WorkflowRunStepLogsToolCallRow|phase:activeTab|1": "not"
+}

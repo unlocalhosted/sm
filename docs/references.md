@@ -106,3 +106,21 @@ fine", then "support both. mode".
   drafting their tables, and checking the code against them. Measured on algorecall (3,677 files, not used to tune sm)
   and on nine planted cases.
 - Where used: the announcement's wording; no code changed.
+
+## 2026-12-03 · Twenty and cal.com, as test apps (found by us)
+
+- What: Twenty (github.com/twentyhq/twenty, `packages/twenty-front/src` at `b53f1832`) and cal.com
+  (github.com/calcom/cal.com, `apps/web`, `packages/features`, `packages/ui` at `ae027bb`), the checkouts plumb's
+  big-app work already kept on vm-agent.
+- Why: the owner, after the algorecall run: "we lack data ... i think we also have twenty and cal.com as well". Two
+  large apps sm was never tuned on, public, so their labels can live in the repository.
+- What it changed: the history test for machines (spec 18.3) and the four bug checks (spec 21), each rule cut back by a
+  labelled miss in these apps.
+- Where used: journey chapter 18, `bench/precision`.
+
+## 2026-12-03 · React, "Synchronizing with Effects", fetching data (found by us)
+
+- What: react.dev's guidance that an effect fetching data needs a cleanup that ignores a stale answer.
+- Why: the source behind `sm/effect-race` and its fix wording.
+- Where used: spec 21.
+

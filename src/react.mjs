@@ -53,6 +53,22 @@ function after(event, read) {
   return false;
 }
 
+const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
+/** @param {Node} call */
+function effectCall(call) {
+  const c = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
+  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
+  return !!name && EFFECTS.has(name);
+}
+/** An effect around the node lists the state in its dependencies. @param {Node[]} parents @param {string} field */
+function effectWatches(parents, field) {
+  return parents.some(p => {
+    if (!effectCall(p)) return false;
+    const deps = unwrap(p.arguments[1]);
+    return deps?.type === 'ArrayExpression' && deps.elements.some((/** @type {Node} */ e) => unwrap(e)?.type === 'Identifier' && unwrap(e).name === field);
+  });
+}
+
 /** @param {string} file @param {{ program: Node, lines: number[] }} parsed */
 export function reactFindings(file, parsed) {
   const out = [];
@@ -63,6 +79,20 @@ export function reactFindings(file, parsed) {
     const shadowed = shadowedIdentifiers(owner.node, ownerNames(owner));
     const ctx = { isClass: false, owner, shadowed };
     const state = owner.react.state;
+    // Where each state is written, by the function directly inside the component that does it (a handler, an
+    // effect's body). A read can only be old when something else can change the value while this work waits: a write
+    // from another of those functions, outside an effect that runs once on mount (spec 18.2).
+    const top = (/** @type {Node[]} */ ps) => ps.find(p => p !== owner.node && isFunction(p)) ?? null;
+    /** @type {Map<string, Set<Node>>} */
+    const writers = new Map();
+    walk(owner.node, (n, ps) => {
+      const sc = setterCall(ctx, n);
+      if (!sc) return;
+      const t = top(ps);
+      // an effect's write follows what the effect depends on, not the person: it is no change made while the work waits
+      if (!t || effectCall(ps[ps.indexOf(t) - 1])) return;
+      writers.set(sc.field, (writers.get(sc.field) ?? new Set()).add(t));
+    });
     // every function nested in the component, with what makes a state read stale in it
     walk(owner.node, (fn, fnParents) => {
       if (fn === owner.node || !isFunction(fn)) return;
@@ -96,6 +126,10 @@ export function reactFindings(file, parsed) {
         // if (y && x) setX(false)`), and nothing in the syntax says which was meant
         const by = later ? 'callback' : events.find(e => e.field === null && after(e, r));
         if (!by) continue;
+        const mine = top([...fnParents, fn]);
+        if (![...(writers.get(r.field) ?? [])].some(t => t !== mine)) continue;
+        // a callback made in an effect that re-runs when the value changes sees each new value (its timer is remade)
+        if (by === 'callback' && effectWatches(fnParents, r.field)) continue;
         const what = by === 'callback' ? 'callback' : 'work, after its await';
         const set = `set${r.field[0].toUpperCase()}${r.field.slice(1)}`;
         out.push(finding({
