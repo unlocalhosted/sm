@@ -138,6 +138,13 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   }
   // The baseline (spec 8.2): `--baseline <path>` names one; otherwise the committed `.state/baseline.json` applies when it
   // exists, so existing debt passes and only new findings fail; `--no-baseline` shows everything.
+  // spec 22: a table sync generated and no person has edited describes what the code does; its shape is not yet a
+  // decision, so the graph checks on it advise rather than block (a wizard's last step has no way back, and is meant to)
+  {
+    const { untouched } = await import('./sync.mjs');
+    const generated = untouched(root);
+    if (generated.size) for (const f of findings) if (f.machine && generated.has(f.machine) && f.level === 'error' && /^sm\/graph-/.test(f.rule)) f.level = 'advice';
+  }
   let suppressed = 0;
   let kept = findings;
   /** @type {string | null} */
@@ -148,7 +155,22 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   } else if (!flags['no-baseline'] && existsSync(join(root, BASELINE))) baseline = BASELINE;
   if (baseline) {
     const keys = new Set(readBaseline(join(root, baseline), baseline));
-    kept = findings.filter(f => { if (keys.has(f.key)) { suppressed++; return false; } return true; });
+    // spec 22.4: a known finding in a file that moved is still known. A key names its file; when that file is gone, the
+    // same rule, owner and detail in another file is the same finding, moved with its code (a rename never re-raises
+    // the debt the team already accepted)
+    /** @type {Map<string, number>} */
+    const moved = new Map();
+    for (const k of keys) {
+      const [rule, file, scope, detail] = k.split('|');
+      if (file && !existsSync(join(root, file))) { const m = `${rule}|${scope}|${detail}`; moved.set(m, (moved.get(m) ?? 0) + 1); }
+    }
+    kept = findings.filter(f => {
+      if (keys.has(f.key)) { suppressed++; return false; }
+      const [rule, , scope, detail] = f.key.split('|');
+      const m = `${rule}|${scope}|${detail}`;
+      if (moved.get(m)) { moved.set(m, /** @type {number} */ (moved.get(m)) - 1); suppressed++; return false; }
+      return true;
+    });
   }
   if (!flags.advice && flags.advice !== undefined) kept = kept.filter(f => f.level !== 'advice');
   const sorted = sortFindings(kept);

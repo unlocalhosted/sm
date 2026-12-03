@@ -3,6 +3,7 @@
 // `sm`: the state oracle's command line (spec section 5). All answers are sorted JSON on stdout.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { UsageError, BASELINE, findRoot, loadConfig, discover, includeMatcher, relPath, readBaseline } from './config.mjs';
 import { sortFindings, cmp } from './findings.mjs';
 import { openCache, analyzeCached, readIndex, writeIndex, cachedTable, clearCache } from './cache.mjs';
@@ -11,8 +12,8 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 
 const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
-const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach'];
+const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text']);
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -160,16 +161,71 @@ async function hook(env, cwd, flags, check) {
   try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { /* not JSON: nothing to check */ }
   const file = input?.tool_input?.file_path;
   if (typeof file !== 'string' || !file) return 0;
-  const { staged, 'changed-since': since, ...own } = flags;   // the hook names its one file; git selection does not apply
-  const { answer } = await check({ env, cwd, files: [file], flags: own, includeMatcher, relPath, statSync, updateIndex });
-  // spec 19.3: what the edit changed in behaviour, said before any finding
-  const changed = await behaviourOf(env, cwd, file);
-  if (!answer.summary.error) {
-    if (changed) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: changed } }) + '\n');
+  // a hook never stands in the way because sm itself failed: it says so in a line and lets the edit stand
+  try {
+    const rel = relPath(env.root, cwd, file);
+    const { staged, 'changed-since': since, ...own } = flags;   // the hook names its one file; git selection does not apply
+    // spec 22: where sync keeps the tables, an edit's tables follow it before it is checked
+    let kept = '';
+    const { GENERATED, sync } = await import('./sync.mjs');
+    if (existsSync(join(env.root, GENERATED)) && (await includeMatcher(env.config))(rel)) {
+      const { actions } = await sync({ env, cwd, files: [rel], flags: {}, check, helpers: { includeMatcher, relPath, statSync, updateIndex } });
+      if (actions.length) kept = syncText(actions);
+    }
+    const { answer } = await check({ env, cwd, files: [file], flags: own, includeMatcher, relPath, statSync, updateIndex });
+    // spec 19.3: what the edit changed in behaviour, said before any finding
+    const changed = await behaviourOf(env, cwd, file);
+    // spec 22.3: the findings this edit brought, against the file as committed; the ones that were there before are
+    // counted, not listed, so an agent fixes what it did and is not sent after old debt
+    const before = await committedKeys(env, rel);
+    const errors = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
+    const mine = before ? errors.filter((/** @type {any} */ f) => !takeKey(before, f.key)) : errors;
+    const old = errors.length - mine.length;
+    const context = [changed, kept, old ? `${old} finding${old > 1 ? 's were' : ' was'} already in ${rel} before this edit (not yours; \`sm check ${rel}\` lists them).` : ''].filter(Boolean).join('\n\n');
+    if (!mine.length) {
+      if (context) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }) + '\n');
+      return 0;
+    }
+    process.stderr.write((context ? context + '\n\n' : '') + textOf(mine, `Your edit to ${rel} brought ${mine.length} finding${mine.length > 1 ? 's' : ''}:`));
+    return 2;
+  } catch (error) {
+    process.stderr.write(`sm could not check this edit (${String(/** @type {any} */ (error)?.message ?? error).split('\n')[0]}); the edit stands.\n`);
     return 0;
   }
-  process.stderr.write((changed ? changed + '\n\n' : '') + render(answer));
-  return 2;
+}
+
+/** The error keys of the file as committed, analysed alone, as a multiset (key without its ordinal → count), or null with no HEAD. @param {Env} env @param {string} rel */
+async function committedKeys(env, rel) {
+  let text;
+  try { text = execFileSync('git', ['show', `HEAD:${rel}`], { cwd: env.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch { return existsSyncHead(env.root) ? new Map() : null; }
+  const { findings } = await analyzeCached(env.cache, rel, text, true);
+  /** @type {Map<string, number>} */
+  const out = new Map();
+  for (const f of findings) if (f.level === 'error') { const k = f.key.replace(/\|\d+$/, ''); out.set(k, (out.get(k) ?? 0) + 1); }
+  return out;
+}
+/** A repository with a HEAD: a file missing from it is new, so all its findings are the edit's. @param {string} root */
+function existsSyncHead(root) {
+  try { execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root, stdio: 'ignore' }); return true; } catch { return false; }
+}
+/** Takes one of a key from the multiset; false when none was left. @param {Map<string, number>} keys @param {string} key */
+function takeKey(keys, key) {
+  const k = key.replace(/\|\d+$/, '');
+  const n = keys.get(k) ?? 0;
+  if (!n) return false;
+  keys.set(k, n - 1);
+  return true;
+}
+
+/**
+ * Findings as text for an agent or a person: where, what goes wrong, and the fix, one finding to a few lines. About a
+ * quarter of the JSON's size, with nothing an agent needs left out (spec 22.3).
+ * @param {any[]} findings @param {string} head
+ */
+export function textOf(findings, head) {
+  const lines = [head];
+  for (const f of findings) lines.push('', `${f.file}:${f.line}  ${f.rule.replace('sm/', '')}`, `  ${f.message}`, `  Fix: ${f.fix}`);
+  return lines.join('\n') + '\n';
 }
 
 /** The change in behaviour an edit made to the tables of one file, against HEAD (spec 19.3), or null. @param {Env} env @param {string} cwd @param {string} file */
@@ -282,12 +338,209 @@ async function draft(env, cwd, args, flags) {
   return 0;
 }
 
+/** The code files a git selection names: staged (`--staged`) or changed since a ref. @param {string} root @param {Record<string, string | boolean>} flags */
+function gitFiles(root, flags) {
+  if (!flags.staged && typeof flags['changed-since'] !== 'string') return [];
+  const args = flags.staged ? ['diff', '--name-only', '--cached', '--diff-filter=d'] : ['diff', '--name-only', String(flags['changed-since'])];
+  try { return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean); } catch { return []; }
+}
+
+/**
+ * `sm sync [files…] [--staged] [--check] [--stage] [--hook]` (spec 22): keep the side-loaded tables in step with the code.
+ * `--check` writes nothing and exits 1 when something would change (for CI); `--stage` adds what it wrote to git's index
+ * (for a pre-commit hook); `--hook` reads Claude Code's PostToolUse JSON and syncs the edited file, saying what it did.
+ * @param {Env} env @param {string} cwd @param {string[]} args @param {Record<string, string | boolean>} flags
+ */
+async function syncCommand(env, cwd, args, flags) {
+  const { sync } = await import('./sync.mjs');
+  const { check } = await import('./check.mjs');
+  let files = args.map(a => relPath(env.root, cwd, a));
+  if (flags.hook) {
+    /** @type {any} */
+    let input = null;
+    try { input = JSON.parse(readFileSync(0, 'utf8')); } catch { /* not JSON */ }
+    const f = input?.tool_input?.file_path;
+    if (typeof f !== 'string' || !f) return 0;
+    files = [relPath(env.root, cwd, f)];
+  }
+  files.push(...gitFiles(env.root, flags));
+  const included = await includeMatcher(env.config);
+  files = [...new Set(files)].filter(f => included(f)).sort(cmp);
+  if ((flags.hook || flags.staged) && !files.length) { if (!flags.hook) emit({ actions: [], command: 'sync', schema: 1 }); return 0; }
+  const { actions, changed } = await sync({ env, cwd, files, flags, check, helpers: { includeMatcher, relPath, statSync, updateIndex } });
+  if (flags.hook) {
+    if (actions.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: syncText(actions) } }) + '\n');
+    return 0;
+  }
+  emit({ actions, command: 'sync', schema: 1 });
+  return flags.check && changed ? 1 : 0;
+}
+
+/** What sync did, in lines an agent reads. @param {{ id: string, action: string, file?: string, from?: any, to?: any, why?: string }[]} actions */
+export function syncText(actions) {
+  const said = (/** @type {any} */ b) => b ? `${b.file} ${b.function ? `${b.function}()` : b.owner}` : '';
+  return ['sm kept the state tables (.state/machines) in step with your edit; commit them with it:',
+    ...actions.map(a => a.action === 'moved' ? `- ${a.id}: moved, now bound to ${said(a.to)}`
+      : a.action === 'updated' ? `- ${a.id}: updated to follow the code`
+      : a.action === 'drafted' ? `- ${a.id}: drafted for a new machine in ${a.file}`
+      : a.action === 'removed' ? `- ${a.id}: removed, ${a.why}`
+      : `- ${a.id}: orphaned, ${a.why}`)].join('\n');
+}
+
+// the repository's own sm, never a package named `sm` from the registry (`npx sm` would fetch someone else's tool)
+const RUN = './node_modules/.bin/sm';
+const SOURCES = ['src', 'app', 'apps', 'lib', 'packages', 'pages', 'components', 'client', 'server'];
+const EXCLUDE = ['**/*.d.ts', '**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**', '**/coverage/**', '**/*.test.*', '**/*.spec.*',
+  '**/*.stories.*', '**/__tests__/**', '**/__mocks__/**', '**/test/**', '**/tests/**', '**/fixtures/**', '**/generated/**', '**/*.min.js'];
+
+/**
+ * `sm init [--claude] [--git] [--ci]` (spec 22.1): onboard a codebase without editing a line of its code. Writes
+ * `.state/config.json` (the source folders it finds), generates a table for every machine `check` reports (`sync`),
+ * records today's findings as the baseline so only new ones fail, and writes the hook scripts under `.state/hooks/`.
+ * Each flag wires one of them where it runs, never over a file that is there: `--claude` merges the edit hook into
+ * `.claude/settings.json`, `--git` installs the pre-commit hook (or says the line to add to husky or lefthook), `--ci`
+ * writes a GitHub workflow.
+ * @param {string} cwd @param {Record<string, string | boolean>} flags
+ */
+async function initCommand(cwd, flags) {
+  let root = typeof flags.root === 'string' ? join(cwd, flags.root) : cwd;
+  try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
+  const steps = [];
+  const configPath = join(root, '.state/config.json');
+  if (!existsSync(configPath)) {
+    const { readdirSync } = await import('node:fs');
+    const dirs = SOURCES.filter(d => existsSync(join(root, d)));
+    const include = dirs.length ? dirs.map(d => `${d}/**/*.{ts,tsx,js,jsx,mjs,cjs}`) : ['**/*.{ts,tsx,js,jsx,mjs,cjs}'];
+    void readdirSync;
+    mkdirSync(join(root, '.state'), { recursive: true });
+    writeFileSync(configPath, render({ exclude: EXCLUDE, include, mode: 'config', schema: 1 }));
+    steps.push({ step: 'config', path: '.state/config.json', include });
+  } else steps.push({ step: 'config', path: '.state/config.json', kept: true });
+  const config = loadConfig(root);
+  /** @type {Env} */
+  const env = { root, config, cache: openCache(root, config, !flags['no-cache']), log: openLog(root, false) };
+  const started = Date.now();
+  const { sync } = await import('./sync.mjs');
+  const { check } = await import('./check.mjs');
+  const helpers = { includeMatcher, relPath, statSync, updateIndex };
+  const { actions } = await sync({ env, cwd: root, files: [], flags: {}, check, helpers });
+  steps.push({ step: 'tables', generated: actions.filter(a => a.action === 'drafted').length, path: '.state/machines/', ms: Date.now() - started });
+  // today's findings are the baseline: a team starts from where it is, and only what is new fails
+  const t1 = Date.now();
+  const base = join(root, BASELINE);
+  if (!existsSync(base)) {
+    const { answer } = await check({ env, cwd: root, files: [], flags: { 'no-baseline': true }, ...helpers });
+    const keys = [...new Set(answer.findings.filter((/** @type {any} */ f) => f.level === 'error').map((/** @type {any} */ f) => f.key))].sort(cmp);
+    writeFileSync(base, render({ keys, schema: 1 }));
+    steps.push({ step: 'baseline', path: BASELINE, known: keys.length, ms: Date.now() - t1 });
+  } else steps.push({ step: 'baseline', path: BASELINE, kept: true });
+  // the hook scripts, in sm's own folder
+  const hooks = join(root, '.state/hooks');
+  mkdirSync(hooks, { recursive: true });
+  const preCommit = `#!/bin/sh
+# sm (spec 22.2): keep the state tables in step with the staged code, add them to the commit, then check what is staged.
+# A failure of sm itself never blocks the commit; findings that are new do.
+cd "$(git rev-parse --show-toplevel)" || exit 0
+if [ ! -x ${RUN} ]; then echo "sm: not installed here (npm i -D @unlocalhosted/sm); the commit goes ahead" >&2; exit 0; fi
+${RUN} sync --staged --stage > /dev/null 2>&1 || echo "sm: sync could not run; the commit goes ahead" >&2
+out=$(${RUN} check --staged --text --no-log 2>&1)
+status=$?
+if [ $status -eq 1 ]; then printf '%s\\n' "$out" >&2; exit 1; fi
+[ $status -ne 0 ] && echo "sm: check could not run; the commit goes ahead" >&2
+exit 0
+`;
+  writeFileSync(join(hooks, 'pre-commit'), preCommit, { mode: 0o755 });
+  const claudeHooks = { hooks: { PostToolUse: [
+    { matcher: 'Edit|Write|MultiEdit', hooks: [{ type: 'command', command: `${RUN} check --hook` }] },
+    { matcher: 'Read', hooks: [{ type: 'command', command: `${RUN} contract --hook` }] },
+  ] } };
+  writeFileSync(join(hooks, 'claude-settings.json'), render(claudeHooks));
+  const workflow = `name: sm
+on: [pull_request]
+jobs:
+  state:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      # the tables must be in step with the code (an edit made without the hooks shows here)
+      - run: ${RUN} sync --check
+      # new findings fail; the ones in .state/baseline.json do not
+      - run: ${RUN} check --text --no-log
+`;
+  writeFileSync(join(hooks, 'github-workflow.yml'), workflow);
+  steps.push({ step: 'hooks', path: '.state/hooks/', files: ['pre-commit', 'claude-settings.json', 'github-workflow.yml'] });
+  // the cache and the log are this machine's, never the repository's
+  const ignore = join(root, '.state/.gitignore');
+  if (!existsSync(ignore)) writeFileSync(ignore, 'cache/\nlog.jsonl*\nopen.json\n');
+  // wiring, only where asked and never over what is there
+  if (flags.claude) steps.push(wireClaude(root, claudeHooks));
+  if (flags.git) steps.push(wireGit(root));
+  if (flags.ci) {
+    const wf = join(root, '.github/workflows/sm.yml');
+    if (existsSync(wf)) steps.push({ step: 'ci', path: '.github/workflows/sm.yml', kept: true });
+    else { mkdirSync(dirname(wf), { recursive: true }); writeFileSync(wf, workflow); steps.push({ step: 'ci', path: '.github/workflows/sm.yml', written: true }); }
+  }
+  const next = [
+    ...(flags.claude ? [] : ['Agents: merge .state/hooks/claude-settings.json into .claude/settings.json, or run `sm init --claude`.']),
+    ...(flags.git ? [] : ['Commits: run `sm init --git`, or add `sh .state/hooks/pre-commit` to your husky or lefthook pre-commit.']),
+    ...(flags.ci ? [] : ['CI: copy .state/hooks/github-workflow.yml to .github/workflows/, or run `sm init --ci`.']),
+    'Commit .state/: the config, the tables, generated.json, the baseline and the hooks (its cache and log are ignored).',
+  ];
+  emit({ command: 'init', next, root, schema: 1, steps });
+  return 0;
+}
+
+/** Merges sm's hooks into `.claude/settings.json`, keeping every hook that is there. @param {string} root @param {any} ours */
+function wireClaude(root, ours) {
+  const path = join(root, '.claude/settings.json');
+  /** @type {any} */
+  let settings = {};
+  if (existsSync(path)) {
+    try { settings = JSON.parse(readFileSync(path, 'utf8')); } catch { return { step: 'claude', path: '.claude/settings.json', kept: true, why: 'it is not JSON; merge .state/hooks/claude-settings.json by hand' }; }
+  }
+  settings.hooks ??= {};
+  settings.hooks.PostToolUse ??= [];
+  let added = 0;
+  for (const h of ours.hooks.PostToolUse) {
+    const there = settings.hooks.PostToolUse.some((/** @type {any} */ x) => (x.hooks ?? []).some((/** @type {any} */ y) => y.command === h.hooks[0].command));
+    if (!there) { settings.hooks.PostToolUse.push(h); added++; }
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(settings, null, 2) + '\n');
+  return { step: 'claude', path: '.claude/settings.json', added };
+}
+
+/** Installs the pre-commit hook where git runs it, unless a hook manager or an existing hook owns it. @param {string} root */
+function wireGit(root) {
+  let hooksPath = '';
+  try { hooksPath = execFileSync('git', ['config', 'core.hooksPath'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* unset */ }
+  const line = 'sh .state/hooks/pre-commit';
+  if (hooksPath || existsSync(join(root, '.husky')) || existsSync(join(root, 'lefthook.yml'))) {
+    return { step: 'git', kept: true, why: `a hook manager runs this repository's hooks (${hooksPath || (existsSync(join(root, '.husky')) ? '.husky' : 'lefthook.yml')}); add \`${line}\` to its pre-commit` };
+  }
+  let gitDir = '';
+  try { gitDir = execFileSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return { step: 'git', kept: true, why: 'not a git repository' }; }
+  const target = join(root, gitDir, 'pre-commit');
+  if (existsSync(target)) {
+    if (readFileSync(target, 'utf8').includes(line)) return { step: 'git', path: target, kept: true, why: 'already installed' };
+    return { step: 'git', path: target, kept: true, why: `a pre-commit hook is there; add \`${line}\` to it` };
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, `#!/bin/sh\n${line}\n`, { mode: 0o755 });
+  return { step: 'git', path: target, written: true };
+}
+
 /** @param {string[]} argv */
 async function main(argv) {
   const { positional, flags } = parseArgs(argv);
   const [command, ...args] = positional;
   if (!command || !COMMANDS.includes(command)) throw new UsageError('unknown-command', `Unknown command \`${command ?? ''}\`. Commands: ${COMMANDS.join(', ')}.`);
   const cwd = process.cwd();
+  if (command === 'init') return initCommand(cwd, flags);
   const root = findRoot(cwd, typeof flags.root === 'string' ? flags.root : undefined);
   if (command === 'cache') {
     if (args[0] !== 'clear') throw new UsageError('unknown-command', 'Unknown cache command. Commands: cache clear.');
@@ -372,6 +625,11 @@ async function run(env, command, args, flags, cwd, argv) {
     const { check } = await import('./check.mjs');
     if (flags.hook) return hook(env, cwd, flags, check);
     const { code, answer } = await check({ env, cwd, files: args, flags, includeMatcher, relPath, statSync, updateIndex });
+    if (flags.text) {
+      const shown = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
+      process.stdout.write(shown.length ? textOf(shown, `sm: ${shown.length} finding${shown.length > 1 ? 's' : ''}${answer.suppressed ? ` (${answer.suppressed} known, in the baseline)` : ''}:`) : `sm: no findings${answer.suppressed ? ` (${answer.suppressed} known, in the baseline)` : ''}.\n`);
+      return code;
+    }
     emit(answer);
     return code;
   }
@@ -392,6 +650,7 @@ async function run(env, command, args, flags, cwd, argv) {
     return failed.length ? 1 : 0;
   }
   if (command === 'draft') return draft(env, cwd, args, flags);
+  if (command === 'sync') return syncCommand(env, cwd, args, flags);
   if (command === 'contract') return contract(env, cwd, args, flags);
   if (command === 'reach') {
     asked(env.log, argv, null);

@@ -95,7 +95,8 @@ export function git(root, args) {
 export async function diffMachines({ root, ref, files, included, working, analyze }) {
   const { isSidecar, readSidecar } = await import('./sidecar.mjs');
   const listed = git(root, ['ls-tree', '-r', '--name-only', ref]).split('\n').filter(Boolean);
-  const atRef = listed.filter(f => (included(f) || isSidecar(f)) && (!files.length || files.includes(f))).sort(cmp);
+  // a sidecar counts for the files it binds, not for its own path (the edit hook names a code file)
+  const atRef = listed.filter(f => (included(f) || isSidecar(f)) && (!files.length || files.includes(f) || isSidecar(f))).sort(cmp);
   /** @type {Map<string, Canonical>} */
   const before = new Map();
   for (const file of atRef) {
@@ -103,6 +104,7 @@ export async function diffMachines({ root, ref, files, included, working, analyz
     if (isSidecar(file)) {
       // A sidecar's table stands on its own (spec 13.6): read it as at the ref, binding aside.
       const m = await readSidecar(file, text);
+      if (files.length && !files.includes(file) && !(m.code && files.includes(m.code))) continue;
       if (m.canonical && !before.has(m.id)) before.set(m.id, m.canonical);
       continue;
     }
