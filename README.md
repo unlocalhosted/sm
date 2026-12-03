@@ -20,6 +20,22 @@ sm reads your code, finds these machines, writes each one down as a small table,
 code has. It doesn't run your app, doesn't use an LLM, and never edits your code: everything it writes goes in a
 `.state/` folder.
 
+## How it works
+
+```text
+your code ──read──▶ machines it finds ──write──▶ .state/machines/*.json ──▶ sm prove: every order of events tried
+    │                                                                 │
+    └──────────────────────── sm check: the bugs, with a fix ◀──────────┘
+```
+
+1. **Find.** sm parses your files and looks for values whose next state depends on their current one. A wizard's step
+   counts. A tab bar doesn't, because any tab can follow any tab.
+2. **Write down.** Each machine gets a small JSON table beside your code: its states, and the events that move it from
+   one to the next.
+3. **Check.** sm compares the code with its table, and looks for the five bugs below. This part needs no table at all.
+4. **Prove.** If you add a promise to a table ("the notice only shows while sending"), `sm prove` tries every order of
+   clicks, answers and cancels, and shows the steps that break it.
+
 ## Set up
 
 ```sh
@@ -80,6 +96,21 @@ src/Checkout.tsx:42  stuck-wait
 The tables keep up with the code by themselves. When an agent renames a component or adds a step, sm updates its table.
 If a person has edited a table, sm leaves its contents alone.
 
+## Compared with other tools
+
+| | sm | everystate | XState | Spock |
+| --- | --- | --- | --- | --- |
+| What it is | a checker for state in your existing code | a TLA+ model checker | a library to run state machines in your app | a model checker with its own language |
+| You write | nothing to start | a TLA+ spec | your machine, in XState's API | a `.spock` model |
+| Reads your existing code | yes | no | no | no |
+| Finds machines nobody wrote down | yes | no | no | no |
+| Finds bugs with no model | yes | no | no | no |
+| Tries every order of events | yes, through everystate | yes | no | yes |
+| Runs inside your app | no | no | yes | no |
+
+They fit together. XState is for writing a machine on purpose, and everystate and Spock check a model you wrote by hand.
+sm starts from the code you already have and finds the machines in it. It uses everystate to do the proving.
+
 ## How well it works
 
 Tested on twelve codebases, including VS Code, Twenty, cal.com, Next.js, Node and Bun. Of the machines it reports, 91%
@@ -89,5 +120,5 @@ are real, and of the bugs it reports, 25 of the 32 that could be checked by hand
 It works best on React and TypeScript classes. It can't follow a request or an error handler into another file, and it
 judges whether a call can fail by its name.
 
-The full numbers, the comparison with everystate and XState, and every rule are in
+The full numbers and every rule are in
 [`docs/details.md`](docs/details.md) and [`docs/spec.md`](docs/spec.md).
