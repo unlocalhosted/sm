@@ -94,3 +94,15 @@ fine", then "support both. mode".
 - What it changed: showed that sm read no React state (chapter 14); then the place every React rule was tuned, finding by
   finding (chapter 15). Its code is private and none of it is in sm: the test fixtures are written after its shapes.
 - Where used: journey chapters 14 and 15, spec 18.
+
+## 2026-12-03 · Leo (@leostera) on X, and a benchmark table of Spock (shared by the owner)
+
+- What: a reply to the owner's question "would it parse the code and find the implicit state machines?": "you need an
+  agent (or you) to write .spock models just like .tla+ or any other formal spec language"; and a table of time per
+  state for Spock, TLA+ (TLC), everystate and tsmodel, with Spock 3-50x faster.
+- Why: the owner was deciding whether and how to announce sm, next to everystate's author and a new checker.
+- What it changed: an accuracy review before the announcement. sm checks no states itself (everystate does), so the
+  speed table is about the engine under sm; what sm adds is the step before it: finding the machines in the code,
+  drafting their tables, and checking the code against them. Measured on algorecall (3,677 files, not used to tune sm)
+  and on nine planted cases.
+- Where used: the announcement's wording; no code changed.
