@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.1 (2026-12-04)
+
+- **Fixed: `sm init` hid real bugs.** A generated table switched off `sm/stuck-wait` on a class's flags and
+  `sm/late-answer` on a component's state, deferring to table checks that only run when a table names a token, which a
+  generated table never does. After `init`, a stuck flag was no longer reported at all. Both checks now run on state a
+  generated table binds (late-answer still defers to a table with a token).
+- `sm/stuck-wait` no longer reports an early return on a check that this run was replaced (`if (this.#flight !==
+  flight) return`): a newer run owns the value. A return on a cancel flag still counts: nothing takes over.
+
 ## 0.13.0 (2026-12-03)
 
 - **`sm init`**: onboard a repository without editing its code. Writes `.state/` only: a config for the source folders it

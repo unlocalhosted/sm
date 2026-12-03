@@ -20,7 +20,7 @@ import { shadowedIdentifiers } from './scope.mjs';
 /** A wait for time, or one that has already caught its failure, cannot fail. */
 const TIME = /^(wait|sleep|delay|tick|nextFrame|frame|raf|tween|animate|after|pause|settle|idle|timeout|yieldToMain|nextTick)$/i;
 /** A name that says a run is no longer current, or that the component has gone. */
-const STALE = /cancel|ignore|stale|abort|active|mounted|alive|current|latest|unmount|disposed|valid|live|run|token|seq|generation|request/i;
+const STALE = /cancel|ignore|stale|abort|active|mounted|alive|current|latest|unmount|disposed|valid|live|run|token|seq|generation|request|flight|epoch|version/i;
 const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
 
 /**
@@ -40,7 +40,9 @@ export function bugFindings(file, parsed, machines = []) {
     const owner = /** @type {import('./machine.mjs').Owner} */ (findOwner(parsed.program, 'module', name));
     if (!owner?.react?.state.size) continue;
     const ctx = { isClass: false, owner, shadowed: shadowedIdentifiers(owner.node, ownerNames(owner)) };
-    const bound = new Set(machines.filter(m => m.table?.function === name).flatMap(m => [m.table?.field, ...(m.table?.flags ?? [])]).filter(Boolean));
+    // a late answer on state a table binds is that table's flight-check, which runs only when the table names a token; a
+    // generated table has none, so the check here stays on for it
+    const bound = new Set(machines.filter(m => m.table?.function === name && m.table?.token).flatMap(m => [m.table?.field, ...(m.table?.flags ?? [])]).filter(Boolean));
     /** @type {Write[]} */
     const writes = [];
     /** @type {Map<string, number>} how often each state is read where it decides or shows something */
@@ -160,9 +162,9 @@ export function bugFindings(file, parsed, machines = []) {
       const k = m ? keyName(m.key, m.computed) : null;
       return k ? `${cls.name}.${k}` : cls.name;
     };
-    const boundHere = new Set(machines.filter(m => m.table?.owner === cls.name && !m.table?.function).flatMap(m => [m.table?.field, m.table?.token, ...(m.table?.flags ?? [])]).filter(Boolean));
     for (const w of writes) {
-      if (!w.fn || !tested.get(w.field) || !isSet(w.value) || boundHere.has(w.field)) continue;
+      // a table does not cover the failure path (spec 21.1): the check runs whether a table binds the field or not
+      if (!w.fn || !tested.get(w.field) || !isSet(w.value)) continue;
       const releases = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, /** @type {Node} */ (w.fn)) && literal(r.value) && !same(r.value, w.value));
       if (!releases.length) continue;
       const fn = /** @type {Node} */ (w.fn);
@@ -377,6 +379,26 @@ function handlesOwnMethod(cls, wait) {
   return any && !bare;
 }
 
+/**
+ * A test that this run has been replaced: the current token compared with this run's own copy of it
+ * (`this.#flight !== flight`, `run.current !== mine`). A newer run then owns the value and puts it back. A cancel flag
+ * (`token.isCancellationRequested`) is not one: nothing takes over, and a return on it leaves the value set (VS Code's
+ * tree find).
+ * @param {Node} test
+ */
+function asksRun(test) {
+  let hit = false;
+  walk(test, (u) => {
+    if (hit) return false;
+    if (u.type !== 'BinaryExpression' || !['===', '!==', '==', '!='].includes(u.operator)) return;
+    const sides = [unwrap(u.left), unwrap(u.right)];
+    const held = sides.some(x => x?.type === 'MemberExpression' && !x.computed && (unwrap(x.object)?.type === 'ThisExpression' || x.property?.name === 'current'));
+    const mine = sides.some(x => x?.type === 'Identifier');
+    if (held && mine) hit = true;
+  });
+  return hit;
+}
+
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The first await in the function body (not in a nested function) after an offset. @param {Node} fn @param {number} from @returns {Node | null} */
@@ -534,13 +556,16 @@ function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn)) {
     if (n.type !== 'ReturnStatement' || n.start < after.end || n.start > first) return;
     // a `finally` around it (from the `try` block or its `catch`) that releases
     const covered = parents.some((t, i) => t.type === 'TryStatement' && (parents[i + 1] === t.block || parents[i + 1] === t.handler) && t.finalizer && releases.some(r => r.node.start >= t.finalizer.start && r.node.end <= t.finalizer.end));
+    // a return because this run is no longer the current one (`if (this.#flight !== flight) return`): a newer run owns
+    // the value and puts it back, so leaving it is right
+    const superseded = parents.some(t => t.type === 'IfStatement' && t.end >= n.end && t.start <= n.start && asksRun(t.test));
     // the return hands on to a function that releases (`return cleanUp(result)`)
     const handsOn = !!n.argument && holders.some(holder => { let named = false; walk(/** @type {Node} */ (n.argument), (u) => { if (u.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && holder && localFunction(unwrap(u.callee).name) === holder) named = true; }); return named; });
     // the page is left just before it (`navigate(…); return;`): the component goes with it
     const block = parents[parents.length - 1];
     const prev = block?.type === 'BlockStatement' ? block.body[block.body.indexOf(n) - 1] : null;
     const leaves = !!prev && prev.type === 'ExpressionStatement' && /^(navigate|navigateApp|navigateSettings|push|replace|redirect|assign|reload|close|onClose|closeModal|onSuccess|onDone)$/.test(calleeName(prev.expression) ?? '');
-    if (!covered && !handsOn && !leaves) found = n;
+    if (!covered && !handsOn && !leaves && !superseded) found = n;
   });
   return found;
 }

@@ -3,6 +3,8 @@
 // two of the owner's apps (bench/precision), written fresh here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fixture, remove, repo, sm } from './helpers.mjs';
 
 const config = { schema: 1, include: ['*.tsx'], exclude: [] };
@@ -47,3 +49,16 @@ test('a class flag held across a request: stuck when the request fails or an ear
   } finally { remove(root); }
 });
 
+
+test('sm init does not hide a bug: a generated table binds the flag, and the stuck wait is still reported', () => {
+  const root = repo({ 'src/server.ts': fixture('bugs', 'server.ts') }, { config: null });
+  try {
+    const init = sm(root, ['init']);
+    assert.equal(init.code, 0, init.stdout + init.stderr);
+    const r = sm(root, ['check', '--no-baseline', '--no-cache']);
+    assert.deepEqual(r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stuck-wait').map((/** @type {any} */ f) => f.key),
+      ['sm/stuck-wait|src/server.ts|Poller.tick|running|1', 'sm/stuck-wait|src/server.ts|Finder.search|searching|1']);
+    const base = JSON.parse(readFileSync(join(root, '.state/baseline.json'), 'utf8'));
+    assert.equal(base.keys.filter((/** @type {string} */ k) => k.startsWith('sm/stuck-wait')).length, 2, 'the baseline records them as known, not as gone');
+  } finally { remove(root); }
+});
