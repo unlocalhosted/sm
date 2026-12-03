@@ -8,5 +8,6 @@
  "sm/implicit-machine|packages/twenty-front/src/modules/ui/field/input/components/DoubleTextInput.tsx|DoubleTextInput|phase:focusPosition|1": "not",
  "sm/implicit-machine|packages/twenty-front/src/modules/ui/input/components/internal/date/components/RelativeDatePickerHeader.tsx|RelativeDatePickerHeader|phase:draftAmountValue|1": "not",
  "sm/implicit-machine|packages/twenty-front/src/modules/ui/utilities/drag-select/components/DragSelect.tsx|DragSelect|flags:isDragging,isSelecting|1": "machine",
- "sm/implicit-machine|packages/twenty-front/src/modules/workflow/workflow-run/observability/WorkflowRunStepLogsToolCallRow.tsx|WorkflowRunStepLogsToolCallRow|phase:activeTab|1": "not"
+ "sm/implicit-machine|packages/twenty-front/src/modules/workflow/workflow-run/observability/WorkflowRunStepLogsToolCallRow.tsx|WorkflowRunStepLogsToolCallRow|phase:activeTab|1": "not",
+ "sm/implicit-machine|packages/twenty-front/src/testing/profiling/components/ProfilingQueueEffect.tsx|ProfilingQueueEffect|phase:profilingSessionStatus|1": "machine"
 }

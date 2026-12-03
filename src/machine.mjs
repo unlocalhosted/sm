@@ -753,6 +753,17 @@ function hookOf(node) {
   return name === 'useState' || name === 'useRef' ? name : null;
 }
 
+/** `const [x, setX] = useSomething(…)`: a hook call destructured into a value and a setter named for it. @param {Node} d */
+function storeHook(d) {
+  const n = unwrap(d.init);
+  if (n?.type !== 'CallExpression' || d.id?.type !== 'ArrayPattern' || d.id.elements.length !== 2) return false;
+  const c = unwrap(n.callee);
+  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
+  const [x, set] = d.id.elements;
+  return !!name && /^use[A-Z]/.test(name) && name !== 'useReducer' && name !== 'useTransition' && x?.type === 'Identifier' && set?.type === 'Identifier'
+    && set.name === `set${x.name[0].toUpperCase()}${x.name.slice(1)}`;
+}
+
 /** A literal a ref may hold as state: a string, number, boolean or null (spec 18.1). @param {Node | null | undefined} node */
 function literalValue(node) {
   const n = unwrap(node);
@@ -771,6 +782,15 @@ export function reactFields(fn) {
   for (const s of body) {
     if (s.type !== 'VariableDeclaration') continue;
     for (const d of s.declarations) {
+      // a store's state hook reads like useState: `const [x, setX] = useAtom(a)`, `useRecoilState(a)`, an app's own
+      // `useAtomComponentState(…)`. A pair whose second name is a setter is state; where it starts is the store's
+      // business (null here)
+      if (!hookOf(d.init) && storeHook(d)) {
+        const [x, set] = d.id.elements;
+        r.state.set(x.name, { decl: d, init: null, setter: set.name });
+        r.setters.set(set.name, x.name);
+        continue;
+      }
       const hook = hookOf(d.init);
       if (!hook) continue;
       const arg = unwrap(d.init).arguments[0] ?? null;
@@ -785,7 +805,44 @@ export function reactFields(fn) {
       if (hook === 'useRef' && d.id?.type === 'Identifier' && literalValue(arg)) r.refs.set(d.id.name, { decl: d, init: arg ? unwrap(arg) : null });
     }
   }
+  // the split form: `const x = useAtomValue(a)` and `const setX = useSetAtom(a)`, read and set through the same store
+  /** @type {Map<string, { decl: Node, name: string }>} */
+  const values = new Map(), sets = new Map();
+  for (const st of body) {
+    if (st.type !== 'VariableDeclaration') continue;
+    for (const d of st.declarations) {
+      const n = unwrap(d.init);
+      if (n?.type !== 'CallExpression' || d.id?.type !== 'Identifier' || !n.arguments.length) continue;
+      const c = unwrap(n.callee);
+      const name = c?.type === 'Identifier' ? c.name : null;
+      const key = storeKey(n.arguments[0]);
+      if (!name || !key) continue;
+      if (/^useSet[A-Z]/.test(name)) sets.set(key, { decl: d, name: d.id.name });
+      else if (/^use[A-Z]\w*Value$/.test(name)) values.set(key, { decl: d, name: d.id.name });
+    }
+  }
+  for (const [key, v] of values) {
+    const set = sets.get(key);
+    if (!set || r.state.has(v.name)) continue;
+    r.state.set(v.name, { decl: v.decl, init: null, setter: set.name });
+    r.setters.set(set.name, v.name);
+  }
   return r.state.size || r.refs.size ? r : null;
+}
+
+/** A store argument as text, for matching a value hook to its setter hook: names, members, literals and calls. @param {Node} node @returns {string | null} */
+function storeKey(node) {
+  const n = unwrap(node);
+  if (!n) return null;
+  if (n.type === 'Identifier') return n.name;
+  if (n.type === 'Literal') return JSON.stringify(n.value);
+  if (n.type === 'MemberExpression' && !n.computed) { const o = storeKey(n.object); return o && `${o}.${n.property?.name}`; }
+  if (n.type === 'CallExpression') { const c = storeKey(n.callee); const a = n.arguments.map(storeKey); return c && a.every(Boolean) ? `${c}(${a.join(',')})` : null; }
+  if (n.type === 'ObjectExpression') {
+    const parts = n.properties.map((/** @type {Node} */ p) => p.type === 'Property' && !p.computed ? `${p.key?.name ?? p.key?.value}:${storeKey(p.value)}` : null);
+    return parts.every(Boolean) ? `{${parts.join(',')}}` : null;
+  }
+  return null;
 }
 
 /** @param {Node} program @param {string} name @param {string | null} [fn] a top-level function of the module (spec 14.2) @returns {Owner | null} */
