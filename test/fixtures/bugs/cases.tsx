@@ -107,3 +107,24 @@ export function Steps() {
     {stage === 'done' && <p />}
   </div>;
 }
+// double-submit: yes (nothing held, nothing disabled)
+export function Pay({ pay }: { pay: () => Promise<void> }) {
+  async function onPay() { await pay(); }
+  return <button onClick={onPay}>Pay</button>;
+}
+// double-submit: no (the button is disabled while it waits)
+export function Pay2({ pay }: { pay: () => Promise<void> }) {
+  const [paying, setPaying] = useState(false);
+  async function onPay() { setPaying(true); try { await pay(); } finally { setPaying(false); } }
+  return <button disabled={paying} onClick={onPay}>Pay</button>;
+}
+// double-submit: yes, through a fetch POST in a helper with a plain name
+export function Order() {
+  const place = () => fetch('/order', { method: 'POST' });
+  async function go() { await place(); }
+  return <button onClick={go}>Order</button>;
+}
+// double-submit: no, a read
+export function Refresh2({ load }: { load: () => Promise<void> }) {
+  return <button onClick={async () => { await load(); }}>Reload</button>;
+}

@@ -8,7 +8,7 @@
 //                    can land last
 //   sm/timer-overlap a handler that sets a value and a timer to put it back, with no clear: a second click is cut short
 import { finding } from './findings.mjs';
-import { walk, unwrap, isFunction, isReference, position } from './parse.mjs';
+import { walk, unwrap, isFunction, isReference, position, thisMember, topLevelClass, keyName } from './parse.mjs';
 import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames, scopeOf } from './lint.mjs';
 import { deferred } from './writes.mjs';
@@ -30,8 +30,13 @@ const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
  */
 export function bugFindings(file, parsed, machines = []) {
   const out = [];
+  PROGRAM = parsed.program;
+  LOCAL = new Map();
   for (const [name, fnNode] of topLevelFunctions(parsed.program)) {
-    if (!reactFields(fnNode)) continue;
+    if (!reactFields(fnNode)) {
+      doubleSubmit(file, parsed, fnNode, { isClass: false, owner: { react: { setters: new Map() }, lets: new Set() }, shadowed: new Set() }, out);
+      continue;
+    }
     const owner = /** @type {import('./machine.mjs').Owner} */ (findOwner(parsed.program, 'module', name));
     if (!owner?.react?.state.size) continue;
     const ctx = { isClass: false, owner, shadowed: shadowedIdentifiers(owner.node, ownerNames(owner)) };
@@ -62,7 +67,15 @@ export function bugFindings(file, parsed, machines = []) {
         const fn = /** @type {Node} */ (w.fn);
         const firstRelease = Math.min(...releases.map(r => r.node.start));
         const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => leavesPage(a.argument) && !caught(a.argument) && !byValue(fn, a) && !handlesOwn(owner.node, a));
-        if (risky && releases.length) {
+        const anyWait = releases.length ? awaitsIn(fn, w.node.end, firstRelease)[0] : null;
+        const holders = writes.filter(r => r.field === w.field && literal(r.value) && !same(r.value, w.value)).map(r => r.fn);
+        const exit = anyWait ? earlyReturn(fn, anyWait, releases, holders) : null;
+        if (exit) {
+          const v = show(w.value);
+          report('sm/stuck-wait', w, w.field,
+            `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(anyWait)}, and the \`return\` on line ${at(exit)} leaves before it is put back: on that path \`${w.field}\` stays ${v} until the component remounts.`,
+            `Put it back in a \`finally\` around the work, so every way out puts it back.`);
+        } else if (risky && releases.length) {
           if (!releasedOnFailure(fn, risky, releases)) {
             const v = show(w.value);
             report('sm/stuck-wait', w, w.field,
@@ -123,6 +136,53 @@ export function bugFindings(file, parsed, machines = []) {
         `Running this again within ${ms} starts a second timer while the first is still set: the first puts \`${w.field}\` back to ${show(back.value)} early, cutting the second ${show(w.value)} short.`,
         `Keep the timer in a ref and clear it before starting the next: \`clearTimeout(timer.current); timer.current = setTimeout(…)\`.`);
     }
+    doubleSubmit(file, parsed, owner.node, ctx, out);
+  }
+  // ── a class's fields (spec 21.1): the same stuck wait, on `this.running = true; await …; this.running = false`
+  for (const stmt of parsed.program.body) {
+    const cls = topLevelClass(stmt);
+    if (!cls) continue;
+    /** @type {Write[]} */
+    const writes = [];
+    /** @type {Map<string, number>} */
+    const tested = new Map();
+    walk(cls.node, (n, parents) => {
+      if (n.type === 'AssignmentExpression' && n.operator === '=') {
+        const f = thisMember(n.left);
+        if (f) writes.push({ field: f, value: unwrap(n.right), node: n, parents: [...parents], fn: [...parents].reverse().find(p => isFunction(p)) ?? null });
+      }
+      const test = n.type === 'IfStatement' || n.type === 'ConditionalExpression' ? n.test : n.type === 'LogicalExpression' ? n : null;
+      if (test) walk(test, (u) => { if (isFunction(u)) return false; const f = thisMember(u); if (f) tested.set(f, (tested.get(f) ?? 0) + 1); });
+    });
+    const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
+    const method = (/** @type {Write} */ w) => {
+      const m = w.parents.find(p => p.type === 'MethodDefinition' || p.type === 'PropertyDefinition');
+      const k = m ? keyName(m.key, m.computed) : null;
+      return k ? `${cls.name}.${k}` : cls.name;
+    };
+    const boundHere = new Set(machines.filter(m => m.table?.owner === cls.name && !m.table?.function).flatMap(m => [m.table?.field, m.table?.token, ...(m.table?.flags ?? [])]).filter(Boolean));
+    for (const w of writes) {
+      if (!w.fn || !tested.get(w.field) || !isSet(w.value) || boundHere.has(w.field)) continue;
+      const releases = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, /** @type {Node} */ (w.fn)) && literal(r.value) && !same(r.value, w.value));
+      if (!releases.length) continue;
+      const fn = /** @type {Node} */ (w.fn);
+      const firstRelease = Math.min(...releases.map(r => r.node.start));
+      const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => (leavesPage(a.argument) || leavesProcess(a.argument)) && !caught(a.argument) && !byValue(fn, a) && !handlesOwnMethod(cls.node, a));
+      const anyWait = awaitsIn(fn, w.node.end, firstRelease)[0];
+      const exit = anyWait ? earlyReturn(fn, anyWait, releases) : null;
+      if (exit) {
+        const v = show(w.value);
+        out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: method(w), detail: w.field,
+          message: `\`${cls.name}.${w.field}\` is set to ${v} before the await on line ${at(anyWait)}, and the \`return\` on line ${at(exit)} leaves before it is put back: on that path \`${w.field}\` stays ${v} for the life of the object.`,
+          fix: `Put it back in a \`finally\` around the work, so every way out puts it back.` }));
+        continue;
+      }
+      if (!risky || releasedOnFailure(fn, risky, releases)) continue;
+      const v = show(w.value);
+      out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: method(w), detail: w.field,
+        message: `\`${cls.name}.${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails, \`${w.field}\` stays ${v} for the life of the object, and every test of it after that takes the wrong branch.`,
+        fix: `Put it back in a \`finally\`: \`try { await … } finally { this.${w.field} = ${show(releases[0].value, true)} }\`.` }));
+    }
   }
   return out;
 }
@@ -135,16 +195,52 @@ export function bugFindings(file, parsed, machines = []) {
  * `Promise.all` leaves the page when one of its calls does.
  * @param {Node} arg
  */
-function leavesPage(arg) {
+function leavesPage(arg, depth = 0) {
   const u = unwrap(arg);
   if (u?.type === 'ImportExpression') return true;
   const name = calleeName(u);
   if (!name) return false;
   if (name === 'all' || name === 'race' || name === 'any') {
     const list = unwrap(/** @type {Node} */ (u).arguments?.[0]);
-    return list?.type === 'ArrayExpression' && list.elements.some((/** @type {Node} */ e) => e && leavesPage(e));
+    return list?.type === 'ArrayExpression' && list.elements.some((/** @type {Node} */ e) => e && leavesPage(e, depth));
   }
-  return OUT.test(name) || /Mutation|Query|Request|Api|Fetch|Upload|Download/.test(name);
+  if (OUT.test(name) || /Mutation|Query|Request|Api|Fetch|Upload|Download/.test(name)) return true;
+  // a function of this file, whatever its name: it leaves the page when its body awaits or returns a call that does
+  // (`const runCheck = () => fetch(…)`), two calls deep
+  const c = unwrap(/** @type {Node} */ (u).callee);
+  const fn = depth < 2 && c?.type === 'Identifier' ? localFunction(c.name) : null;
+  if (!fn) return false;
+  let out = false;
+  const body = fn.body?.type === 'BlockStatement' ? fn.body : { type: 'ReturnStatement', argument: fn.body };
+  walk(body, (n) => {
+    if (out) return false;
+    if (n !== fn && isFunction(n)) return false;
+    if ((n.type === 'AwaitExpression' || n.type === 'ReturnStatement') && n.argument && leavesPage(n.argument, depth + 1)) out = true;
+  });
+  return out;
+}
+
+/** The file being read, so a call can be followed to the function it names. @type {Node | null} */
+let PROGRAM = null;
+/** @type {Map<string, Node | null>} */
+let LOCAL = new Map();
+/** A function this file declares under a name, at any depth (first one wins). @param {string} name @returns {Node | null} */
+function localFunction(name) {
+  if (!PROGRAM) return null;
+  if (LOCAL.has(name)) return /** @type {Node | null} */ (LOCAL.get(name));
+  /** @type {Node | null} */
+  let found = null;
+  walk(PROGRAM, (n) => {
+    if (found) return false;
+    if (n.type === 'FunctionDeclaration' && n.id?.name === name) found = n;
+    if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.id.name === name) {
+      let init = unwrap(n.init);
+      if (init?.type === 'CallExpression' && init.arguments.length && isFunction(unwrap(init.arguments[0]))) init = unwrap(init.arguments[0]);
+      if (init && isFunction(init)) found = init;
+    }
+  });
+  LOCAL.set(name, found);
+  return found;
 }
 const OUT = /^(fetch|axios|request|mutate|query|refetch|post|put|patch|get[A-Z]|delete|del[A-Z]|upload|download|send|submit|save|load|create|update|remove|insert|upsert|find|sign|log(in|out)|register|verify|invite|subscribe|unsubscribe|checkout|pay|charge|cancel|confirm|transfer|sync|connect|disconnect|resend|writeText|readText|read[A-Z]|requestPermission|share|publish|archive|restore|import|export|install|validate[A-Z]|test[A-Z]|enable|disable|activate|deactivate|refresh|revoke|generate|execute|run[A-Z]*(Query|Mutation|Request))/;
 
@@ -159,6 +255,126 @@ function reentryGuarded(h, w) {
   const body = h.body?.type === 'BlockStatement' ? h.body.body : [];
   return body.some((/** @type {Node} */ s) => s.type === 'IfStatement' && s.end <= w.node.start
     && (s.consequent.type === 'ReturnStatement' || (s.consequent.type === 'BlockStatement' && s.consequent.body.some((/** @type {Node} */ x) => x.type === 'ReturnStatement'))));
+}
+
+// a change that is not the same when made twice: it creates, sends or charges. An update, a delete or a skip made twice
+// ends where one would (Twenty's view settings, its aggregate menu), so a second press does no harm and is left out
+const CHANGE = /^(create|submit|send|pay|charge|checkout|post|book|invite|register|sign[uU]p|add[A-Z]|duplicate|import|upload|generate|purchase|order|redeem|claim|transfer|publish|resend|request[A-Z]|insert|clone|fork|copy[A-Z])/;
+// the same verbs after a handler's prefix (`handleCreate…`, `useAddItem`); a noun inside a name (`skipBookStep`) is not one
+const CHANGE_IN = /^(handle|on|do|use|run|trigger|perform)(Create|Add|Send|Invite|Pay|Book|Insert|Duplicate|Charge|Purchase|Order|Publish|Upload|Import)/;
+/** A call that changes something on the server: a mutation, a verb that names a change, or `fetch` with a method other than GET. @param {Node} arg @returns {boolean} */
+function changes(arg, depth = 0) {
+  const u = unwrap(arg);
+  const name = calleeName(u);
+  if (!name || !leavesPage(u)) return false;
+  if (name === 'fetch') {
+    const opts = unwrap(/** @type {Node} */ (u).arguments?.[1]);
+    const method = opts?.type === 'ObjectExpression' ? opts.properties.find((/** @type {Node} */ p) => p.type === 'Property' && p.key?.name === 'method') : null;
+    const m = method && unwrap(method.value);
+    return !!m && m.type === 'Literal' && typeof m.value === 'string' && m.value.toUpperCase() !== 'GET';
+  }
+  if (CHANGE.test(name) || CHANGE_IN.test(name)) return true;
+  // a helper of this file that makes the change
+  const c = unwrap(/** @type {Node} */ (u).callee);
+  const fn = depth < 2 && c?.type === 'Identifier' ? localFunction(c.name) : null;
+  if (!fn) return false;
+  let out = false;
+  const body = fn.body?.type === 'BlockStatement' ? fn.body : { type: 'ReturnStatement', argument: fn.body };
+  walk(body, (n) => {
+    if (out) return false;
+    if (n !== fn && isFunction(n)) return false;
+    if ((n.type === 'AwaitExpression' || n.type === 'ReturnStatement') && n.argument && changes(n.argument, depth + 1)) out = true;
+  });
+  return out;
+}
+/** Something on the element (or, for a form, inside it) that stops a second press: a `disabled` or loading prop. @param {Node} elem @param {boolean} form */
+function stops(elem, form) {
+  let found = false;
+  walk(form ? elem : elem.openingElement ?? elem, (x) => {
+    if (found) return false;
+    if (x.type === 'JSXAttribute' && /^(disabled|isDisabled|loading|isLoading|aria-disabled|isSubmitting|pending|isPending|busy)$/.test(x.name?.name ?? '')) found = true;
+  });
+  return found;
+}
+/** A function the component declares under a name. @param {Node} root @param {string} name @returns {Node | null} */
+function localIn(root, name) {
+  /** @type {Node | null} */
+  let found = null;
+  walk(root, (n) => {
+    if (found) return false;
+    if (n.type === 'FunctionDeclaration' && n.id?.name === name) found = n;
+    if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.id.name === name) {
+      let init = unwrap(n.init);
+      if (init?.type === 'CallExpression' && init.arguments.length && isFunction(unwrap(init.arguments[0]))) init = unwrap(init.arguments[0]);
+      if (init && isFunction(init)) found = init;
+    }
+  });
+  return found;
+}
+
+/**
+ * `sm/double-submit` on one component, with or without state of its own.
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Node} root @param {any} ctx @param {any[]} out
+ */
+function doubleSubmit(file, parsed, root, ctx, out) {
+  const seen = new Set();
+    // ── double-submit: a click or submit handler that sends a change, with nothing that stops a second press
+    walk(root, (n, parents) => {
+      if (n.type !== 'JSXAttribute' || !['onClick', 'onSubmit'].includes(n.name?.name)) return;
+      const v = n.value?.type === 'JSXExpressionContainer' ? unwrap(n.value.expression) : null;
+      if (!v) return;
+      // the handler: inline, a name of the component, or a name called from an inline arrow (`() => save()`)
+      let h = isFunction(v) ? v : v.type === 'Identifier' ? localIn(root, v.name) : null;
+      if (h && isFunction(v) && v.body?.type === 'CallExpression' && unwrap(v.body.callee)?.type === 'Identifier') h = localIn(root, unwrap(v.body.callee).name) ?? h;
+      if (!h) return;
+      const first = awaitsIn(h, h.start, h.end)[0];
+      if (!first || seen.has(first) || !changes(first.argument)) return;
+      seen.add(first);
+      // anything before the request that a second press could see: a state or ref written, or an early return
+      let held = false;
+      walk(h, (x) => {
+        if (held || x.start >= first.start) return false;
+        if (x !== h && isFunction(x)) return false;
+        if (setterCall(ctx, x) || (x.type === 'AssignmentExpression' && unwrap(x.left)?.type === 'MemberExpression') || x.type === 'ReturnStatement') held = true;
+      });
+      if (held) return;
+      const el = parents[parents.length - 1];
+      const tag = el?.type === 'JSXOpeningElement' ? el.name : null;
+      const elem = parents[parents.length - 2];
+      if (!elem || stops(elem, n.name.name === 'onSubmit')) return;
+      const where = tag?.type === 'JSXIdentifier' ? `\`<${tag.name}>\`` : 'the element';
+      out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: first, machine: null, scope: scopeOf(ctx, parents), detail: `${n.name.name}:${callText(first.argument)}`,
+        message: `Pressing ${where} again before \`${callText(first.argument)}\` answers sends it again: nothing is set before the await, and ${where} is not disabled while it waits.`,
+        fix: `Hold a busy state before the await and disable ${where} with it (\`disabled={saving}\`), or return early while a send is out.` }));
+    });
+}
+
+/**
+ * An await on the process's own input and output, as server code does: files, sockets, child processes, a database.
+ * Read from the call's name, as `leavesPage` is. @param {Node} arg
+ */
+function leavesProcess(arg) {
+  const name = calleeName(arg);
+  return !!name && /^(write|read|open|close|flush|drain|listen|exec|spawn|stat|mkdir|rm|unlink|rename|copy|lookup|handshake|authenticate|dispose|shutdown|start|stop|restart|reload|initialize|init|bootstrap|register|resolve[A-Z]|install|compile|build|transform|bundle|download|upload|connect|send|request|invoke|call|run|exec[A-Z])/.test(name);
+}
+/** A call to the class's own method that catches its own failures (`await this.#tryRefresh()`). @param {Node} cls @param {Node} wait */
+function handlesOwnMethod(cls, wait) {
+  const call = unwrap(wait.argument);
+  const c = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
+  const k = c ? thisMember(c) : null;
+  if (!k) return handlesOwn(cls, wait);
+  const m = cls.body.body.find((/** @type {Node} */ x) => (x.type === 'MethodDefinition' || x.type === 'PropertyDefinition') && keyName(x.key, x.computed) === k);
+  const fn = m && unwrap(m.value);
+  if (!fn || !isFunction(fn)) return false;
+  let bare = false, any = false;
+  walk(fn, (n, parents) => {
+    if (bare) return false;
+    if (n !== fn && isFunction(n)) return false;
+    if (n.type !== 'AwaitExpression') return;
+    any = true;
+    if (!parents.some((t, i) => t.type === 'TryStatement' && parents[i + 1] === t.block && t.handler && !t.handler.body.body.some((/** @type {Node} */ x) => x.type === 'ThrowStatement'))) bare = true;
+  });
+  return any && !bare;
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -284,7 +500,7 @@ function handlesOwn(root, wait) {
     if (n.type === 'FunctionDeclaration' && n.id?.name === c.name) target = n;
     if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.id.name === c.name) {
       let init = unwrap(n.init);
-      if (init?.type === 'CallExpression' && isFunction(unwrap(init.arguments[0]))) init = unwrap(init.arguments[0]);
+      if (init?.type === 'CallExpression' && init.arguments.length && isFunction(unwrap(init.arguments[0]))) init = unwrap(init.arguments[0]);
       if (init && isFunction(init)) target = init;
     }
   });
@@ -301,6 +517,32 @@ function handlesOwn(root, wait) {
     if (!guarded) bare = true;
   });
   return any && !bare;
+}
+
+/**
+ * A `return` after the wait starts and before any release, outside a `try` whose `finally` releases: that path leaves the
+ * value set (`if (token.isCancellationRequested) return;` between the await and the release).
+ * @param {Node} fn @param {Node} after @param {Write[]} releases @returns {Node | null}
+ */
+function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn)) {
+  const first = Math.min(...releases.map(r => r.node.start));
+  /** @type {Node | null} */
+  let found = null;
+  walk(fn, (n, parents) => {
+    if (found) return false;
+    if (n !== fn && isFunction(n)) return false;
+    if (n.type !== 'ReturnStatement' || n.start < after.end || n.start > first) return;
+    // a `finally` around it (from the `try` block or its `catch`) that releases
+    const covered = parents.some((t, i) => t.type === 'TryStatement' && (parents[i + 1] === t.block || parents[i + 1] === t.handler) && t.finalizer && releases.some(r => r.node.start >= t.finalizer.start && r.node.end <= t.finalizer.end));
+    // the return hands on to a function that releases (`return cleanUp(result)`)
+    const handsOn = !!n.argument && holders.some(holder => { let named = false; walk(/** @type {Node} */ (n.argument), (u) => { if (u.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && holder && localFunction(unwrap(u.callee).name) === holder) named = true; }); return named; });
+    // the page is left just before it (`navigate(…); return;`): the component goes with it
+    const block = parents[parents.length - 1];
+    const prev = block?.type === 'BlockStatement' ? block.body[block.body.indexOf(n) - 1] : null;
+    const leaves = !!prev && prev.type === 'ExpressionStatement' && /^(navigate|navigateApp|navigateSettings|push|replace|redirect|assign|reload|close|onClose|closeModal|onSuccess|onDone)$/.test(calleeName(prev.expression) ?? '');
+    if (!covered && !handsOn && !leaves) found = n;
+  });
+  return found;
 }
 
 /**

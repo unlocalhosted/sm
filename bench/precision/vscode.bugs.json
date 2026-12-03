@@ -1,0 +1,7 @@
+{
+ "sm/stuck-wait|src/vs/platform/agentHost/node/copilot/copilotSessionWrapper.ts|CopilotSessionWrapper._disconnect|_disconnectRpcState|1": "not",
+ "sm/stuck-wait|src/vs/platform/agentHost/node/missionControl/missionControlEnvironment.ts|MissionControlEnvironment._doCheckIn|_requiresBootstrap|1": "not",
+ "sm/stuck-wait|src/vs/base/browser/ui/tree/asyncDataTree.ts|AsyncFindController.applyPatternAsync|asyncWorkInProgress|1": "unsure",
+ "sm/stuck-wait|src/vs/base/browser/ui/tree/asyncDataTree.ts|AsyncFindController.applyPatternAsync|asyncWorkInProgress|2": "bug",
+ "sm/stuck-wait|src/vs/platform/agentHost/browser/agentHostProtocolClient.ts|AgentHostProtocolClient._restoreAuthentication|_authenticationRestorePending|1": "unsure"
+}

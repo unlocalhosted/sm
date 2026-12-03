@@ -120,20 +120,71 @@ earlier render's value and another handler can change it meanwhile.
 
 ## Bugs found without a table
 
-Four mistakes in a component's state are plain in the code alone (spec 21). Each is an order of events a person can
-cause, and the message says what they would see:
+Five mistakes in state are plain in the code alone (spec 21). Each is an order of events a person can cause, and the
+message says what they would see:
 
 | Rule | The order of events | What goes wrong |
 | --- | --- | --- |
-| `sm/stuck-wait` | the request fails | `saving` was set before the await and is put back only on success: the button stays disabled |
+| `sm/stuck-wait` | the request fails, or an early `return` skips the reset | `saving` stays `true`: the button stays disabled, or a server's `this.running` never clears and the work never runs again |
 | `sm/late-answer` | Cancel while a load is out | the answer lands anyway and moves the state back to `done` |
 | `sm/effect-race` | the prop changes while the effect's request is out | the older answer can land last and show data for the old prop |
 | `sm/timer-overlap` | a second click within the delay | the first timer puts "Copied" back early |
+| `sm/double-submit` | a second press before a create answers | two records, two API keys: nothing is held and nothing is disabled |
 
-How often it is right, on apps it was not built on (hand labels and the scripts in [`bench/precision`](bench/precision)):
-on Twenty and cal.com, all 7 machines it reports are real (before this rule, 6 of the 21 it reported were, besides 26
-busy flags that the bug checks now read); of its 11 bug findings there, 8 are bugs a person can hit, 2 are not, and 1
-turns on whether a library call can fail.
+`sm/stuck-wait` reads classes as well as components, so it works on server code (Node, Nest, a CLI). The others read
+React components; state kept in a store (`useAtom`, `useRecoilState`, a value hook beside its setter hook) counts.
+
+## How often it is right
+
+Measured on twelve codebases, ten of which sm was never tuned on, by reading every finding (or a random sample) and
+calling it real or not. The labels for the public ones and the scoring scripts are in [`bench/precision`](bench/precision).
+
+| Codebase | Kind | Machines reported | Share real (labelled) | Bugs: real / not / unsure |
+| --- | --- | --- | --- | --- |
+| Twenty | React CRM, 6,650 files | 3 | 1.00 | 10 / 2 / 1 |
+| cal.com | Next.js app, 1,770 files | 6 | 1.00 | 4 / 2 / 0 |
+| Excalidraw | React editor | 4 | not labelled | 3 / 0 / 1 |
+| Node.js `lib/` | runtime, JS | 12 | 1.00 | none found |
+| Bun `src/js` | runtime, TS | 12 | 0.92 | none found |
+| Next.js `packages/next/src` | framework | 5 | 0.80 | none found |
+| NestJS `packages` | server framework | 1 | 1.00 | none found |
+| socket.io | client and server | 3 | 1.00 | none found |
+| VS Code `base`, `platform` | editor, large classes | 40 | 0.78 | 1 / 2 / 2 |
+| Fastify | server framework | 0 | | none found |
+| algorecall, crafting-ui | the author's own apps | 580 | 0.98, 0.95 | 7 / 1 / 1 |
+
+Over all twelve: 139 of 144 labelled machines are found, 91% of reported machines are real, and 25 of the 32 bug
+findings that could be judged are bugs a person can hit. Where it is weakest: big classes with many unrelated flags
+(VS Code), and whether a library call can fail at all.
+
+## How sm compares with everystate, XState and Spock
+
+They answer different questions, and sm uses everystate inside.
+
+| | sm | everystate | XState | Spock |
+| --- | --- | --- | --- | --- |
+| What it is | a static checker for state in TS/JS code | a TLA+ model checker (TLC-compatible), in Rust | a library to run state machines and actors in your app | a model checker with its own spec language |
+| What you write | nothing to start; a table beside the state, when you want proofs | a `.tla` spec and a `.cfg` | your machine, in XState's API | a `.spock` model |
+| Reads your existing code | yes, by parsing | no | no (your code calls it) | no |
+| Finds state machines nobody declared | yes | no | no | no |
+| Finds bugs with no model written | yes, five kinds | no | no | no |
+| Checks the code against the model | yes (`check`, and `conform` on recorded runs) | trace conformance, given a log | the machine is the code | no |
+| Tries every order of events | yes, through everystate, on the tables | yes, on the spec | no (`@xstate/graph` walks paths for tests) | yes, on the model |
+| Runs in your app | no | no | yes | no |
+| Output | JSON findings with a fix, an agent hook | TLC text, or JSON | a running machine, a visual editor | per its docs |
+
+**What sm is good for**: finding the state in an existing app that behaves like a machine, and the bugs in it that
+need no model (a stuck spinner, a cancel undone, a stale answer, a double create); giving a coding agent a contract and
+a check on every edit; turning a component into a table you can prove things about, without rewriting it.
+
+**What it can't do**:
+- prove anything about state that has no table: the five bug checks are patterns, not proofs;
+- follow a request or an error handler into another file;
+- say whether a library call can fail (it reads names: `fetch`, `save…`, a mutation);
+- tell a tab bar from a lifecycle that is set from three places and never tests itself;
+- read state that lives outside the file's components and classes (a store written from many files is seen one
+  component at a time);
+- check speed, rendering, or anything that is not a value moving between states.
 
 ## Promises and systems
 

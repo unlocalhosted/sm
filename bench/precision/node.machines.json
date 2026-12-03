@@ -1,0 +1,14 @@
+{
+ "sm/implicit-machine|lib/internal/bench_runner/benchmark.js|BenchContext|flags:#closed,#invalid|1": "machine",
+ "sm/implicit-machine|lib/internal/main/watch_mode.js|module|flags:exited,stopping|1": "machine",
+ "sm/implicit-machine|lib/internal/perf/observe.js|module|flags:isPending,resourceTimingBufferFullPending|1": "not",
+ "sm/implicit-machine|lib/internal/quic/quic.js|QuicEndpoint|nested:#inner:isPendingClose,listening|1": "machine",
+ "sm/implicit-machine|lib/internal/quic/quic.js|QuicSession|nested:#inner:isPendingClose|1": "machine",
+ "sm/implicit-machine|lib/internal/streams/fast-utf8-stream.js|Utf8Stream|flags:#asyncDrainScheduled,#closeAfterWrite,#destroyed,#opening,#reopening,#writing|1": "machine",
+ "sm/implicit-machine|lib/internal/streams/iter/broadcast.js|BroadcastImpl|flags:#ended,#errored|1": "machine",
+ "sm/implicit-machine|lib/internal/streams/iter/broadcast.js|BroadcastWriter|phase:#state|1": "machine",
+ "sm/implicit-machine|lib/internal/streams/iter/push.js|PushQueue|phase:#consumerState|1": "machine",
+ "sm/implicit-machine|lib/internal/streams/iter/push.js|PushQueue|phase:#writerState|1": "machine",
+ "sm/implicit-machine|lib/internal/streams/iter/share.js|ShareImpl|flags:#pulling,#sourceExhausted|1": "machine",
+ "sm/implicit-machine|lib/internal/watchdog.js|SigintWatchdog|flags:_effective,_started|1": "machine"
+}

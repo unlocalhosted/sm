@@ -2392,3 +2392,34 @@ What these checks do not see: a double submit (a handler with no state to read),
 (an app's own `runCheck()`), state kept outside React (`useAtom`, a store), and any failure path through a function in
 another file.
 
+### 21.1 The second pass: server code and stores (2026-12-03)
+
+Run on Node's `lib/`, Bun's `src/js`, Next.js, NestJS, socket.io, Fastify, Excalidraw and VS Code's `base` and
+`platform` (labels in `bench/precision`), the checks were widened where the labels showed a gap:
+
+- **Classes** (3.10): a class's or module's phase passes 18.3's history test too (a Fastify adapter's `multipartMode`
+  set from its options, a log level read from the environment, the name of the signal that arrived are values). A step
+  reached through a class's own method (`this.onClose()` called only under a test of the value) is pinned like a named
+  handler, and the answer's step of a wait started in another method (`open()` sets `'loading'` and calls `#load()`,
+  which awaits and sets `'ready'`) is pinned by time. A class's booleans join as React's do: one method moves them, or
+  one is written only while another holds (`if (this.#pulling || this.#exhausted) return; this.#pulling = true`). A
+  method that sets a batch of marks to one value (`update()` clearing each `…Updated`) joins nothing. A lone latch is
+  still reported for a class.
+- **Stores** (18.1): `const [x, setX] = useAnything(…)` with a setter named for the value, and `const x =
+  use…Value(a)` beside `const setX = useSet…(a)` on the same store, are state.
+- **`sm/stuck-wait` on classes**: `this.f = true; await …; this.f = false` with no `finally`, where the await leaves the
+  process (a request, a file, a socket, a child process: `leavesProcess`) or the page. Both forms also report an early
+  `return` between the await and the release that no `finally` covers, unless the page is left just before it or the
+  return hands on to the function that releases (`return cleanUp(result)`).
+- **`sm/double-submit`**: a click or submit handler whose first await creates something (`create…`, `add…`, `send…`,
+  `invite`, `checkout…`, a `fetch` with a method other than GET, also through a helper of the file), with no state or
+  ref written and no early return before it, on an element with no `disabled` or loading prop (a form: anywhere in it).
+  An update, a delete or a skip ends the same when sent twice and is left out.
+- **A request through a helper**: a call to a function of the same file counts as a request when its body awaits or
+  returns one, two calls deep.
+- **Parsing**: a `.js` or `.cjs` file that fails as a module is read again as CommonJS (Node's `lib/` returns at its top
+  level).
+
+Over the twelve codebases: 139 of 144 labelled machines found, 0.91 of reported machines real; 25 of 32 judged bug
+findings real, 5 more unsure. VS Code's large classes are the weakest (0.78): flags one method happens to set together.
+

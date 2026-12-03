@@ -1,0 +1,5 @@
+{
+ "sm/implicit-machine|packages/core/nest-application-context.ts|NestApplicationContext|latch:receivedSignal|1": "machine",
+ "sm/implicit-machine|packages/microservices/helpers/json-socket.ts|JsonSocket|flags:isBackpressured,isHoldingMessages|1": "machine",
+ "sm/implicit-machine|packages/platform-fastify/adapters/fastify-adapter.ts|FastifyAdapter|phase:multipartMode|1": "not"
+}

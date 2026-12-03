@@ -1,0 +1,5 @@
+{
+ "sm/implicit-machine|packages/engine.io-client/lib/socket.ts|Socket|phase:readyState|1": "machine",
+ "sm/implicit-machine|packages/engine.io-client/lib/transport.ts|Transport|phase:readyState|1": "machine",
+ "sm/implicit-machine|packages/socket.io-client/lib/manager.ts|Manager|flags:_reconnecting,skipReconnect|1": "machine"
+}

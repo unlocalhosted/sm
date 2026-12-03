@@ -14,6 +14,13 @@
   is no longer a machine finding; it is read by `sm/stuck-wait`, which says what goes wrong.
 - **`sm/stale-read`** is reported only when another handler can change the value while the work waits.
 - **`sm/listener-pair`** leaves alone a listener added at a module's top level, which lives as long as the page.
+- **Server code**: `sm/stuck-wait` reads a class's flags (`this.running` set before a request and cleared only on
+  success, or skipped by an early `return`); a class's phases and flags pass the same history test as React's. Tried on
+  Node, Bun, Next.js, NestJS, socket.io, Fastify, Excalidraw and VS Code.
+- **`sm/double-submit`**: a button that creates something, with nothing that stops a second press.
+- **Stores**: `useAtom`-style pairs and a value hook beside its setter hook are read as state.
+- **CommonJS**: a `.js` file with a top-level `return` is parsed.
+- **README**: how often it is right on twelve codebases, and how it compares with everystate, XState and Spock.
 
 ## 0.11.0 (2026-12-02)
 

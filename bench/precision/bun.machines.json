@@ -1,0 +1,14 @@
+{
+ "sm/implicit-machine|src/js/ahead-of-time/node/http2.ts|ClientHttp2Session|flags:#closed,#connected|1": "machine",
+ "sm/implicit-machine|src/js/ahead-of-time/node/http2.ts|ServerHttp2Session|flags:#closed,#connected,#destroying|1": "machine",
+ "sm/implicit-machine|src/js/internal/quic/quic.ts|QuicEndpoint|nested:#inner:isPendingClose,listening|1": "machine",
+ "sm/implicit-machine|src/js/internal/quic/quic.ts|QuicSession|nested:#inner:isPendingClose|1": "machine",
+ "sm/implicit-machine|src/js/internal/streams/fast-utf8-stream.ts|Utf8Stream|flags:#asyncDrainScheduled,#opening,#reopening,#writing|1": "machine",
+ "sm/implicit-machine|src/js/internal/streams/iter/push.ts|PushQueue|phase:#consumerState|1": "machine",
+ "sm/implicit-machine|src/js/internal/streams/iter/push.ts|PushQueue|phase:#writerState|1": "machine",
+ "sm/implicit-machine|src/js/internal/streams/iter/share.ts|ShareImpl|flags:#pulling,#sourceExhausted|1": "machine",
+ "sm/implicit-machine|src/js/node/http2.ts|ClientHttp2Session|flags:#closed,#connected|1": "machine",
+ "sm/implicit-machine|src/js/node/http2.ts|ServerHttp2Session|flags:#closed,#connected,#destroying|1": "machine",
+ "sm/implicit-machine|src/js/node/inspector.ts|Session|flags:#connected,#forwardedDebugger,#preciseCoverageEnabled,#profilerEnabled|1": "not",
+ "sm/implicit-machine|src/js/thirdparty/ws.ts|ClientRequest|flags:destroyed,finished,headersSent|1": "machine"
+}

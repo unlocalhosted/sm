@@ -6,7 +6,13 @@
 /** @param {string} file @param {string} text */
 export async function parse(file, text) {
   const { parseSync } = await import('oxc-parser');
-  const result = parseSync(file, text);
+  let result = parseSync(file, text);
+  // a CommonJS file may `return` at its top level (Node's own lib/ does): read a .js or .cjs file that fails as a module
+  // again as CommonJS
+  if (result.errors.length && /\.c?js$/.test(file)) {
+    const cjs = parseSync(file, text, { sourceType: 'commonjs' });
+    if (!cjs.errors.length) result = cjs;
+  }
   return { program: /** @type {Node} */ (result.program), comments: result.comments, errors: result.errors, lines: lineTable(text) };
 }
 

@@ -13,7 +13,13 @@ finding's code; they are judgements, and the reason for each kind of call is bel
 | algorecall | the owner's lessons app (private) | 3,677 | no |
 | crafting-ui | the owner's site (private) | 635 | yes (spec 18) |
 
-Only the two public apps' labels are kept here (`*.machines.json`, `*.bugs.json`); the private apps' labels stay on the
+Added the same day, for server code and more front ends (sparse clones on vm-agent, tests and examples left out):
+Node.js `lib/` (`9873287`), Bun `src/js` (`eb788fcf`), Next.js `packages/next/src` (`822a20a8`), NestJS `packages`
+(`bf18b12`), socket.io `packages` (`6bc7358`), Fastify (`a319fa2`), Excalidraw `packages` (`548eff0`), VS Code
+`src/vs/base` and `src/vs/platform` (`cac5153`). VS Code's 40 findings are labelled from a random sample of 18 and every
+finding the later rules added.
+
+Only the public apps' labels are kept here (`*.machines.json`, `*.bugs.json`); the private apps' labels stay on the
 owner's machine. Tests, stories and generated files are left out of the sources.
 
 ## Label definitions

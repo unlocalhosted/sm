@@ -1,0 +1,6 @@
+{
+ "sm/effect-race|packages/excalidraw/components/TTDDialog/MermaidToExcalidraw.tsx|MermaidToExcalidraw.doRender|error|1": "bug",
+ "sm/effect-race|packages/excalidraw/hooks/useLibraryItemSvg.ts|useLibraryItemSvg|svg|1": "bug",
+ "sm/stale-read|packages/excalidraw/hooks/useTextEditorFocus.ts|useTextEditorFocus|savedCaretPosition|1": "unsure",
+ "sm/stuck-wait|packages/excalidraw/components/PublishLibrary.tsx|PublishLibrary.onSubmit|isSubmitting|1": "bug"
+}

@@ -210,7 +210,8 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     .filter(f => !isFn || !owner.react || owner.react.state.has(f.name) || owner.react.refs.has(f.name))
     .sort((a, b) => cmp(a.name, b.name));
   // `sm draft` (singles) drafts what it is pointed at, as before; `check` reports only values with a history (spec 18.3)
-  const history = isFn && owner.react && !options.draft ? historyOf(ctx, owner) : null;
+  // classes and modules too (2026-12-03: a config value on Nest's Fastify adapter, a log level read from the environment)
+  const history = !options.draft ? historyOf(ctx, owner) : null;
 
   // phase: string literals written from two or more places, steered on by comparison.
   for (const f of candidates) {
@@ -259,7 +260,27 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     return lits.length >= 2 && values.size === 2 && f.tested > 0;
   });
 
-  if (isFn) { out.push(...reactFlags(booleans, calls, at, ref, owner.label, besideText, report, !!options.singles, options.draft ? coTests : null)); return out; }
+  /** The owner's fields a write runs under: the tests around it, and early returns before it in its blocks. @param {Field['writes'][number]} w */
+  const guardReads = (w) => {
+    const names = new Set();
+    const read = (/** @type {Node} */ t) => walk(t, (u, up) => {
+      if (isFunction(u)) return false;
+      const f = u.type === 'Identifier' ? (isReference(u, up[up.length - 1] ?? t) ? fieldOf(ctx, u) : null) : fieldOf(ctx, u);
+      if (f) names.add(f);
+    });
+    for (let i = w.parents.length - 1; i >= 0; i--) {
+      const p = w.parents[i], c = w.parents[i + 1] ?? w.node;
+      if (isFunction(p)) break;
+      if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && c !== p.test) read(p.test);
+      if (p.type === 'LogicalExpression' && c === p.right) read(p.left);
+      if (p.type === 'BlockStatement') for (const st of p.body.slice(0, p.body.indexOf(c))) if (st.type === 'IfStatement' && (st.consequent.type === 'ReturnStatement' || (st.consequent.type === 'BlockStatement' && st.consequent.body.some((/** @type {Node} */ x) => x.type === 'ReturnStatement')))) read(st.test);
+    }
+    return [...names];
+  };
+  if (isFn) { out.push(...reactFlags(booleans, calls, at, ref, owner.label, besideText, report, !!options.singles, options.draft ? coTests : null, 1, false, options.draft ? null : guardReads)); return out; }
+  // a class's or module's booleans: one machine per group one method moves together, as for React (18.3); a lone latch
+  // is still reported here, since the bug checks (21) read React state only
+  if (!options.draft) { out.push(...reactFlags(booleans, [], at, ref, label, besideText, report, false, null, 0, true, guardReads)); return out; }
   // latch: true before an await, false after it, in one function (or a then/finally callback inside it).
   const latches = booleans.filter(f => latchOf(f));
   if (booleans.length >= 2) {
@@ -286,7 +307,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
  * @param {Field[]} booleans @param {{ from: Node, to: Node }[]} calls @param {(f: Field) => Node} at @param {(f: string) => string} ref
  * @param {string} label @param {string} besideText @param {(n: Node, d: string, m: string) => any} report
  */
-function reactFlags(booleans, calls, at, ref, label, besideText, report, singles = false, coTests = /** @type {Set<string>[] | null} */ (null)) {
+function reactFlags(booleans, calls, at, ref, label, besideText, report, singles = false, coTests = /** @type {Set<string>[] | null} */ (null), floor = 1, keepLatches = false, guardReads = /** @type {((w: any) => string[]) | null} */ (null)) {
   const names = booleans.map(f => f.name);
   /** @type {Map<string, string>} */
   const up = new Map(names.map(n => [n, n]));
@@ -305,17 +326,23 @@ function reactFlags(booleans, calls, at, ref, label, besideText, report, singles
     // body), stopping below the component: a render callback (`items.map(i => <input onChange={…} />)`) is no handler
     const fns = w.parents.map((p, i) => [p, i]).filter(([p]) => isFunction(p));
     let k = fns.length - 1;
-    while (k > 1 && handedOn(fns[k][0], w.parents.slice(0, fns[k][1]))) k--;
-    return k >= 1 ? fns[k][0] : w.fn;
+    while (k > floor && handedOn(fns[k][0], w.parents.slice(0, fns[k][1]))) k--;
+    return k >= floor ? fns[k][0] : w.fn;
   };
-  for (const f of booleans) for (const w of f.writes) if (w.fn) { const h = /** @type {Node} */ (handler(w)); byFn.set(h, [...(byFn.get(h) ?? []), { name: f.name, back: w.value?.type === 'Literal' && w.value.value === initOf(f) && !branched(w) }]); }
-  const reset = (/** @type {Node} */ fn) => (byFn.get(fn) ?? []).every(g => g.back);
+  for (const f of booleans) for (const w of f.writes) if (w.fn) { const h = /** @type {Node} */ (handler(w)); byFn.set(h, [...(byFn.get(h) ?? []), { name: f.name, back: w.value?.type === 'Literal' && w.value.value === initOf(f) && !branched(w), value: w.value?.type === 'Literal' ? w.value.value : undefined, plain: !branched(w) }]); }
+  // a function that sets them all to one value on every path clears a batch of marks (`update()` sets each `…Updated`
+  // to false once it has drawn them): marks cleared together are not one machine
+  const clears = (/** @type {Node} */ fn) => { const g = byFn.get(fn) ?? []; return g.length > 1 && g.every(x => x.plain) && new Set(g.map(x => x.value)).size === 1; };
+  const reset = (/** @type {Node} */ fn) => (byFn.get(fn) ?? []).every(g => g.back) || clears(fn);
   for (const { from, to } of calls) if (byFn.has(to) && !reset(to)) byFn.set(from, [...(byFn.get(from) ?? []), .../** @type {any[]} */ (byFn.get(to))]);
-  for (const group of byFn.values()) {
+  for (const [fn, group] of byFn) {
     const moved = [...new Set(group.map(g => g.name))];
-    if (moved.length < 2 || group.every(g => g.back)) continue;
+    if (moved.length < 2 || reset(fn)) continue;
     for (const n of moved) union(moved[0], n);
   }
+  // a boolean written only while another holds a value is moved by it: `if (this.#pulling || this.#exhausted) return;
+  // this.#pulling = true`, `if (closed) invalid = true`
+  if (guardReads) for (const f of booleans) for (const w of f.writes) for (const other of guardReads(w)) if (other !== f.name && up.has(other)) union(f.name, other);
   // a draft also joins booleans one condition reads together, as it always has: it draws what it is asked to
   if (coTests) for (const read of coTests) { const r = [...read].filter(n => up.has(n)); for (const n of r) union(r[0], n); }
   /** @type {Map<string, Field[]>} */
@@ -331,7 +358,7 @@ function reactFlags(booleans, calls, at, ref, label, besideText, report, singles
       out.push(report(at(group[0]), `flags:${gnames.join(',')}`,
         `\`${label}\` steers on ${group.length} booleans (${listed(gnames.map(ref))}) set from ${sites.size} place${sites.size === 1 ? '' : 's'}${besideText}; together they are a machine without a table.` +
         (latches.length ? ` ${listed(latches.map(f => ref(f.name)))} ${latches.length > 1 ? 'are' : 'is'} held across an await with no token.` : '')));
-    } else if (coTests && latches.length === 1) {
+    } else if ((coTests || keepLatches) && latches.length === 1) {
       // a draft drafts a lone latch as before; `check` leaves it to the bug checks (spec 21)
       const f = latches[0];
       out.push(report(at(f), `latch:${f.name}`,
@@ -391,12 +418,18 @@ function historyOf(ctx, owner) {
   walk(owner.node, (n, parents) => {
     const up = parents[parents.length - 1];
     if (n.type === 'Identifier' && isReference(n, up) && !(up?.type === 'VariableDeclarator' && up.id === n)) refs.set(n.name, [...(refs.get(n.name) ?? []), [...parents, n]]);
+    // a class's own method, named through `this` (`this.onClose()`, `this.#load()`)
+    if (n.type === 'MemberExpression' && !n.computed && unwrap(n.object)?.type === 'ThisExpression') {
+      const k = keyName(n.property);
+      if (k) refs.set(`this.${k}`, [...(refs.get(`this.${k}`) ?? []), [...parents, n]]);
+    }
   });
   /** The name a function is held by: `function go`, `const go = () => …`, `const go = useCallback(() => …)`. @param {Node} fn @param {Node[]} parents */
   const nameOf = (fn, parents) => {
     if (fn.type === 'FunctionDeclaration') return fn.id?.name ?? null;
     const i = parents.indexOf(fn);
     let p = parents[i - 1];
+    if (p?.type === 'MethodDefinition' || (p?.type === 'PropertyDefinition' && p.value === fn)) { const k = keyName(p.key, p.computed); return k ? `this.${k}` : null; }
     if (p?.type === 'CallExpression') p = parents[i - 2];
     return p?.type === 'VariableDeclarator' && p.id?.type === 'Identifier' ? p.id.name : null;
   };
@@ -431,9 +464,24 @@ function historyOf(ctx, owner) {
     });
     return waited;
   });
+  /**
+   * The answer's step of a wait started elsewhere: a write past an await in its own function, of a value the field also
+   * takes elsewhere before it (`open()` sets `'loading'` and calls `#load()`, which awaits and sets `'ready'`).
+   * @param {Field} f @param {Field['writes'][number]} w
+   */
+  const pinnedByAnswer = (f, w) => {
+    if (!w.fn || !f.writes.some(o => o !== w && o.fn !== w.fn && !(o.value?.type === 'Literal' && w.value?.type === 'Literal' && o.value.value === w.value.value) && !isNothing(o.value))) return false;
+    let waited = false;
+    walk(/** @type {Node} */ (w.fn), (n) => {
+      if (waited) return false;
+      if (n !== w.fn && isFunction(n)) return false;
+      if (n.type === 'AwaitExpression' && n.end <= w.node.start) waited = true;
+    });
+    return waited;
+  };
   return (f, states, isState) => {
     if (!f.writes.every(w => isState(w) || isNothing(w.value))) return false;
-    const timed = f.writes.some(w => pinnedByTime(f, w));
+    const timed = f.writes.some(w => pinnedByTime(f, w) || pinnedByAnswer(f, w));
     if (!timed && !f.writes.some(w => pinnedByTest(w, f.name))) return false;
     return states >= 3 || timed;
   };

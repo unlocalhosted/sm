@@ -15,6 +15,9 @@ test('implicit-machine: a string phase and a boolean held across an await, each 
     assert.deepEqual(r.json.findings.map(f => [f.rule, f.key]), [
       ['sm/implicit-machine', 'sm/implicit-machine|upload.js|Upload|phase:#status|1'],
       ['sm/implicit-machine', 'sm/implicit-machine|upload.js|Upload|latch:#busy|1'],
+      // spec 21.1: a failed fetch leaves both set; the table (after.js) does not change that, its finally-less send does
+      ['sm/stuck-wait', 'sm/stuck-wait|upload.js|Upload.send|#status|1'],
+      ['sm/stuck-wait', 'sm/stuck-wait|upload.js|Upload.send|#busy|1'],
     ]);
     assert.match(r.json.findings[0].message, /`Upload.#status` is a machine without a table: it holds `done`, `idle`, `sending`/);
   } finally { remove(root); }

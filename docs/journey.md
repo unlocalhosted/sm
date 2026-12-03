@@ -510,6 +510,21 @@ not reported each put the flag back in a `finally` or `catch`, or waited on a ca
 **Media hooks.** A before/after count per app (30 to 2 on Twenty); cal.com's `PremiumTextfield`, a username check whose
 older answer can land last as you type; the copy button that loses its "Copied" on a second click.
 
+**Second pass, the same day.** The owner: "lets test a few more open source repos online but not just react ... run it
+on vm agent bring it test it, tune it to make it work with it and then fix it", and asked whether the four things sm
+could not see should be seen. Eight more codebases were cloned on vm-agent and read: Node, Bun, Next.js, NestJS,
+socket.io, Fastify, Excalidraw, VS Code. Server code had its own false signal: a config value or a log level counted as
+a machine, and every boolean in a class was one machine (VS Code's `CopilotAgentSession`: 10 unrelated flags). The same
+history test fixed the first; grouping by the method that moves them, or by one written only while another holds,
+fixed most of the second (VS Code 0.64 to 0.78; Next.js 0.50 to 0.80; NestJS 0.67 to 1.00). Of the four blind spots, three
+are now read: state in a store, a request behind a helper of the same file, and a double submit, kept to calls that
+create something after Twenty's view updates showed that an update sent twice does no harm. A fourth kind of stuck wait
+came from VS Code's find widget: a cancelled search returns early and leaves `asyncWorkInProgress` set. An error path
+through another file is still not followed: it needs a summary of every exported function, which the per-file cache does
+not allow yet. A labelling slip of mine (a shuffled sample read in the wrong order) swapped two algorecall labels; it
+was found by a finding that looked wrong, and fixed. Across twelve codebases: 139 of 144 labelled machines found, 0.91
+of reported machines real, 25 of 32 judged bug findings real.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against

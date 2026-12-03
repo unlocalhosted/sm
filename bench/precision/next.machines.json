@@ -1,0 +1,10 @@
+{
+ "sm/implicit-machine|packages/next/src/cli/next-dev.ts|module|latch:upgradeInProgress|1": "machine",
+ "sm/implicit-machine|packages/next/src/cli/next-dev.ts|module|phase:interruption|1": "not",
+ "sm/implicit-machine|packages/next/src/client/dev/hot-reloader/pages/hot-reloader-pages.ts|module|flags:hasCompileErrors,isFirstCompilation|1": "machine",
+ "sm/implicit-machine|packages/next/src/next-devtools/dev-overlay/components/devtools-indicator/next-logo.tsx|NextLogo|flags:cacheBadgeCollapsed,dismissed,isErrorExpanded|1": "machine",
+ "sm/implicit-machine|packages/next/src/next-devtools/dev-overlay/components/errors/dev-tools-indicator/dev-tools-info/shortcut-recorder.tsx|ShortcutRecorder|flags:recording,success|1": "machine",
+ "sm/implicit-machine|packages/next/src/next-devtools/dev-overlay/components/instant-navs/instant-navs-panel.tsx|module|phase:instantNavTransientStatus|1": "not",
+ "sm/implicit-machine|packages/next/src/server/dev/hot-reloader-webpack.ts|HotReloaderWebpack|flags:hasAppRouterEntrypoints,hasPagesRouterEntrypoints|1": "not",
+ "sm/implicit-machine|packages/next/src/server/node-environment-extensions/unhandled-rejection.external.tsx|module|phase:UHR_FILTER_LOG_LEVEL|1": "not"
+}

@@ -1,7 +1,8 @@
 {
+ "sm/double-submit|apps/web/components/apps/make/Setup.tsx|MakeSetup|onClick:createApiKey(…)|1": "bug",
  "sm/effect-race|apps/web/components/ui/UsernameAvailability/PremiumTextfield.tsx|PremiumTextfield.checkUsername|markAsError|1": "bug",
  "sm/effect-race|apps/web/modules/bookings/hooks/useSkipConfirmStep.ts|useSkipConfirmStep.checkSkipStep|canSkip|1": "not",
+ "sm/stale-read|apps/web/modules/settings/security/password-view.tsx|PasswordView.onMutate|sessionTimeout|1": "not",
  "sm/stuck-wait|apps/web/components/apps/sendgrid/Setup.tsx|SendgridSetup|testLoading|1": "bug",
- "sm/stuck-wait|apps/web/components/booking/CancelBooking.tsx|CancelBooking|loading|1": "bug",
- "sm/stale-read|apps/web/modules/settings/security/password-view.tsx|PasswordView.onMutate|sessionTimeout|1": "not"
+ "sm/stuck-wait|apps/web/components/booking/CancelBooking.tsx|CancelBooking|loading|1": "bug"
 }

@@ -1,9 +1,15 @@
 {
+ "sm/double-submit|packages/twenty-front/src/modules/object-record/record-board/record-board-column/components/RecordBoardColumnHeader.tsx|RecordBoardColumnHeader|onClick:createNewIndexRecord(…)|1": "bug",
+ "sm/double-submit|packages/twenty-front/src/modules/object-record/record-board/record-board-column/components/RecordBoardColumnNewRecordButton.tsx|module|onClick:createNewIndexRecord(…)|1": "bug",
+ "sm/double-submit|packages/twenty-front/src/modules/object-record/record-calendar/components/RecordCalendarAddNew.tsx|module|onClick:createNewIndexRecord(…)|1": "bug",
+ "sm/double-submit|packages/twenty-front/src/modules/object-record/record-table/components/RecordTableNoRecordGroupAddNew.tsx|module|onClick:createNewIndexRecord(…)|1": "bug",
+ "sm/double-submit|packages/twenty-front/src/pages/onboarding/InviteTeam.tsx|module|onClick:onSubmit(…)|1": "not",
  "sm/effect-race|packages/twenty-front/src/modules/object-record/record-merge/hooks/usePerformMergePreview.ts|usePerformMergePreview.fetchPreview|mergePreviewRecord|1": "bug",
  "sm/stuck-wait|packages/twenty-front/src/modules/activities/hooks/useCustomResolver.ts|useCustomResolver.fetchMoreRecords|isFetchingMore|1": "bug",
  "sm/stuck-wait|packages/twenty-front/src/modules/object-record/hooks/useLazyFetchAllRecords.ts|useLazyFetchAllRecords|isDownloading|1": "unsure",
  "sm/stuck-wait|packages/twenty-front/src/modules/object-record/record-picker/multiple-record-picker/components/MultipleRecordPickerFetchMoreLoader.tsx|MultipleRecordPickerFetchMoreLoader|multipleRecordPickerIsFetchingMore|1": "bug",
  "sm/stuck-wait|packages/twenty-front/src/modules/settings/billing/hooks/useHandleCheckoutSession.ts|useHandleCheckoutSession.handleCheckoutSession|isSubmitting|1": "bug",
  "sm/stuck-wait|packages/twenty-front/src/modules/spreadsheet-import/steps/components/UploadStep/components/DropZone.tsx|DropZone.onDropAccepted|loading|1": "bug",
+ "sm/stuck-wait|packages/twenty-front/src/pages/settings/data-model/new-field/SettingsObjectNewFieldConfigure.tsx|SettingsObjectNewFieldConfigure.handleSave|isSaving|1": "not",
  "sm/stuck-wait|packages/twenty-front/src/pages/settings/members/tabs/SettingsWorkspaceMembersTeamTab.tsx|SettingsWorkspaceMembersTeamTab.onChange|isFetchingMore|1": "bug"
 }
