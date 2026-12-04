@@ -176,6 +176,42 @@ export function notReady(file, parsed, machines, facts) {
   const locals = new Map();
   const localsOf = (/** @type {Node} */ fn) => { let s = locals.get(fn); if (!s) locals.set(fn, s = declared(fn)); return s; };
 
+  /**
+   * The step is another object's method, or one this class takes from the class it extends: `this.library.load()`,
+   * `stores.auth.fetch()`, `collection.refetch()`. The summaries say what it sets late (spec 21.2, 21.3.3); the caller
+   * reads that field of the same object before the step has set it.
+   * @param {Node} call @param {Node[]} parents @param {{ stmt: Node, index: number, voided: boolean }} at
+   * @param {number} callerIndex @param {Node} c the callee @param {string} name the callee as written
+   */
+  const elsewhere = (call, parents, at, callerIndex, c, name) => {
+    if (!facts?.step || c.type !== 'MemberExpression') return;
+    const obj = dotted(c.object);
+    if (!obj || NOT_OURS.test(obj)) return;
+    const after = afterOf(parents, at, callerIndex);
+    if (!after.length) return;
+    // asked only when the caller goes on to touch the same object: the question opens other files
+    if (!mentions(after, obj)) return;
+    const far = facts.step(call, parents);
+    if (!far) return;
+    const callLine = lineOf(at.stmt.start);
+    if (at.voided && (parsed.comments ?? []).some((/** @type {Node} */ cm) => { const l = lineOf(cm.end); return l === callLine || l === callLine - 1; })) return;
+    for (const field of far.late) {
+      const key = `${obj}.${field}`;
+      if (NOT_OURS.test(key)) continue;
+      const read = firstRead(after, key);
+      if (!read) continue;
+      const where = far.file === file ? `line ${far.line}` : `${far.file}:${far.line}`;
+      out.push(finding({
+        rule: 'sm/not-ready', level: LEVEL, file, lines: parsed.lines, node: call, machine: null,
+        scope: scopeName(parents, callerIndex), detail: `${name}:${key}`,
+        message: `\`${name}(…)\` is started here and not waited for. It sets its \`${field}\` only after its own await (\`${far.name}\`, ${where}), and line ${lineOf(read.start)} reads \`${key}\` before that has happened: this code goes on with the value from before the step, and the person sees the old state until the answer lands.`,
+        fix: `\`await ${name}(…)\` before line ${lineOf(read.start)}, or move the step that reads \`${key}\` into its \`.then\`.`,
+      }));
+      if (far.file !== file) out[out.length - 1].evidence = [{ file: far.file, line: far.line, text: `\`${far.name}\` sets \`${field}\` only after its first await` }];
+      return;
+    }
+  };
+
   walk(parsed.program, (call, parents) => {
     if (call.type !== 'CallExpression') return;
     const at = statementOf(parents);
@@ -196,12 +232,14 @@ export function notReady(file, parsed, machines, facts) {
     } else {
       if (c?.type === 'Identifier') name = c.name;
       else if (c?.type === 'MemberExpression' && !c.computed && unwrap(c.object)?.type === 'ThisExpression') name = `this.${keyName(c.property)}`;
+      else if (c?.type === 'MemberExpression' && !c.computed) name = dotted(c);
       if (!name) return;
       // whose `this`: the class, or the object whose method this is
       const cls = parents.findLast((p, i) => p.type === 'ClassBody' || (p.type === 'ObjectExpression' && parents[i + 1]?.type === 'Property' && isFunction(parents[i + 2] ?? call) && parents[i + 2]?.type !== 'ArrowFunctionExpression')) ?? null;
       step = fns.find(f => f.name === name && f.node !== caller && (f.cls ? f.cls === cls : parents.includes(f.home)));
     }
-    if (!step || (!each && inside(call, step.node))) return;
+    if (!step) { if (name && !each) elsewhere(call, parents, at, callerIndex, c, name); return; }
+    if (!each && inside(call, step.node)) return;
     let w = known.get(step.node);
     if (!w) known.set(step.node, w = writesOf(step.node));
     if (!w.late.size) return;
@@ -220,21 +258,7 @@ export function notReady(file, parsed, machines, facts) {
     // `void x(); // why` on the same line or the line above: the caller chose not to wait and said so
     const callLine = lineOf(at.stmt.start);
     if (at.voided && (parsed.comments ?? []).some((/** @type {Node} */ cm) => { const l = lineOf(cm.end); return l === callLine || l === callLine - 1; })) return;
-    // ── what runs after the call in the caller: the rest of each block on the way up, until one always leaves
-    /** @type {Node[]} */
-    const after = [];
-    let child = at.stmt;
-    for (let i = at.index - 1; i > callerIndex; i--) {
-      const p = parents[i];
-      const list = p.type === 'BlockStatement' ? p.body : p.type === 'SwitchCase' ? p.consequent : null;
-      if (list) {
-        const rest = list.slice(list.indexOf(child) + 1);
-        after.push(...rest);
-        if (rest.some(leaves)) break;
-      }
-      if (/^(For|While|DoWhile)/.test(p.type)) break;        // a loop runs its body again: not followed
-      child = p;
-    }
+    const after = afterOf(parents, at, callerIndex);
     for (const key of keys) {
       const read = firstRead(after, key);
       if (!read) continue;
@@ -259,6 +283,38 @@ export function notReady(file, parsed, machines, facts) {
   return out;
 }
 
+/** True when these statements touch a field of `obj` outside callbacks. @param {Node[]} stmts @param {string} obj */
+function mentions(stmts, obj) {
+  let found = false;
+  for (const s of stmts) walk(s, (n) => {
+    if (found || isFunction(n)) return false;
+    if (n.type === 'MemberExpression' && dotted(n)?.startsWith(`${obj}.`)) { found = true; return false; }
+  });
+  return found;
+}
+
+/**
+ * What runs after a call in its caller: the rest of each block on the way up, until one always leaves.
+ * @param {Node[]} parents @param {{ stmt: Node, index: number }} at @param {number} callerIndex @returns {Node[]}
+ */
+function afterOf(parents, at, callerIndex) {
+  /** @type {Node[]} */
+  const after = [];
+  let child = at.stmt;
+  for (let i = at.index - 1; i > callerIndex; i--) {
+    const p = parents[i];
+    const list = p.type === 'BlockStatement' ? p.body : p.type === 'SwitchCase' ? p.consequent : null;
+    if (list) {
+      const rest = list.slice(list.indexOf(child) + 1);
+      after.push(...rest);
+      if (rest.some(leaves)) break;
+    }
+    if (/^(For|While|DoWhile)/.test(p.type)) break;        // a loop runs its body again: not followed
+    child = p;
+  }
+  return after;
+}
+
 /**
  * The first read of `key` in these statements, outside callbacks (they run later). Null when the caller sets the
  * value itself first. Waiting for something else in between does not make the step done, so a read after it counts.
@@ -271,7 +327,7 @@ function firstRead(stmts, key) {
   for (const s of stmts) {
     walk(s, (n, parents) => {
       if (stop || read || isFunction(n)) return false;
-      if (targets(n).some(t => t && keyOf(t) === key)) {
+      if (targets(n).some(t => t && (keyOf(t) === key || dotted(t) === key))) {
         // `this.x.push(…)` and `this.x += 1` read it too; a plain `this.x = …` makes the value the caller's own
         if (n.type === 'AssignmentExpression' && n.operator === '=') stop = true; else read = n;
         return false;

@@ -2,6 +2,7 @@
 // calls nobody waits for that are fine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { fixture, lineOf, remove, repo, sm } from './helpers.mjs';
 
 const config = { schema: 1, include: ['*.ts'], exclude: [] };
@@ -36,4 +37,32 @@ test('not-ready: the fixes are clean', () => {
 
 test('not-ready: fire-and-forget, a voided analytics call, a flag set before the first await, a value the caller sets itself, a later callback, a voided call with its reason, a timer and a router push all stay clean', () => {
   assert.deepEqual(run('lookalikes.ts'), []);
+});
+
+// ── the step is another object's, in another file (spec 21.3.3, "Another object's step")
+const far = (/** @type {string} */ name) => {
+  const root = repo(Object.fromEntries(readdirSync(fixture('not-ready', 'far', name)).map(f => [f, fixture('not-ready', 'far', name, f)])), { config });
+  try { return sm(root, ['check', '--no-cache', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/not-ready'); } finally { remove(root); }
+};
+
+test('not-ready: a step of another object in another file (a field made with new, a store reached through a typed root, a method from the class it extends, a typed parameter), then that object\'s field read', () => {
+  const found = far('before');
+  assert.deepEqual(found.map((/** @type {any} */ f) => f.key).sort(), [
+    'sm/not-ready|App.ts|App.importFrom|this.library.load:this.library.items|1',
+    'sm/not-ready|App.ts|Shelf.publish|this.refetch:this.ordered|1',
+    'sm/not-ready|App.ts|Sidebar.open|this.root.library.load:this.root.library.items|1',
+    'sm/not-ready|App.ts|firstItem|library.load:library.items|1',
+  ]);
+  const hit = found.find((/** @type {any} */ f) => f.key.includes('App.importFrom'));
+  assert.equal(hit.line, lineOf(fixture('not-ready', 'far', 'before', 'App.ts'), 'this.library.load();'));
+  assert.deepEqual(hit.evidence, [{ file: 'Library.ts', line: lineOf(fixture('not-ready', 'far', 'before', 'Library.ts'), 'async load()'), text: '`Library.load` sets `items` only after its first await' }]);
+  assert.ok(found.every((/** @type {any} */ f) => f.level === 'advice'));
+});
+
+test('not-ready: another object\'s step waited for is clean', () => {
+  assert.deepEqual(far('after'), []);
+});
+
+test('not-ready: another object\'s flag set before its first await, nothing read after, a different object\'s field, a read in a callback, a value the caller sets first, a voided call with its reason and an object nothing is known about all stay clean', () => {
+  assert.deepEqual(far('lookalikes'), []);
 });
