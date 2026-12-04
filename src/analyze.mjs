@@ -13,9 +13,10 @@ import { finding } from './findings.mjs';
 /**
  * @param {string} file repo-relative path
  * @param {string} text
- * @param {{ lint?: boolean, sidecars?: Machine[], mode?: string, facts?: Awaited<ReturnType<typeof import('./facts.mjs').openFacts>> }} [options]
+ * @param {{ lint?: boolean, sidecars?: Machine[], mode?: string, facts?: Awaited<ReturnType<typeof import('./facts.mjs').openFacts>>, usages?: Awaited<ReturnType<typeof import('./usages.mjs').openUsages>> }} [options]
  *   lint rules run only for `check`; queries need the tables alone. `sidecars` are the config-bound machines whose
- *   `binding.file` is this file (spec 13). `facts` answers what a call into another file does (spec 21.2).
+ *   `binding.file` is this file (spec 13). `facts` answers what a call into another file does (spec 21.2);
+ *   `usages` answers how the files that render a component use it (spec 21.4).
  * @returns {Promise<{ machines: Machine[], findings: any[], parsed: Awaited<ReturnType<typeof parse>> | null, deps?: string[] }>}
  *   `deps`: the other files the findings stood on
  */
@@ -53,8 +54,9 @@ export async function analyzeFile(file, text, options = {}) {
     findings.push(...reactFindings(file, parsed));
     const { bugFindings } = await import('./bugs.mjs');
     const session = options.facts?.open(file, parsed) ?? null;
-    findings.push(...bugFindings(file, parsed, machines, session?.at), ...moreBugs(file, parsed, machines, session?.at));
-    return { machines, findings, parsed, deps: session?.deps() ?? [] };
+    const usage = options.usages?.open(file) ?? null;
+    findings.push(...bugFindings(file, parsed, machines, session?.at), ...moreBugs(file, parsed, machines, session?.at, usage));
+    return { machines, findings, parsed, deps: [...new Set([...(session?.deps() ?? []), ...(usage?.deps() ?? [])])].sort() };
   }
   return { machines, findings, parsed };
 }

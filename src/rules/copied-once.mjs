@@ -8,9 +8,10 @@
 import { finding } from '../findings.mjs';
 import { walk, unwrap, isFunction, isReference, keyName } from '../parse.mjs';
 import { topLevelFunctions } from '../machine.mjs';
+import { evidenceOf } from '../usages.mjs';
 
 /** @typedef {import('../parse.mjs').Node} Node */
-/** @typedef {{ roots: Set<string>, from: string, answer?: boolean | 'whole' }} Source what a name's value comes from: the props and hook
+/** @typedef {{ roots: Set<string>, from: string, answer?: boolean | 'whole', prop?: string }} Source what a name's value comes from: the props and hook
  *   answers behind it; `answer` when it is a request's data (`const { data } = useQuery()`), `'whole'` for the hook's whole answer */
 
 const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
@@ -23,21 +24,25 @@ const ONE_TIME = /^(initial|default|start|seed|children$|className$|style$|key$|
 /** Calls on a form that put values into it. */
 const FORM_WRITES = new Set(['reset', 'setValue', 'resetField', 'setValues', 'resetForm', 'setFieldValue', 'setFieldsValue', 'resetFields', 'replace']);
 
-/** @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts @returns {any[]} findings */
-export function copiedOnce(file, parsed, machines, facts) {
+/**
+ * @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts
+ * @param {ReturnType<Awaited<ReturnType<typeof import('../usages.mjs').openUsages>>['open']> | null} [usages]
+ * @returns {any[]} findings
+ */
+export function copiedOnce(file, parsed, machines, facts, usages = null) {
   void machines; void facts;
   /** @type {any[]} */
   const out = [];
   if (!/\.[jt]sx$/.test(file)) return out;
   for (const [name, fn] of topLevelFunctions(parsed.program)) {
     if (!/^[A-Z]/.test(name) || fn.body?.type !== 'BlockStatement') continue;
-    component(file, parsed, name, fn, out);
+    component(file, parsed, name, fn, out, usages);
   }
   return out;
 }
 
-/** @param {string} file @param {any} parsed @param {string} name @param {Node} fn @param {any[]} out */
-function component(file, parsed, name, fn, out) {
+/** @param {string} file @param {any} parsed @param {string} name @param {Node} fn @param {any[]} out @param {any} usages */
+function component(file, parsed, name, fn, out, usages) {
   /** @type {Map<string, Source>} */
   const sources = new Map();
   /** the whole-props object's name, when the component takes `props` @type {string | null} */
@@ -50,7 +55,7 @@ function component(file, parsed, name, fn, out) {
       const key = keyName(prop.key, prop.computed);
       const local = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
       if (!key || local?.type !== 'Identifier' || ONE_TIME.test(key) || ONE_TIME.test(local.name)) continue;
-      sources.set(local.name, { roots: new Set([local.name]), from: `the prop \`${key}\`` });
+      sources.set(local.name, { roots: new Set([local.name]), from: `the prop \`${key}\``, prop: key });
     }
   }
 
@@ -68,7 +73,7 @@ function component(file, parsed, name, fn, out) {
       }
       if (propsName && n.type === 'MemberExpression' && !n.computed && n.object?.type === 'Identifier' && n.object.name === propsName && n.property?.type === 'Identifier' && !ONE_TIME.test(n.property.name)) {
         const key = `${propsName}.${n.property.name}`;
-        found.set(key, { roots: new Set([key, n.property.name]), from: `the prop \`${n.property.name}\`` });
+        found.set(key, { roots: new Set([key, n.property.name]), from: `the prop \`${n.property.name}\``, prop: n.property.name });
       }
     });
     return found;
@@ -99,7 +104,7 @@ function component(file, parsed, name, fn, out) {
       }
       if (hook === 'useMemo') {
         const r = reads(init);
-        if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r) });
+        if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r), prop: [...r.values()].find(x => x.prop)?.prop });
         continue;
       }
       if (hook) {
@@ -124,7 +129,7 @@ function component(file, parsed, name, fn, out) {
         continue;
       }
       const r = reads(init);
-      if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r) });
+      if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r), prop: [...r.values()].find(x => x.prop)?.prop });
     }
   }
   if (!states.length && !forms.length) return;
@@ -166,7 +171,7 @@ function component(file, parsed, name, fn, out) {
     // a parent that waits, a `key`): on seven apps those were right 2 times in 20 read, so they are not reported.
     // Advice, not an error: the seven apps gave only two findings of this kind, too few to hold the 0.75 bar
     const loading = [...r.entries()].find(([, s]) => s.answer === true);
-    if (!loading || !allowsMissing(init)) return;
+    if (!loading || !allowsMissing(init)) return fromParent(node, detail, r, what, fixReset);
     const [src, info] = loading;
     const level = 'advice';
     const isProp = info.from.startsWith('the prop') && (src.includes('.') || info.from.includes(`\`${src}\``));
@@ -176,6 +181,33 @@ function component(file, parsed, name, fn, out) {
       message: `\`${name}()\` copies ${shown} into ${what} once, when it mounts, and nothing puts it in again: when ${isProp ? info.from : `\`${src}\``} changes or finishes loading, ${what} still ${what.endsWith("values") ? "hold" : "holds"} the first value and the page shows the old one, unless its parent remounts it with a \`key\`.`,
       fix: `${fixReset}, or give \`<${name}>\` a \`key\` that changes with it, or work the value out while rendering instead of copying it.`,
     }));
+  };
+
+  /**
+   * A prop (spec 21.4): reported only where a file that renders this component shows the prop can change while the
+   * component stays mounted. The parent passes its own state or a hook's data, gives the element no `key`, and does
+   * not mount it under an open, visible or loading test. No such site, or no site at all (a page, a library's export):
+   * nothing is said.
+   */
+  const fromParent = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
+    if (!usages) return;
+    for (const prop of new Set([...r.values()].map(s => s.prop).filter(Boolean))) {
+      const hits = usages.live(name, prop, 'mounted');
+      if (!hits.length) continue;
+      const { chain, given } = hits[0];
+      const [site, ...above] = chain;
+      const top = chain[chain.length - 1];
+      const where = (/** @type {any} */ s) => `${s.parent ? `\`${s.parent}\` ` : ''}(${s.file}:${s.line})`;
+      const gives = `${given.kind === 'state' ? 'its own state' : 'data from a hook'} for it`;
+      const how = above.length ? `${where(site)} hands it down from ${where(top)}, which passes ${gives}` : `${where(site)} passes ${gives}`;
+      const more = hits.length > 1 ? ` (and ${hits.length - 1} more ${hits.length === 2 ? 'place' : 'places'})` : '';
+      out.push({ ...finding({
+        rule: 'sm/copied-once', level: 'advice', file, lines: parsed.lines, node, machine: null, scope: name, detail,
+        message: `\`${name}()\` copies the prop \`${prop}\` into ${what} once, when it mounts, and nothing puts it in again. ${how}${more} and keeps \`<${name}>\` mounted with no \`key\`: when that value changes, ${what} still ${what.endsWith('values') ? 'hold' : 'holds'} the first value and the page shows the old one.`,
+        fix: `${fixReset}, or give \`<${name}>\` a \`key\` that changes with it in ${site.file}:${site.line}, or work the value out while rendering instead of copying it.`,
+      }), evidence: chain.map(evidenceOf) });
+      return;
+    }
   };
 
   for (const s of states) {

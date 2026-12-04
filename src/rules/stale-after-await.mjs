@@ -14,6 +14,7 @@ import { fieldOf, setterCall, ownerNames, scopeOf } from '../lint.mjs';
 import { deferred } from '../writes.mjs';
 import { guardedByRun, runsNow } from '../pins.mjs';
 import { shadowedIdentifiers } from '../scope.mjs';
+import { evidenceOf } from '../usages.mjs';
 
 /** @typedef {import('../parse.mjs').Node} Node */
 /** @typedef {{ field: string, node: Node, parents: Node[], top: Node | null }} Ref */
@@ -83,12 +84,70 @@ function rerunsOn(parents, field) {
   });
 }
 
-/** @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts @returns {any[]} findings */
-export function staleAfterAwait(file, parsed, machines, facts) {
+/** A prop that is a callback, or never data: reading it late is not acting on old data. */
+const NOT_VALUE = /^(on[A-Z]|handle[A-Z]|set[A-Z]|children$|className$|style$|ref$|key$|t$)/;
+
+/**
+ * A prop read after a wait (spec 21.4): it counts like state when a file that renders the component passes its own
+ * state for it, so the value can change while the wait is out. Advice, like a state's `read`.
+ * @param {string} file @param {any} parsed @param {string} name @param {Node} fnNode @param {any} usages @param {any[]} out
+ */
+function staleProps(file, parsed, name, fnNode, usages, out) {
+  if (!usages || !/^[A-Z]/.test(name) || !/\.[jt]sx$/.test(file)) return;
+  const p = fnNode.params?.[0]?.type === 'AssignmentPattern' ? fnNode.params[0].left : fnNode.params?.[0];
+  if (p?.type !== 'ObjectPattern') return;
+  /** local name → the prop's name @type {Map<string, string>} */
+  const props = new Map();
+  for (const q of p.properties) {
+    const local = q.type === 'Property' ? (q.value?.type === 'AssignmentPattern' ? q.value.left : q.value) : null;
+    const key = q.type === 'Property' && !q.computed ? q.key?.name : null;
+    if (key && local?.type === 'Identifier' && !NOT_VALUE.test(key)) props.set(local.name, key);
+  }
+  if (!props.size) return;
+  const shadowed = shadowedIdentifiers(fnNode, new Set(props.keys()));
+  /** @type {Ref[]} */
+  const reads = [];
+  walk(fnNode, (n, parents) => {
+    if (n.type !== 'Identifier' || !props.has(n.name) || shadowed.has(n) || parents.length < 2 || !isReference(n, parents[parents.length - 1])) return;
+    if (n.start >= p.start && n.end <= p.end) return;
+    reads.push({ field: n.name, node: n, parents: [...parents], top: parents.slice(1).find(isFunction) ?? null });
+  });
+  const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
+  const told = new Set();
+  for (const r of reads) {
+    const top = r.top;
+    if (!top || told.has(`${top.start}|${r.field}`)) continue;
+    const w = waitOf(r.node, r.parents);
+    if (!w) continue;
+    told.add(`${top.start}|${r.field}`);
+    const from = w.wait ? w.wait.end : w.fn.start;
+    // used before the wait too: one snapshot carried through on purpose; called: a callback, not data
+    if (reads.some(o => o.field === r.field && o.top === top && o.node.start < from)) continue;
+    const up = r.parents[r.parents.length - 1];
+    if (up?.type === 'CallExpression' && unwrap(up.callee) === r.node) continue;
+    if (rerunsOn(r.parents, r.field) || guardedByRun(r, w.fn)) continue;
+    const hits = usages.live(name, props.get(r.field), 'state');
+    if (!hits.length) continue;
+    const { chain } = hits[0];
+    const topSite = chain[chain.length - 1];
+    const waitText = w.wait ? `the await on line ${at(w.wait)}` : w.by === 'setTimeout' || w.by === 'setInterval' || w.by === 'requestIdleCallback' ? `the \`${w.by}\`` : `the promise's \`.${w.by}\``;
+    out.push({ ...finding({ rule: RULE, level: 'advice', file, lines: parsed.lines, node: r.node, machine: null, scope: name, detail: `prop:${r.field}`,
+      message: `\`${r.field}\` is read on line ${at(r.node)}, after ${waitText}, but it is the prop from the render that made this function: ${topSite.parent ? `\`${topSite.parent}\` ` : ''}(${topSite.file}:${topSite.line}) passes its own state for it, so if that state changes while the wait is out, the code after the wait still acts on the old \`${r.field}\`, not the one on screen.`,
+      fix: `Read it from a ref that is kept current (\`${r.field}Ref.current\`), or take it before the wait and pass it on as an argument, so the old value is used on purpose.` }), evidence: chain.map(evidenceOf) });
+  }
+}
+
+/**
+ * @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts
+ * @param {any} [usages] how the files that render a component of this file use it (spec 21.4)
+ * @returns {any[]} findings
+ */
+export function staleAfterAwait(file, parsed, machines, facts, usages = null) {
   void machines; void facts;
   /** @type {any[]} */
   const out = [];
   for (const [name, fnNode] of topLevelFunctions(parsed.program)) {
+    staleProps(file, parsed, name, fnNode, usages, out);
     if (!reactFields(fnNode)) continue;
     const owner = /** @type {import('../machine.mjs').Owner} */ (findOwner(parsed.program, 'module', name));
     const react = owner?.react;
