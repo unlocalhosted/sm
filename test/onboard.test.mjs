@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture, remove, repo, sm } from './helpers.mjs';
+import { validateSarif } from './schema.mjs';
 
 const git = (/** @type {string} */ root, /** @type {string[]} */ args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: root, stdio: 'ignore' });
 const table = (/** @type {string} */ root, /** @type {string} */ id) => JSON.parse(readFileSync(join(root, '.state/machines', `${id}.json`), 'utf8'));
@@ -68,5 +69,68 @@ test('onboarding: init writes only .state, a table per real machine and today\'s
     assert.deepEqual(gone.json.actions.map((/** @type {any} */ a) => [a.id, a.action]), [['steps-stage', 'orphaned'], ['loader-status', 'removed']]);
     assert.ok(!existsSync(join(root, '.state/machines/loader-status.json')) && existsSync(join(root, '.state/machines/steps-stage.json')));
     void renameSync;
+  } finally { remove(root); }
+});
+
+test('pull request: init names the folders it left out; CI forms say what to do, annotate the changed line and describe the change in words', () => {
+  const root = repo({ 'src/app.tsx': fixture('onboard', 'app.tsx'), 'web/page.js': { text: 'export const page = 1;\n' } }, { config: null });
+  try {
+    git(root, ['init', '-q']);
+    git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app']);
+    const init = sm(root, ['init']);
+    assert.equal(init.code, 0, init.stdout + init.stderr);
+    assert.deepEqual(init.json.steps[0].skipped, ['web']);
+    assert.ok(init.json.next.includes('Not read: web/. Add them to `include` in .state/config.json if they hold source.'));
+    const wf = readFileSync(join(root, '.state/hooks/github-workflow.yml'), 'utf8');
+    assert.match(wf, /fetch-depth: 0/);
+    assert.match(wf, /sm sync --check --format github\n/);
+    assert.match(wf, /sm check --format github --no-log\n/);
+    assert.match(wf, /sm diff origin\/\$\{\{ github\.base_ref \}\} --text >> "\$GITHUB_STEP_SUMMARY"\n\s+if: always\(\)/);
+    git(root, ['add', '-A']); git(root, ['commit', '-qm', 'sm init']);
+
+    // CI: a rename with no `sm sync` run. The failure says what to do, in the form it was asked for
+    edit(root, 'src/app.tsx', s => s.replace('export function Steps()', 'export function Wizard()'));
+    const plain = sm(root, ['sync', '--check']);
+    assert.equal(plain.code, 1);
+    assert.equal(plain.stderr, 'sm: The state tables are out of step with the code. Run `sm sync` and commit .state/.\n');
+    assert.equal(plain.json.actions[0].id, 'steps-stage');
+    const gh = sm(root, ['sync', '--check', '--format', 'github']);
+    assert.equal(gh.code, 1);
+    assert.match(gh.stdout, /^::error::The state tables are out of step with the code\. Run `sm sync` and commit \.state\/\.\nsm kept the state tables/);
+    assert.equal(sm(root, ['sync']).code, 0);
+    git(root, ['add', '-A']); git(root, ['commit', '-qm', 'rename']);
+
+    // a new step: the table changes, and the diff against the last commit says so in one paragraph
+    edit(root, 'src/app.tsx', s => s.replace("{stage === 'gate' && <button onClick={() => setStage('done')}>next</button>}", "{stage === 'gate' && <button onClick={() => setStage('review')}>next</button>}\n    {stage === 'review' && <button onClick={() => setStage('done')}>next</button>}").replace("'lab' | 'gate' | 'done'", "'lab' | 'gate' | 'review' | 'done'"));
+    assert.equal(sm(root, ['sync']).code, 0);
+    git(root, ['add', '-A']); git(root, ['commit', '-qm', 'review step']);
+    const d = sm(root, ['diff', 'HEAD~1', '--text']);
+    assert.equal(d.code, 0, d.stderr);
+    assert.match(d.stdout, /^sm: what this change did to the state tables, against HEAD~1:\n\nThis edit adds state `review`.* in `steps-stage`\.\n$/);
+    assert.equal(sm(root, ['diff', 'HEAD', '--text']).stdout, 'sm: no state table changed against HEAD.\n');
+
+    // the one new bug is annotated on its line, and in SARIF; the known one (in the baseline) is not
+    edit(root, 'src/app.tsx', s => s.replace('try { await pay(); } finally { setPaying(false); }', 'await pay(); setPaying(false);'));
+    const line = readFileSync(join(root, 'src/app.tsx'), 'utf8').split('\n').findIndex(l => l.includes('await pay(); setPaying(false);')) + 1;
+    const a = sm(root, ['check', '--format', 'github', '--no-log']);
+    assert.equal(a.code, 1);
+    assert.match(a.stdout, new RegExp(`^::error file=src/app\\.tsx,line=${line},endLine=${line},col=\\d+,endColumn=\\d+,title=sm/stuck-wait::\`Pay\\(\\)\\.paying\` is set to .*Fix: Put it back in a \`finally\`.*\\n$`));
+    assert.equal(a.stdout.trim().split('\n').length, 1);
+    const sar = sm(root, ['check', '--format', 'sarif', '--no-log']);
+    assert.deepEqual(validateSarif(sar.json), []);
+    assert.deepEqual(sar.json.runs[0].results.filter((/** @type {any} */ r) => r.level === 'error').map((/** @type {any} */ r) => [r.ruleId, r.locations[0].physicalLocation.region.startLine]), [['sm/stuck-wait', line]]);
+  } finally { remove(root); }
+});
+
+test('pull request: in a monorepo, annotation paths are relative to the repository, not to sm\'s root', () => {
+  const root = repo({ 'packages/app/src/app.tsx': fixture('onboard', 'app.tsx') }, { config: null });
+  try {
+    git(root, ['init', '-q']);
+    const pkg = join(root, 'packages/app');
+    assert.equal(sm(pkg, ['init']).code, 0);
+    edit(root, 'packages/app/src/app.tsx', s => s.replace('try { await pay(); } finally { setPaying(false); }', 'await pay(); setPaying(false);'));
+    const a = sm(pkg, ['check', '--format', 'github', '--no-log']);
+    assert.match(a.stdout, /^::error file=packages\/app\/src\/app\.tsx,line=\d+,/);
+    assert.equal(sm(pkg, ['check', '--format', 'sarif', '--no-log']).json.runs[0].results.find((/** @type {any} */ r) => r.level === 'error').locations[0].physicalLocation.artifactLocation.uri, 'packages/app/src/app.tsx');
   } finally { remove(root); }
 });

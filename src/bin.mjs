@@ -10,8 +10,9 @@ import { openCache, analyzeCached, readIndex, writeIndex, cachedTable, clearCach
 import { openLog, asked, machineChanged, flush } from './log.mjs';
 import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
+import { textOf, github, sarif } from './format.mjs';
 
-const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since']);
+const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since', '--format']);
 const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text']);
 const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init'];
 
@@ -44,6 +45,20 @@ export function render(value) {
 /** @param {unknown} value */
 function emit(value) {
   process.stdout.write(render(value));
+}
+
+const FORMATS = ['text', 'github', 'sarif', 'json'];
+
+/** The output form a run asked for; `--text` is the older spelling of `--format text`. @param {Record<string, string | boolean>} flags */
+function formatOf(flags) {
+  const format = typeof flags.format === 'string' ? flags.format : flags.text ? 'text' : 'json';
+  if (!FORMATS.includes(format)) throw new UsageError('bad-flag', `--format is one of ${FORMATS.join(', ')}, not \`${format}\`.`);
+  return format;
+}
+
+/** Where sm's root sits inside its git repository ("" at the top, "packages/app/" below it), so annotations name repository paths. @param {string} root */
+function repoPrefix(root) {
+  try { return execFileSync('git', ['rev-parse', '--show-prefix'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
 }
 
 /** @typedef {import('./cache.mjs').Slim} Slim */
@@ -217,17 +232,6 @@ function takeKey(keys, key) {
   return true;
 }
 
-/**
- * Findings as text for an agent or a person: where, what goes wrong, and the fix, one finding to a few lines. About a
- * quarter of the JSON's size, with nothing an agent needs left out (spec 22.3).
- * @param {any[]} findings @param {string} head
- */
-export function textOf(findings, head) {
-  const lines = [head];
-  for (const f of findings) lines.push('', `${f.file}:${f.line}  ${f.rule.replace('sm/', '')}`, `  ${f.message}`, `  Fix: ${f.fix}`);
-  return lines.join('\n') + '\n';
-}
-
 /** The change in behaviour an edit made to the tables of one file, against HEAD (spec 19.3), or null. @param {Env} env @param {string} cwd @param {string} file */
 async function behaviourOf(env, cwd, file) {
   try {
@@ -372,8 +376,16 @@ async function syncCommand(env, cwd, args, flags) {
     if (actions.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: syncText(actions) } }) + '\n');
     return 0;
   }
-  emit({ actions, command: 'sync', schema: 1 });
-  return flags.check && changed ? 1 : 0;
+  const failed = Boolean(flags.check && changed);
+  const github_ = formatOf(flags) === 'github';
+  if (!github_) emit({ actions, command: 'sync', schema: 1 });
+  if (failed) {
+    // the JSON is for tools; this is for the person whose CI just went red
+    const say = 'The state tables are out of step with the code. Run `sm sync` and commit .state/.';
+    if (github_) process.stdout.write(`::error::${say.replace(/%/g, '%25').replace(/\n/g, '%0A')}\n${syncText(actions)}\n`);
+    else process.stderr.write(`sm: ${say}\n`);
+  }
+  return failed ? 1 : 0;
 }
 
 /** What sync did, in lines an agent reads. @param {{ id: string, action: string, file?: string, from?: any, to?: any, why?: string }[]} actions */
@@ -394,6 +406,28 @@ const EXCLUDE = ['**/*.d.ts', '**/node_modules/**', '**/dist/**', '**/build/**',
   '**/*.stories.*', '**/__tests__/**', '**/__mocks__/**', '**/test/**', '**/tests/**', '**/fixtures/**', '**/generated/**', '**/*.min.js'];
 
 /**
+ * The top-level folders of `root`, other than the chosen source folders, that hold TS or JS files (searched to any depth,
+ * skipping dot-folders and what `EXCLUDE` leaves out), sorted. @param {string} root @param {string[]} chosen
+ * @returns {Promise<string[]>}
+ */
+async function codeFolders(root, chosen) {
+  const { readdirSync } = await import('node:fs');
+  const skip = new Set(['node_modules', 'dist', 'build', 'coverage', 'test', 'tests', 'fixtures', 'generated', '__tests__', '__mocks__', ...chosen]);
+  const hasCode = (/** @type {string} */ dir, /** @type {number} */ depth) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return false; }
+    for (const e of entries) {
+      if (e.isDirectory()) { if (!e.name.startsWith('.') && !skip.has(e.name) && depth < 6 && hasCode(join(dir, e.name), depth + 1)) return true; }
+      else if (/\.(tsx?|jsx?|mjs|cjs)$/.test(e.name) && !/\.d\.ts$|\.(test|spec|stories|min)\./.test(e.name)) return true;
+    }
+    return false;
+  };
+  return readdirSync(root, { withFileTypes: true })
+    .filter(e => e.isDirectory() && !e.name.startsWith('.') && !skip.has(e.name) && hasCode(join(root, e.name), 0))
+    .map(e => e.name).sort(cmp);
+}
+
+/**
  * `sm init [--claude] [--git] [--ci]` (spec 22.1): onboard a codebase without editing a line of its code. Writes
  * `.state/config.json` (the source folders it finds), generates a table for every machine `check` reports (`sync`),
  * records today's findings as the baseline so only new ones fail, and writes the hook scripts under `.state/hooks/`.
@@ -406,15 +440,17 @@ async function initCommand(cwd, flags) {
   let root = typeof flags.root === 'string' ? join(cwd, flags.root) : cwd;
   try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
   const steps = [];
+  /** @type {string[]} */
+  let skipped = [];
   const configPath = join(root, '.state/config.json');
   if (!existsSync(configPath)) {
-    const { readdirSync } = await import('node:fs');
     const dirs = SOURCES.filter(d => existsSync(join(root, d)));
     const include = dirs.length ? dirs.map(d => `${d}/**/*.{ts,tsx,js,jsx,mjs,cjs}`) : ['**/*.{ts,tsx,js,jsx,mjs,cjs}'];
-    void readdirSync;
+    // with a list of source folders chosen, name the other folders that hold code: they are not read
+    skipped = dirs.length ? await codeFolders(root, dirs) : [];
     mkdirSync(join(root, '.state'), { recursive: true });
     writeFileSync(configPath, render({ exclude: EXCLUDE, include, mode: 'config', schema: 1 }));
-    steps.push({ step: 'config', path: '.state/config.json', include });
+    steps.push({ step: 'config', path: '.state/config.json', include, skipped });
   } else steps.push({ step: 'config', path: '.state/config.json', kept: true });
   const config = loadConfig(root);
   /** @type {Env} */
@@ -462,14 +498,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the diff step below needs the base branch
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci
       # the tables must be in step with the code (an edit made without the hooks shows here)
-      - run: ${RUN} sync --check
-      # new findings fail; the ones in .state/baseline.json do not
-      - run: ${RUN} check --text --no-log
+      - run: ${RUN} sync --check --format github
+      # new findings fail, and show on the changed lines of the pull request; the ones in .state/baseline.json do not
+      - run: ${RUN} check --format github --no-log
+      # what the change did to each state table, in words, on the run's summary page
+      - run: ${RUN} diff origin/\${{ github.base_ref }} --text >> "$GITHUB_STEP_SUMMARY"
+        if: always()
 `;
   writeFileSync(join(hooks, 'github-workflow.yml'), workflow);
   steps.push({ step: 'hooks', path: '.state/hooks/', files: ['pre-commit', 'claude-settings.json', 'github-workflow.yml'] });
@@ -488,6 +529,7 @@ jobs:
     ...(flags.claude ? [] : ['Agents: merge .state/hooks/claude-settings.json into .claude/settings.json, or run `sm init --claude`.']),
     ...(flags.git ? [] : ['Commits: run `sm init --git`, or add `sh .state/hooks/pre-commit` to your husky or lefthook pre-commit.']),
     ...(flags.ci ? [] : ['CI: copy .state/hooks/github-workflow.yml to .github/workflows/, or run `sm init --ci`.']),
+    ...(skipped.length ? [`Not read: ${skipped.map(d => `${d}/`).join(', ')}. Add them to \`include\` in .state/config.json if they hold source.`] : []),
     'Commit .state/: the config, the tables, generated.json, the baseline and the hooks (its cache and log are ignored).',
   ];
   emit({ command: 'init', next, root, schema: 1, steps });
@@ -625,9 +667,20 @@ async function run(env, command, args, flags, cwd, argv) {
     const { check } = await import('./check.mjs');
     if (flags.hook) return hook(env, cwd, flags, check);
     const { code, answer } = await check({ env, cwd, files: args, flags, includeMatcher, relPath, statSync, updateIndex });
-    if (flags.text) {
-      const shown = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
-      process.stdout.write(shown.length ? textOf(shown, `sm: ${shown.length} finding${shown.length > 1 ? 's' : ''}${answer.suppressed ? ` (${answer.suppressed} known, in the baseline)` : ''}:`) : `sm: no findings${answer.suppressed ? ` (${answer.suppressed} known, in the baseline)` : ''}.\n`);
+    const format = formatOf(flags);
+    const shown = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
+    const known = answer.suppressed ? ` (${answer.suppressed} known, in the baseline)` : '';
+    if (format === 'text') {
+      process.stdout.write(shown.length ? textOf(shown, `sm: ${shown.length} finding${shown.length > 1 ? 's' : ''}${known}:`) : `sm: no findings${known}.\n`);
+      return code;
+    }
+    if (format === 'github') {
+      process.stdout.write(github(answer.findings, { prefix: repoPrefix(env.root), list: `${RUN} check --text --no-log`, suppressed: answer.suppressed }));
+      return code;
+    }
+    if (format === 'sarif') {
+      const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+      emit(sarif(answer.findings, version, { prefix: repoPrefix(env.root) }));
       return code;
     }
     emit(answer);
@@ -729,6 +782,13 @@ async function run(env, command, args, flags, cwd, argv) {
       working: async () => { const r = await loadMachines(env); updateIndex(env, r.machines, r.entries, true); return r.machines; },
       analyze: (file, text) => analyzeCached(env.cache, file, text, false),
     });
+    if (flags.text) {
+      // one paragraph per table the range changed, for a job summary
+      const { behaviour } = await import('./contract.mjs');
+      const said = behaviour(machines);
+      process.stdout.write(said ? said.replace(/^sm: what this edit changed in behaviour, against HEAD:/, `sm: what this change did to the state tables, against ${args[0]}:`).replace(/\n(?!$)/g, '\n\n') + '\n' : `sm: no state table changed against ${args[0]}.\n`);
+      return 0;
+    }
     emit({ command, machines, ref: args[0], schema: 1 });
     return 0;
   }

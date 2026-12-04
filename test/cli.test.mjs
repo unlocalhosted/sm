@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture, remove, repo, sm, sorted } from './helpers.mjs';
+import { validateSarif } from './schema.mjs';
+import { sarif } from '../src/format.mjs';
 
 const EVENTS = ['close', 'closeKeep', 'escape', 'hold', 'keep', 'keepIt', 'landed', 'landedNext', 'landedNone', 'open', 'openUndoing', 'openWriting', 'release', 'take', 'undo', 'unmount'];
 
@@ -271,4 +273,67 @@ test('cli: the cache serves repeated runs byte for byte, the index answers one-f
     assert.ok(!existsSync(cacheDir));
     assert.equal(sm(root, ['cache', 'nope']).json.error.code, 'unknown-command');
   } finally { remove(root); }
+});
+
+// LLD 3: findings on the pull request. Other tools read these forms, so the output is pinned to the letter.
+test('cli: --format github writes one ::error per error finding, escaped the way the runner reads it, and exits 1', () => {
+  // one finding whose file name holds a comma and a newline and whose message holds a percent sign: all three are escaped
+  const source = readFileSync(fixture('format', 'id-shape', 'before.js'), 'utf8').replace("id: 'Lamp'", "id: 'Lamp%100'");
+  const root = repo({ 'a,b\nc.js': { text: source }, 'ok.js': fixture('format', 'id-shape', 'after.js') });
+  try {
+    const result = sm(root, ['check', '--format', 'github', '--no-log']);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '::error file=a%2Cb%0Ac.js,line=4,endLine=4,col=7,endColumn=17,title=sm/machine-id-shape::Machine ids are lower-case, digits and dashes: `Lamp%25100`. Fix: Rename it to lamp-100.\n');
+    assert.equal(sm(root, ['check', '--text', '--no-log']).stdout, sm(root, ['check', '--format', 'text', '--no-log']).stdout, '--text is --format text');
+    const bad = sm(root, ['check', '--format', 'xml']);
+    assert.equal(bad.code, 2);
+    assert.equal(bad.json.error.code, 'bad-flag');
+  } finally { remove(root); }
+});
+
+test('cli: --format github keeps to GitHub\'s ten error annotations per step and says how many were left out', () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `export const M${i} = { id: 'Bad${i}', initial: 'a', states: { a: {} } };`);
+  // twelve machines with a badly shaped id: more than ten errors
+  const root = repo({ 'many.js': { text: lines.map(l => `/** @machine */\n${l}`).join('\n') + '\n' } });
+  try {
+    const errors = sm(root, ['check', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.level === 'error').length;
+    assert.ok(errors > 10);
+    const out = sm(root, ['check', '--format', 'github', '--no-log']).stdout.trim().split('\n');
+    assert.equal(out.length, 11);
+    assert.ok(out.slice(0, 10).every(l => l.startsWith('::error file=many.js,line=')));
+    assert.equal(out[10], `::notice::sm: ${errors - 10} more findings not shown here (GitHub shows 10 error annotations per step). Run \`./node_modules/.bin/sm check --text --no-log\` to list them all.`);
+  } finally { remove(root); }
+});
+
+test('cli: --format sarif is valid SARIF 2.1.0, one result per finding, and a finding keeps its fingerprint when lines move', () => {
+  const source = readFileSync(fixture('format', 'id-shape', 'before.js'), 'utf8');
+  const root = repo({ 'lamp.js': { text: source } });
+  try {
+    const json = sm(root, ['check', '--no-log']).json;
+    const result = sm(root, ['check', '--format', 'sarif', '--no-log']);
+    assert.equal(result.code, 1);
+    assert.deepEqual(validateSarif(result.json), []);
+    const [run] = result.json.runs;
+    assert.equal(run.tool.driver.name, 'sm');
+    assert.equal(run.results.length, json.findings.length);
+    assert.deepEqual(run.results.map((/** @type {any} */ r) => [r.ruleId, r.locations[0].physicalLocation.region.startLine]), json.findings.map((/** @type {any} */ f) => [f.rule, f.line]));
+    assert.deepEqual(run.tool.driver.rules.map((/** @type {any} */ r) => r.id), [...new Set(json.findings.map((/** @type {any} */ f) => f.rule))].sort());
+    // a blank line above everything: the line moves, the fingerprint does not
+    const moved = repo({ 'lamp.js': { text: '\n' + source } });
+    try {
+      const after = sm(moved, ['check', '--format', 'sarif', '--no-log']).json.runs[0].results;
+      assert.notEqual(after[0].locations[0].physicalLocation.region.startLine, run.results[0].locations[0].physicalLocation.region.startLine);
+      assert.deepEqual(after.map((/** @type {any} */ r) => r.partialFingerprints), run.results.map((/** @type {any} */ r) => r.partialFingerprints));
+    } finally { remove(moved); }
+  } finally { remove(root); }
+});
+
+test('cli: sarif writes a finding\'s evidence as relatedLocations, and the result is still valid SARIF', () => {
+  // no rule on this branch produces evidence yet (the cross-file track adds it), so this is a finding written by hand
+  const finding = { rule: 'sm/stuck-wait', level: 'error', file: 'src/a.ts', line: 3, column: 1, endLine: 3, endColumn: 9, machine: null, key: 'sm/stuck-wait|src/a.ts|A|x|1', message: 'It waits.', fix: 'Stop waiting.',
+    evidence: [{ file: 'src/b.ts', line: 7, text: 'the call that never answers' }] };
+  const out = sarif([finding], '0.0.0', { prefix: 'packages/app/' });
+  assert.deepEqual(validateSarif(out), []);
+  assert.deepEqual(out.runs[0].results[0].relatedLocations, [{ id: 0, message: { text: 'the call that never answers' }, physicalLocation: { artifactLocation: { uri: 'packages/app/src/b.ts' }, region: { startLine: 7 } } }]);
+  assert.equal(out.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, 'packages/app/src/a.ts');
 });
