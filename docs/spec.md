@@ -2689,6 +2689,47 @@ right after the child set the state (Outline dd2e8f2). Of the six mined `stale-c
 before its fix and none after; the other five are these shapes.
 
 
+#### 21.3.3 `sm/not-ready`: a step started and not waited for, then its result read (2026-12-04)
+
+The order-race fixes mined from open-source apps (`bench/recall/*.fixes.json`, class `order-race`) share one story:
+code starts an async step and goes on as if it had finished. `sm/not-ready` reports the part of that story that can be
+read from one file with few false alarms.
+
+**What is reported.** A call that stands alone as a statement (`x()`, `void x()`), where
+
+- the callee is an async step of the same file: a method of the same class or of the same object (`this.load()`), a
+  function or a `const` arrow the call's scope can see, or an `async` callback handed to `.forEach` or `.map`;
+- the step sets a value only after its own first `await` (or in its `.then`): `this.x`, `name.x`, a variable both can
+  see, or a field of a late `this.setState({ … })`;
+- and a later statement of the calling function reads that value. "Later" is the rest of each block on the way out of
+  the call, up to a block that always leaves; callbacks are not followed (they run later), loops are not followed
+  round.
+
+The finding sits on the call. Its message names the step, the value, and the line that reads it too early; its fix is
+`await` before that line, or the reading step moved into the `.then`. For a callback per item the fix is a `for … of`
+with `await`, or `await Promise.all(….map(…))`.
+
+**What is not reported.**
+
+- A call nobody waits for with nothing after it that reads what it sets. That is lint's `no-floating-promises`.
+- A value the step also sets before its first `await` (`this.loading = true`): it is ready when the call returns.
+- A value the caller sets itself before reading it.
+- `void x(); // reason`, with the comment on that line or the line above: the caller chose not to wait and said so.
+- A function that only sets a timer. Nobody could wait for it.
+- `this.props`, React's `this.state` object as a whole, `window`, `document`, and a router's `push`.
+
+**Level: advice.** Measured on 2026-12-04 on shallow clones of twenty, cal.diy, excalidraw, outline, supabase, plane and
+mattermost (57,000 files): no findings. The same run counted about 200 calls that start a same-file async step and
+do not wait for it; none is followed, in the same function, by a read of what the step sets. On the 15 mined
+`order-race` fixes the rule reports nothing before the fix and nothing after. So the rule is precise on its fixtures
+and unproven on real code, and it stays advice until it has findings to read and three in four are real.
+
+**What is left.** In the mined bugs the code that depends on the step is somewhere else: a component that renders from
+the store (Outline `AuthStore.fetch`, `DocumentsStore.update`), a step of another store (Plane `CycleIssues`), a thunk in
+another file (Mattermost `WorkTemplateModal`). Reaching them needs two things this version does not have: what a
+function writes kept in the file summaries (21.2 keeps only what it awaits), and a reader found across files (a
+component that reads a store field with no "is it loaded" guard).
+
 ## 22. Onboarding a codebase that may not be edited (2026-12-03)
 
 In most teams an agent or a tool may not edit source files to add a table. Everything sm needs lives in `.state/`, and
