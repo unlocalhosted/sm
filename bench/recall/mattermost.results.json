@@ -1,0 +1,183 @@
+{
+ "repo": "repos/mattermost",
+ "labels": "labels/mattermost.fixes.json",
+ "results": [
+  {
+   "sha": "b83f65496eb995edcd77008eab6e3c9da9cf8621",
+   "file": "components/common/hooks/useControlSelfHostedPurchaseModal.ts",
+   "fn": "useControlSelfHostedPurchaseModal",
+   "class": "stale-closure",
+   "where": "other",
+   "sample": "words",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "6910947adb9fc45bbb8eeef37de15bb63b2c0d04",
+   "file": "components/sidebar_right/sidebar_right.tsx",
+   "fn": "SidebarRight.render",
+   "class": "other",
+   "where": "class",
+   "sample": "words",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "4efa83a4ccefa9e25134ba7fc2df883b3ef7b5e4",
+   "file": "components/work_templates/index.tsx",
+   "fn": "WorkTemplateModal",
+   "class": "order-race",
+   "where": "store",
+   "sample": "words",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "74cbcb7c3f0dff7e21ecb88776b8841dd1fa55e6",
+   "file": "components/apps_form/apps_form.tsx",
+   "fn": "AppsForm",
+   "class": "double-submit",
+   "where": "class",
+   "sample": "words",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "da7127f5acabd916378cda4a02919a70959bc55e",
+   "file": "actions/cloud.tsx",
+   "fn": "getCloudLimits",
+   "class": "stuck-wait",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "215713cd8135220bd1bd16b7122efd8e9dc035d2",
+   "file": "components/link_tooltip/link_tooltip.tsx",
+   "fn": "LinkTooltip",
+   "class": "timer-overlap",
+   "where": "class",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "20f0ed9af70c20e99ac14894734df27758feffe7",
+   "file": "actions/views/create_comment.jsx",
+   "fn": "makeOnSubmit",
+   "class": "optimistic-no-rollback",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  }
+ ],
+ "table": [
+  {
+   "sample": "shape",
+   "class": "optimistic-no-rollback",
+   "rule": false,
+   "fixes": 1,
+   "checked": 1,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  },
+  {
+   "sample": "shape",
+   "class": "stuck-wait",
+   "rule": true,
+   "fixes": 1,
+   "checked": 1,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  },
+  {
+   "sample": "shape",
+   "class": "timer-overlap",
+   "rule": true,
+   "fixes": 1,
+   "checked": 1,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  },
+  {
+   "sample": "words",
+   "class": "double-submit",
+   "rule": true,
+   "fixes": 1,
+   "checked": 1,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  },
+  {
+   "sample": "words",
+   "class": "order-race",
+   "rule": false,
+   "fixes": 1,
+   "checked": 1,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  },
+  {
+   "sample": "words",
+   "class": "other",
+   "rule": false,
+   "fixes": 1,
+   "checked": 1,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  },
+  {
+   "sample": "words",
+   "class": "stale-closure",
+   "rule": false,
+   "fixes": 1,
+   "checked": 1,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  }
+ ]
+}
