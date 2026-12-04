@@ -148,7 +148,7 @@ function component(file, parsed, name, fn, out) {
     const shown = isProp ? info.from : `\`${src}\` (from ${info.from})`;
     out.push(finding({
       rule: 'sm/copied-once', file, lines: parsed.lines, node, machine: null, scope: name, detail,
-      message: `\`${name}()\` copies ${shown} into ${what} once, when it mounts, and nothing puts it in again: when ${isProp ? info.from : `\`${src}\``} changes or finishes loading, ${what} keeps the first value and the page shows the old one, unless its parent remounts it with a \`key\`.`,
+      message: `\`${name}()\` copies ${shown} into ${what} once, when it mounts, and nothing puts it in again: when ${isProp ? info.from : `\`${src}\``} changes or finishes loading, ${what} still ${what.endsWith("values") ? "hold" : "holds"} the first value and the page shows the old one, unless its parent remounts it with a \`key\`.`,
       fix: `${fixReset}, or give \`<${name}>\` a \`key\` that changes with it, or work the value out while rendering instead of copying it.`,
     }));
   };
