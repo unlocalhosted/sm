@@ -750,6 +750,37 @@ the file. Shape: `{ "schema": 1, "keys": [sorted keys] }`.
 
 **`sm cache clear`** → removes `.state/cache/`.
 
+### 5.1a Output forms: `--format`
+
+`check` answers in JSON unless `--format <text|github|sarif|json>` says otherwise (`--text` is the older spelling of
+`--format text`). Exit codes do not change with the form. An unknown form is a `bad-flag` error (exit 2).
+
+| form | what it writes | for |
+|---|---|---|
+| `json` | the answer of 5.1, the default | tools |
+| `text` | the error findings as short paragraphs: where, what goes wrong, the fix | a person, an agent, a log |
+| `github` | one `::error` workflow command per error finding, at most 10, then one `::notice` for the rest | annotations on a pull request |
+| `sarif` | SARIF 2.1.0, one run, every finding (advice as `note`) | code scanning, SARIF viewers |
+
+`github` line: `::error file=<path>,line=<line>,endLine=<endLine>,col=<column>,endColumn=<endColumn>,title=<rule>::<message> Fix: <fix>`.
+`col` and `endColumn` appear only when the finding sits on one line. In the message, `%`, CR and LF are escaped as
+`%25`, `%0D`, `%0A`; in `file` and `title` so are `:` (`%3A`) and `,` (`%2C`). GitHub shows 10 error annotations per
+step, so the eleventh error becomes a notice saying how many were left out and the command that lists them. A
+finding on a line the pull request did not touch shows in the checks tab, not in the Files view.
+
+Paths are relative to the git repository, not to sm's root: when `.state/` sits in `packages/app/`, the path is
+`packages/app/src/x.ts`.
+
+`sarif`: `ruleId`, `level` (`error`, or `note` for advice), `message.text` (message, then `Fix:` and the fix), one
+location with the full region, and `partialFingerprints["sm/key"]`, the finding's key without its ordinal, so a finding
+keeps its identity when lines move. A finding that carries `evidence` (`{ file, line, text }` list) gets
+`relatedLocations`. `helpUri` points at this file.
+
+`sm sync --check --format github` writes `::error::The state tables are out of step with the code. Run \`sm sync\` and
+commit .state/.` followed by the list of what sync would do. In every other form the sentence goes to stderr and the
+JSON stays on stdout. `sm diff <ref> --text` writes, for each table the range changed, one paragraph in words
+(`This edit adds state …`), for a job summary.
+
 ### 5.2 Finding schema
 
 | field | type | notes |

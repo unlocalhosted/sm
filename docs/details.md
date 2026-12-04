@@ -104,12 +104,46 @@ Where sync runs, from fastest feedback to last word:
 | --- | --- | --- |
 | The agent's edit | `sm init --claude` (merges into `.claude/settings.json`) | after each edit: syncs that file's tables, then tells the agent only what its edit brought (below); before an edit, a Read hands it the file's contract |
 | The commit | `sm init --git`, or `sh .state/hooks/pre-commit` in husky or lefthook | syncs the staged files, adds the updated tables to the commit, blocks only on new findings |
-| CI | `sm init --ci`, or copy `.state/hooks/github-workflow.yml` | `sm sync --check` fails when a change came in without its tables; `sm check --text` fails on new findings |
+| CI | `sm init --ci`, or copy `.state/hooks/github-workflow.yml` | `sm sync --check` fails when a change came in without its tables; `sm check --format github` fails on new findings and puts each one on its line in the pull request |
 
 The agent hook keeps tables in step while the work happens; the commit hook catches people and agents without it; CI is
 the one that cannot be skipped. A pre-push hook adds nothing CI does not, and a post-commit hook would leave the tree
 dirty after every commit, so neither is used. A failure of sm itself never blocks an edit or a commit: the hook says so
 in a line and lets it through.
+
+## Findings on the pull request
+
+The workflow `sm init --ci` writes does three things on a pull request:
+
+```yaml
+- run: ./node_modules/.bin/sm sync --check --format github
+- run: ./node_modules/.bin/sm check --format github --no-log
+- run: ./node_modules/.bin/sm diff origin/${{ github.base_ref }} --text >> "$GITHUB_STEP_SUMMARY"
+  if: always()
+```
+
+The second step turns each new finding into an annotation on its line in the Files view. GitHub shows 10 error
+annotations per step; the eleventh error becomes a notice with the count and the command that lists them all. The third
+writes one sentence per changed state table on the run's summary page (the checkout needs `fetch-depth: 0`, which the
+workflow has, so the base branch is there). Annotations need no token, so they work on pull requests from forks.
+
+SARIF is not wired by default. It needs code scanning, which is free on public repositories and a paid feature on
+private ones, and the `security-events: write` permission (a fork's pull request does not get it). To add it:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+steps:
+  # … checkout, setup-node, npm ci …
+  - run: ./node_modules/.bin/sm check --format sarif --no-log > sm.sarif || true
+  - uses: github/codeql-action/upload-sarif@v3
+    with: { sarif_file: sm.sarif }
+```
+
+The `|| true` keeps the upload from being skipped when `check` exits 1; keep the `--format github` step above it so the
+job still fails. Not verified here: the permission name and code scanning's availability on private repositories come
+from GitHub's documentation as I recall it, and no SARIF was uploaded.
 
 ## How long it takes
 
