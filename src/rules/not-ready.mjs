@@ -1,5 +1,254 @@
-// sm/not-ready: see docs/spec.md 21.3. Built from the mined fixes in bench/recall.
+// @ts-check
+// sm/not-ready: see docs/spec.md 21.3.3. Built from the mined order-race fixes in bench/recall.
+// A function starts an async step of its own file, does not wait for it, and then reads the very value that step
+// sets only after its own first await. The read gets the value from before the step.
+import { finding } from '../findings.mjs';
+import { walk, unwrap, isFunction, keyName, position } from '../parse.mjs';
+
+/** @typedef {import('../parse.mjs').Node} Node */
+/** @typedef {{ name: string, node: Node, cls: Node | null, home: Node }} Fn `home`: the node whose scope holds the name */
+
+/** A method call that changes what it is called on. */
+const MUTATES = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'set', 'add', 'delete', 'clear', 'replace', 'merge', 'sort', 'reverse', 'fill']);
+/** A callback handed to one of these runs later, when the promise or the timer is done. */
+const LATER = new Set(['then', 'finally', 'setTimeout', 'requestAnimationFrame', 'queueMicrotask']);
+
+/** `this.x` or `name.x` (two parts), or a bare `name`; null for anything else. @param {Node} n @returns {string | null} */
+function keyOf(n) {
+  let u = unwrap(n);
+  // the place a longer chain starts from: `this.items[id].list` is `this.items`
+  while (u?.type === 'MemberExpression') {
+    const o = unwrap(u.object);
+    if (o?.type === 'ThisExpression' || o?.type === 'Identifier') break;
+    u = o;
+  }
+  if (!u) return null;
+  if (u.type === 'Identifier') return u.name;
+  if (u.type !== 'MemberExpression' || u.computed) return null;
+  const o = unwrap(u.object), k = keyName(u.property);
+  if (!k) return null;
+  if (o.type === 'ThisExpression') return `this.${k}`;
+  return o.type === 'Identifier' ? `${o.name}.${k}` : null;
+}
+
+/** Every name a function declares: its parameters and the variables of its own body. @param {Node} fn */
+function declared(fn) {
+  const names = new Set();
+  const bind = (/** @type {Node | null} */ p) => {
+    if (!p) return;
+    if (p.type === 'Identifier') names.add(p.name);
+    else if (p.type === 'ObjectPattern') for (const q of p.properties) bind(q.type === 'RestElement' ? q.argument : q.value);
+    else if (p.type === 'ArrayPattern') for (const q of p.elements) bind(q);
+    else if (p.type === 'AssignmentPattern') bind(p.left);
+    else if (p.type === 'RestElement') bind(p.argument);
+    else if (p.type === 'TSParameterProperty') bind(p.parameter);
+  };
+  for (const p of fn.params ?? []) bind(p);
+  walk(fn.body, (n) => {
+    if (n.type === 'VariableDeclarator') bind(n.id);
+    else if (n.type === 'FunctionDeclaration' && n.id) names.add(n.id.name);
+    else if (n.type === 'CatchClause') bind(n.param);
+    else if (isFunction(n)) for (const p of n.params ?? []) bind(p);
+  });
+  return names;
+}
+
+/** What a node writes: an assignment, `x++`, or a call that changes a collection. @param {Node} n @returns {Node[]} */
+function targets(n) {
+  if (n.type === 'AssignmentExpression') {
+    const left = unwrap(n.left);
+    return left?.type === 'ObjectPattern' || left?.type === 'ArrayPattern' ? [] : [left];
+  }
+  if (n.type === 'UpdateExpression') return [unwrap(n.argument)];
+  if (n.type === 'CallExpression') {
+    const c = unwrap(n.callee);
+    if (c?.type === 'MemberExpression' && !c.computed && MUTATES.has(keyName(c.property) ?? '')) return [unwrap(c.object)];
+  }
+  return [];
+}
+
+/**
+ * What an async step sets early (before its first await: done by the time the call returns) and late (after it, or
+ * in a `.then` or a timer: not done when the call returns).
+ * @param {Node} fn
+ */
+function writesOf(fn) {
+  /** @type {Node | null} */
+  let first = null;
+  walk(fn.body, (n) => {
+    if (n !== fn.body && isFunction(n)) return false;
+    if (!first && (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await))) first = n;
+  });
+  const early = new Set(), late = new Set();
+  walk(fn.body, (n, parents) => {
+    const hit = targets(n);
+    if (!hit.length) return;
+    const later = parents.some((cb, i) => {
+      if (!isFunction(cb)) return false;
+      const call = parents[i - 1];
+      if (call?.type !== 'CallExpression' || !call.arguments.includes(cb)) return false;
+      const c = unwrap(call.callee);
+      return LATER.has(c?.type === 'MemberExpression' ? (keyName(c.property) ?? '') : c?.name ?? '');
+    });
+    const isLate = later || (first != null && n.start > /** @type {Node} */ (first).end);
+    for (const t of hit) { const k = t && keyOf(t); if (k) (isLate ? late : early).add(k); }
+  });
+  return { early, late };
+}
+
+/** The statement a call stands alone in (`x()`, `void x()`), or null when its promise is used. @param {Node[]} parents */
+function statementOf(parents) {
+  let i = parents.length - 1;
+  let voided = false;
+  for (;; i--) {
+    const p = parents[i];
+    if (p?.type === 'UnaryExpression' && p.operator === 'void') voided = true;
+    else if (!(p?.type === 'ChainExpression' || p?.type === 'TSNonNullExpression' || p?.type === 'ParenthesizedExpression')) break;
+  }
+  return parents[i]?.type === 'ExpressionStatement' ? { stmt: parents[i], index: i, voided } : null;
+}
+
+/** @param {Node} s */
+const leaves = (s) => s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || s.type === 'BreakStatement' || s.type === 'ContinueStatement';
+
+/** @param {Node} inner @param {Node} outer */
+const inside = (inner, outer) => inner.start >= outer.start && inner.end <= outer.end;
+
 /** @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts @returns {any[]} findings */
 export function notReady(file, parsed, machines, facts) {
-  return [];
+  /** @type {any[]} */
+  const out = [];
+  /** @type {Fn[]} every named function of the file */
+  const fns = [];
+  /** The function a value holds: itself, or the first argument of a wrapper (`action(fn)`, `useCallback(fn)`). */
+  const held = (/** @type {Node | null} */ v) => {
+    let n = v && unwrap(v);
+    if (n?.type === 'CallExpression' && n.arguments.length && isFunction(unwrap(n.arguments[0]))) n = unwrap(n.arguments[0]);
+    return n && isFunction(n) ? n : null;
+  };
+  walk(parsed.program, (n, parents) => {
+    const parent = parents[parents.length - 1];
+    if (n.type === 'FunctionDeclaration' && n.id) fns.push({ name: n.id.name, node: n, cls: null, home: parent });
+    else if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier') {
+      const fn = held(n.init);
+      if (fn) fns.push({ name: n.id.name, node: fn, cls: null, home: parents[parents.length - 2] });
+    } else if ((n.type === 'MethodDefinition' || n.type === 'PropertyDefinition') && !n.computed && !n.static && n.kind !== 'get' && n.kind !== 'set' && n.kind !== 'constructor') {
+      const name = keyName(n.key), fn = held(n.value);
+      if (name && fn) fns.push({ name: `this.${name}`, node: fn, cls: parent, home: parent });
+    }
+  });
+  if (!fns.length) return out;
+  const lineOf = (/** @type {number} */ offset) => position(parsed.lines, offset).line;
+  /** @type {Map<Node, ReturnType<typeof writesOf>>} */
+  const known = new Map();
+  /** @type {Map<Node, Set<string>>} */
+  const locals = new Map();
+  const localsOf = (/** @type {Node} */ fn) => { let s = locals.get(fn); if (!s) locals.set(fn, s = declared(fn)); return s; };
+
+  walk(parsed.program, (call, parents) => {
+    if (call.type !== 'CallExpression') return;
+    const at = statementOf(parents);
+    if (!at) return;
+    const callerIndex = parents.findLastIndex(p => isFunction(p));
+    if (callerIndex < 0) return;
+    const caller = parents[callerIndex];
+    // ── the step that was started: a method of this class, or a function this scope can see
+    const c = unwrap(call.callee);
+    let name = null;
+    if (c?.type === 'Identifier') name = c.name;
+    else if (c?.type === 'MemberExpression' && !c.computed && unwrap(c.object)?.type === 'ThisExpression') name = `this.${keyName(c.property)}`;
+    if (!name) return;
+    const cls = parents.findLast(p => p.type === 'ClassBody') ?? null;
+    const step = fns.find(f => f.name === name && f.node !== caller && (f.cls ? f.cls === cls : parents.includes(f.home)));
+    if (!step || inside(call, step.node)) return;
+    let w = known.get(step.node);
+    if (!w) known.set(step.node, w = writesOf(step.node));
+    if (!w.late.size) return;
+    const mine = localsOf(step.node), theirs = localsOf(caller);
+    const early = w.early;
+    const keys = [...w.late].filter(k => {
+      // a value the step also sets before its first await is a flag the caller reads on purpose (`this.loading`)
+      if (early.has(k)) return false;
+      const head = k.split('.')[0];
+      if (head === 'this') return !!step.cls;
+      if (mine.has(head)) return false;                       // the step's own variable
+      // one variable seen by both: the caller does not declare it, or the step is written inside the caller
+      return !theirs.has(head) || inside(step.node, caller);
+    });
+    if (!keys.length) return;
+    // `void x(); // why` on the same line or the line above: the caller chose not to wait and said so
+    const callLine = lineOf(at.stmt.start);
+    if (at.voided && (parsed.comments ?? []).some((/** @type {Node} */ cm) => { const l = lineOf(cm.end); return l === callLine || l === callLine - 1; })) return;
+    // ── what runs after the call in the caller: the rest of each block on the way up, until one always leaves
+    /** @type {Node[]} */
+    const after = [];
+    let child = at.stmt;
+    for (let i = at.index - 1; i > callerIndex; i--) {
+      const p = parents[i];
+      const list = p.type === 'BlockStatement' ? p.body : p.type === 'SwitchCase' ? p.consequent : null;
+      if (list) {
+        const rest = list.slice(list.indexOf(child) + 1);
+        after.push(...rest);
+        if (rest.some(leaves)) break;
+      }
+      if (/^(For|While|DoWhile)/.test(p.type)) break;        // a loop runs its body again: not followed
+      child = p;
+    }
+    for (const key of keys) {
+      const read = firstRead(after, key);
+      if (!read) continue;
+      out.push(finding({
+        rule: 'sm/not-ready', file, lines: parsed.lines, node: call, machine: null,
+        scope: scopeName(parents, callerIndex), detail: `${name}:${key}`,
+        message: `\`${name}(…)\` is started here and not waited for. It sets \`${key}\` only after its own await (it starts on line ${lineOf(step.node.start)}), and line ${lineOf(read.start)} reads \`${key}\` before that has happened: this code goes on with the value from before the step, and the person sees the old state until the answer lands.`,
+        fix: `\`await ${name}(…)\` before line ${lineOf(read.start)}, or move the step that reads \`${key}\` into its \`.then\`.`,
+      }));
+      break;
+    }
+  });
+  return out;
+}
+
+/**
+ * The first read of `key` in these statements, outside callbacks (they run later). Null when the caller sets the
+ * value itself first, or waits for something first (after another await the step may be done: not sure enough).
+ * @param {Node[]} stmts @param {string} key @returns {Node | null}
+ */
+function firstRead(stmts, key) {
+  /** @type {Node | null} */
+  let read = null;
+  let stop = false;
+  for (const s of stmts) {
+    walk(s, (n, parents) => {
+      if (stop || read || isFunction(n)) return false;
+      if (n.type === 'AwaitExpression') { stop = true; return false; }
+      if (targets(n).some(t => t && keyOf(t) === key)) {
+        // `this.x.push(…)` and `this.x += 1` read it too; a plain `this.x = …` makes the value the caller's own
+        if (n.type === 'AssignmentExpression' && n.operator === '=') stop = true; else read = n;
+        return false;
+      }
+      const parent = parents[parents.length - 1];
+      if (key.includes('.')) {
+        if (n.type !== 'MemberExpression' || n.computed) return;
+        const o = unwrap(n.object);
+        const head = o?.type === 'ThisExpression' ? 'this' : o?.type === 'Identifier' ? o.name : null;
+        if (head && `${head}.${keyName(n.property)}` === key) { read = n; return false; }
+      } else if (n.type === 'Identifier' && n.name === key) {
+        if (parent?.type === 'MemberExpression' && parent.property === n && !parent.computed) return;
+        if (parent?.type === 'Property' && parent.key === n && !parent.shorthand && !parent.computed) return;
+        read = n; return false;
+      }
+    });
+    if (stop || read) break;
+  }
+  return read;
+}
+
+/** `Class.method`, or the function's name, for the finding's key. @param {Node[]} parents @param {number} callerIndex */
+function scopeName(parents, callerIndex) {
+  const holder = parents[callerIndex - 1];
+  const cls = parents.findLast((p, i) => i < callerIndex && (p.type === 'ClassDeclaration' || p.type === 'ClassExpression'));
+  const own = holder?.type === 'MethodDefinition' || holder?.type === 'PropertyDefinition' ? keyName(holder.key)
+    : holder?.type === 'VariableDeclarator' && holder.id?.type === 'Identifier' ? holder.id.name : parents[callerIndex].id?.name;
+  return [cls?.id?.name, own ?? 'function'].filter(Boolean).join('.');
 }

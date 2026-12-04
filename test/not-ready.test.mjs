@@ -1,0 +1,35 @@
+// Spec 21.3.3: the real CLI on minimal versions of mined order-race bugs (bench/recall), each beside its fix, and on
+// calls nobody waits for that are fine.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture, lineOf, remove, repo, sm } from './helpers.mjs';
+
+const config = { schema: 1, include: ['*.ts'], exclude: [] };
+const run = (/** @type {string} */ name) => {
+  const root = repo({ [name]: fixture('not-ready', name) }, { config });
+  try { return sm(root, ['check', name, '--no-cache', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/not-ready'); } finally { remove(root); }
+};
+
+test('not-ready: a step started and not waited for, then its result read; each of the four mined shapes is reported at the call', () => {
+  const found = run('before.ts');
+  assert.deepEqual(found.map((/** @type {any} */ f) => f.key).sort(), [
+    'sm/not-ready|before.ts|Documents.publish|this.refetch:this.ordered|1',
+    'sm/not-ready|before.ts|Library.importFrom|this.load:this.items|1',
+    'sm/not-ready|before.ts|Session.boot|this.fetch:this.user|1',
+    'sm/not-ready|before.ts|openFirst|loadChannel:cache.channels|1',
+  ]);
+  const boot = found.find((/** @type {any} */ f) => f.key.includes('Session.boot'));
+  const file = fixture('not-ready', 'before.ts');
+  assert.equal(boot.line, lineOf(file, 'void this.fetch();'));
+  assert.match(boot.message, /^`this\.fetch\(…\)` is started here and not waited for\. It sets `this\.user` only after its own await/);
+  assert.match(boot.message, new RegExp(`line ${lineOf(file, "redirect('/login')")} reads \`this\\.user\``));
+  assert.match(boot.fix, /^`await this\.fetch\(…\)` before line \d+, or move the step that reads `this\.user` into its `\.then`\.$/);
+});
+
+test('not-ready: the fixes are clean', () => {
+  assert.deepEqual(run('after.ts'), []);
+});
+
+test('not-ready: fire-and-forget, a voided analytics call, a flag set before the first await, a value the caller sets itself, a later callback and a voided call with its reason all stay clean', () => {
+  assert.deepEqual(run('lookalikes.ts'), []);
+});
