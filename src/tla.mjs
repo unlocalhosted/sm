@@ -60,6 +60,16 @@ export async function factsOf(root, c, code) {
   /** @param {string[]} targets */
   const leadingTo = (targets) => c.states.flatMap(s => (s.on ?? []).filter(o => targets.includes(o.to)).map(o => o.event));
   /** The events a node sends: a send call's literals, or (sidecar form) the events leading to what a write sets; null when it sends none. @param {Node} n */
+  // In a sidecar with no token (a generated table names each event after the function that writes it) a write is the
+  // events to its target that carry its method's name, when any do: `_download()` writing `'idle'` is `download`, not
+  // every event that ends in `idle`.
+  let method = '';
+  const mine = (/** @type {string[]} */ events) => {
+    if (token || !method) return events;
+    const base = camel(method.replace(/^this\./, ''));
+    const named = events.filter(e => e.startsWith(base));
+    return named.length ? named : events;
+  };
   const eventsOf = (n) => {
     if (n.type === 'CallExpression' && callee(n) === send && !config) return literalsOf(unwrap(n.arguments[0]));
     if (!config) return null;
@@ -70,7 +80,7 @@ export async function factsOf(root, c, code) {
     if (value === undefined) return null;
     const targets = literalsOf(value ?? null);
     if (!targets.length && !(owner.react && value && isFunction(unwrap(value)))) unreadable = true;
-    return leadingTo(targets);
+    return mine(leadingTo(targets));
   };
   const callee = (/** @type {Node} */ n) => { const x = unwrap(n.callee); return isClass ? thisMember(x) : x?.type === 'Identifier' ? x.name : null; };
   const settles = (/** @type {Node[]} */ parents) => parents.some((p, i) => {
@@ -102,7 +112,8 @@ export async function factsOf(root, c, code) {
   /** @type {Map<string, ReturnType<typeof own>>} */
   const facts = new Map();
   // a function owner's own body is not one of its methods: walked whole, every write after any await would look late
-  for (const [name, fn] of owner.methods) if (fn !== owner.node) facts.set(name, own(fn));
+  for (const [name, fn] of owner.methods) if (fn !== owner.node) { method = name; facts.set(name, own(fn)); }
+  method = '';
   const answers = new Set();
   for (const f of facts.values()) {
     for (const e of f.late) answers.add(e);
@@ -210,7 +221,10 @@ export async function factsOf(root, c, code) {
       const t = c.states.find(x => same(x.is, next));
       if (!t || t === h) continue;
       const made = (/** @type {Canonical['states'][number]} */ s) => c.states.find(x => same(x.is, { .../** @type {any} */ (s.is), ...Object.fromEntries(g.set) }))?.name ?? null;
-      for (const o of h.on) if (o.to === t.name) { if (waiter) { landing.add(o.event); if (!asked) lands(h, o.event, g.line, made); } else prompt.add(o.event); }
+      // the events between the two states; when several steps join them, the ones named after this step's function
+      const joins = h.on.filter(o => o.to === t.name);
+      const named = joins.filter(o => o.event.startsWith(g.event));
+      for (const o of named.length ? named : joins) { if (waiter) { landing.add(o.event); if (!asked) lands(h, o.event, g.line, made); } else prompt.add(o.event); }
     }
   }
   return { ...base, answers: [...landing].sort(cmp), pushes: allEvents.filter(e => !landing.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced };

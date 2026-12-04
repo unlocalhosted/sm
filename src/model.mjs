@@ -52,8 +52,12 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
     };
     const timeouts = c.flights.filter(x => x.timeout);
     // what the person or the code may send at any moment: events out of a state with no flight, and the cancel events
-    // (a sidecar with no token: also what the code sends out of a waiting state without waiting, `facts.pushes`)
-    const pushed = new Set([...c.states.filter(s => !s.flight).flatMap(s => s.on.map(o => o.event)), ...c.cancel, ...(m.facts.pushes ?? [])]);
+    // A sidecar with no token (spec 22.5): what the code is not known to send only as an answer (`facts.pushes`) can
+    // be sent anywhere. An event sent only as an answer is sent out of a state with no flight (its wait is not in the
+    // table), and out of a waiting state it can only land: a `.catch` and the write after the await are two ends of
+    // one answer, never both.
+    const loose = m.facts.pushes ? c.states.filter(s => !s.flight).flatMap(s => s.on.map(o => o.event)).filter(e => !(m.facts.pushes ?? []).includes(e) && !c.cancel.includes(e)) : [];
+    const pushed = new Set(m.facts.pushes ? [...m.facts.pushes, ...c.cancel] : [...c.states.filter(s => !s.flight).flatMap(s => s.on.map(o => o.event)), ...c.cancel]);
     L.push(`\\* ── ${m.id} (${c.owner}, ${c.field ?? c.flags.join('+')}${c.token ? `, token ${c.token}` : ', no token'})`);
     L.push(`Edges_${f} == {${c.states.flatMap(s => s.on.map(o => `<<${q(s.name)}, ${q(o.event)}, ${q(o.to)}>>`)).join(', ')}}`);
     L.push(`States_${f} == ${set(c.states.map(s => s.name))}`);
@@ -70,6 +74,7 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
     L.push(`Starts_${f}(t, r) == IF IsFlight_${f}(t) THEN {<<${q(f)}, FlightAt_${f}(t), r, t>>} ELSE {}`);
     L.push(`Answers_${f}(h) == ${flying.length ? `CASE ${flying.map(s => `h = ${q(s.name)} -> ${set(answersFrom(s.name))}`).join(' [] ')} [] OTHER -> {}` : '{}'}`);
     L.push(`Pushed_${f} == ${set([...pushed].filter(e => allEvents.includes(e)).sort(cmp))}`);
+    if (m.facts.pushes) L.push(`Loose_${f} == ${set([...new Set(loose)].sort(cmp))}`);
     L.push(`Timed_${f} == ${set(timeouts.map(x => x.name))}`);
     L.push(`PhaseChecked_${f} == ${set(c.flights.filter(x => x.checksPhase).map(x => x.name))}`);
   }
@@ -77,7 +82,9 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
   // every conjunction ends its lines with /\ (a line that starts with /\ is a bullet to TLA+, and must line up)
   const and = (/** @type {string[]} */ parts) => parts.map(x => `(${x})`).join(' /\\\n    ');
   const fid = (/** @type {string} */ id) => /** @type {string} */ (F.get(id));
-  L.push(`Init == ${and([`st = [${members.map(m => `${fid(m.id)} |-> ${q(m.c.initial)}`).join(', ')}]`, `run = [${members.map(m => `${fid(m.id)} |-> 0`).join(', ')}]`, 'air = {}',
+  // a sidecar with no token whose first state is a wait (the code can start its request before any move): its answer is out
+  const first = members.filter(m => m.facts.pushes && m.c.states.some(s => s.name === m.c.initial && s.flight)).map(m => `Starts_${fid(m.id)}(${q(m.c.initial)}, 0)`);
+  L.push(`Init == ${and([`st = [${members.map(m => `${fid(m.id)} |-> ${q(m.c.initial)}`).join(', ')}]`, `run = [${members.map(m => `${fid(m.id)} |-> 0`).join(', ')}]`, `air = ${first.length ? first.join(' \\cup ') : '{}'}`,
     'last = [m |-> "", kind |-> "init", from |-> "", event |-> "", to |-> "", flight |-> ""]'])}`);
 
   // links: what an event sets off in the same step (followed through, each machine once), and what it may happen only while
@@ -129,7 +136,8 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
     for (const e of [...pushed].sort(cmp)) {
       const guards = guardOf(m.id, e);
       const a = `Push_${f}_${e}`;
-      L.push(`${a} == ${and([`${q(e)} \\in Pushed_${f}`, `Handles_${f}(st.${f}, ${q(e)})`, ...guards, `run.${f} < Bound`, move(m.id, e, '"push"', '""', 'air')])}`);
+      const may = m.facts.pushes ? `${q(e)} \\in Pushed_${f} \\/ (${q(e)} \\in Loose_${f} /\\ ~IsFlight_${f}(st.${f}))` : `${q(e)} \\in Pushed_${f}`;
+      L.push(`${a} == ${and([may, `Handles_${f}(st.${f}, ${q(e)})`, ...guards, `run.${f} < Bound`, move(m.id, e, '"push"', '""', 'air')])}`);
       actions.push(a);
     }
     const answers = [...new Set(c.states.filter(s => s.flight).flatMap(s => (s.on ?? []).map(o => o.event)))].sort(cmp);
@@ -148,7 +156,7 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
       const made = `(CASE ${makes.map(([home, s, to]) => `p[4] = ${q(home)} /\\ st.${f} = ${q(s)} -> ${q(to)}`).join(' [] ')} [] OTHER -> st.${f})`;
       const forced = (m.facts.unguarded ?? []).includes(e) && makes.length
         ? `IF ~${home} /\\ ${made} # st.${f}\n    THEN (${move(m.id, e, '"stale"', 'p[2]', '(air \\ {p})', made)})\n    ELSE (${left})` : left;
-      L.push(`${a} == \\E p \\in air : ${and([`p[1] = ${q(f)}`, `${q(e)} \\in Answers_${f}(p[4])`, `IF p[2] \\in PhaseChecked_${f} /\\ st.${f} # p[4]\n    THEN (${handed})\n    ELSE IF p[3] = run.${f} /\\ Handles_${f}(st.${f}, ${q(e)})\n    THEN (${taken})\n    ELSE (${forced})`])}`);
+      L.push(`${a} == \\E p \\in air : ${and([`p[1] = ${q(f)}`, `${q(e)} \\in Answers_${f}(p[4])`, `IF p[2] \\in PhaseChecked_${f} /\\ st.${f} # p[4]\n    THEN (${handed})\n    ELSE IF p[3] = run.${f} /\\ Handles_${f}(st.${f}, ${q(e)})${m.facts.pushes ? ` /\\ ${home}` : ''}\n    THEN (${taken})\n    ELSE (${forced})`])}`);
       actions.push(a); fair.push(a);
     }
     for (const fl of c.flights.filter(x => x.timeout)) {

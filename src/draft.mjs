@@ -412,7 +412,9 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
     // that. A timer's or a listener's callback is no flight: the code holds a handle it can clear.
     /** @type {Record<string, { ifLeft: string }>} */
     const flights = {};
-    for (const w of waits.filter(x => x.kind === 'answer' && table.states[x.state] && !table.states[x.state].flight)) {
+    for (const w of waits) {
+      // a state has one flight: where two functions wait in one state, the first by name stands for both
+      if (w.kind !== 'answer' || !table.states[w.state] || table.states[w.state].flight) continue;
       // a phase: a second state the same function waits in is its second await (`go`, `go2`); flags: the one wait, met
       // in each combination it can begin in
       let name = w.by, n = 2;
