@@ -1,6 +1,7 @@
 // @ts-check
 // One file through the pipeline: parse → machines (in-file, then the sidecars bound to this file) → format findings → graph
 // findings → lint (when asked).
+import { moreBugs } from './rules/index.mjs';
 import { parse } from './parse.mjs';
 import { extractMachines } from './machine.mjs';
 import { graphFindings } from './graph.mjs';
@@ -52,7 +53,7 @@ export async function analyzeFile(file, text, options = {}) {
     findings.push(...reactFindings(file, parsed));
     const { bugFindings } = await import('./bugs.mjs');
     const session = options.facts?.open(file, parsed) ?? null;
-    findings.push(...bugFindings(file, parsed, machines, session?.at));
+    findings.push(...bugFindings(file, parsed, machines, session?.at), ...moreBugs(file, parsed, machines, session?.at));
     return { machines, findings, parsed, deps: session?.deps() ?? [] };
   }
   return { machines, findings, parsed };
