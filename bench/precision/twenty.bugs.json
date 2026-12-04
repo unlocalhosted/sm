@@ -11,5 +11,5 @@
  "sm/stuck-wait|packages/twenty-front/src/modules/settings/billing/hooks/useHandleCheckoutSession.ts|useHandleCheckoutSession.handleCheckoutSession|isSubmitting|1": "bug",
  "sm/stuck-wait|packages/twenty-front/src/modules/spreadsheet-import/steps/components/UploadStep/components/DropZone.tsx|DropZone.onDropAccepted|loading|1": "bug",
  "sm/stuck-wait|packages/twenty-front/src/pages/settings/data-model/new-field/SettingsObjectNewFieldConfigure.tsx|SettingsObjectNewFieldConfigure.handleSave|isSaving|1": "not",
- "sm/stuck-wait|packages/twenty-front/src/pages/settings/members/tabs/SettingsWorkspaceMembersTeamTab.tsx|SettingsWorkspaceMembersTeamTab.onChange|isFetchingMore|1": "bug"
+ "sm/stuck-wait|packages/twenty-front/src/pages/settings/members/tabs/SettingsWorkspaceMembersTeamTab.tsx|SettingsWorkspaceMembersTeamTab.onChange|isFetchingMore|1": "not"
 }
