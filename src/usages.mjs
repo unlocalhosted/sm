@@ -431,10 +431,21 @@ export async function openUsages({ root, dir, on, version }) {
     return out;
   });
 
+  /** An element that is mounted anew when it is shown: it has a `key`, or sits under an open, visible or loading test. @param {Found} s */
+  const fresh = (s) => s.key != null || s.conds.some(c => c.kind !== 'other');
+  /**
+   * Whether a component is itself mounted anew wherever it is rendered (a cell's editor, a dialog's body): what it
+   * renders is then as fresh as it is. Looked up two levels. @param {string} file @param {string} name @param {number} depth @returns {boolean}
+   */
+  const shortLived = (file, name, depth) => {
+    const sites = sitesOf(file, name);
+    return sites.length > 0 && sites.every(s => fresh(s) || (depth < 2 && !!s.parent && shortLived(s.file, s.parent, depth + 1)));
+  };
+
   /**
    * The sites where a prop of a component can change. `mounted`: the value is the parent's state or a hook's data, and
-   * the element has no `key` and is not rendered under an open, visible or loading test, so the component stays
-   * mounted across the change. `state`: the parent passes its own state. A prop filled from the parent's own prop is
+   * the element has no `key` and is not rendered under an open, visible or loading test (nor is every use of its
+   * parent), so the component stays mounted across the change. `state`: the parent passes its own state. A prop filled from the parent's own prop is
    * followed to the parent's sites, two levels up.
    * @param {string} file @param {string} name @param {string} prop @param {'mounted' | 'state'} mode @param {number} [depth] @returns {Live[]}
    */
@@ -442,7 +453,7 @@ export async function openUsages({ root, dir, on, version }) {
     /** @type {Live[]} */
     const out = [];
     for (const s of sitesOf(file, name)) {
-      if (mode === 'mounted' && (s.key != null || s.conds.some(c => c.kind !== 'other'))) continue;
+      if (mode === 'mounted' && (fresh(s) || (s.parent && shortLived(s.file, s.parent, 0)))) continue;
       const g = s.props[prop];
       if (!g) continue;   // not passed, or inside a spread: not known
       if (g.kind === 'state' || (g.kind === 'data' && mode === 'mounted')) out.push({ site: s, chain: [s], given: g });
