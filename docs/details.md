@@ -200,6 +200,31 @@ message says what they would see:
 `sm/stuck-wait` reads classes as well as components, so it works on server code (Node, Nest, a CLI). The others read
 React components; state kept in a store (`useAtom`, `useRecoilState`, a value hook beside its setter hook) counts.
 
+### Calls into other files
+
+Whether a wait can fail depends on what the awaited call does. sm asks four sources in order and takes the first that
+knows (spec 21.2):
+
+1. Your list, `calls` in `.state/config.json`. Use it for a client sm cannot read:
+
+   ```json
+   "calls": { "request": ["client.**"], "byValue": ["safeFetch"], "safe": ["track*"], "change": ["client.**.create*"] }
+   ```
+
+   `request` leaves the page and throws; `byValue` hands its failure back in the answer; `safe` cannot fail; `change`
+   counts for `sm/double-submit`. A pattern matches the call as written, with `.` between names.
+2. The function itself, read in its own file and followed through imports, barrels, `tsconfig` paths, workspace
+   packages and what a hook returns, up to three files. A helper that catches its own failure is not reported. One
+   that awaits `fetch` without a `catch` is, whatever it is called.
+3. A table of known clients, each row taken from the library's documentation: `fetch`, axios, ky, got,
+   graphql-request, Apollo's lazy query and client, TanStack Query's `mutateAsync`, supabase-js, `node:fs/promises`.
+4. The call's name, as before, for anything still unknown.
+
+When the reason is in another file, the message names the line (``it awaits `fetch(…)` in src/api.ts:3 and does not
+catch``) and the JSON finding carries it as `evidence: [{ file, line, text }]`. A cached result is read again when a
+file it stood on changes. The edit hook still checks only the edited file: removing a `catch` from a helper shows up
+in its importers at commit and in CI.
+
 ## How often it is right
 
 Measured on twelve codebases, ten of which sm was never tuned on, by reading every finding (or a random sample) and
@@ -245,8 +270,10 @@ a check on every edit; turning a component into a table you can prove things abo
 
 **What it can't do**:
 - prove anything about state that has no table: the five bug checks are patterns, not proofs;
-- follow a request or an error handler into another file;
-- say whether a library call can fail (it reads names: `fetch`, `save…`, a mutation);
+- follow a request or an error handler further than three files, into `node_modules`, or through a method on a field
+  (`this.client.send`);
+- say whether a library call can fail, beyond the clients it has a documented row for and your own `calls` list (for
+  the rest it reads names: `save…`, a mutation);
 - tell a tab bar from a lifecycle that is set from three places and never tests itself;
 - read state that lives outside the file's components and classes (a store written from many files is seen one
   component at a time);

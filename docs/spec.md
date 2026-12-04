@@ -48,7 +48,9 @@ unions and strictness levels are a later, separate extension (section 12).
 }
 ```
 
-`include`/`exclude` are picomatch globs (both already dependencies). A file outside `include` is never read.
+`include`/`exclude` are picomatch globs (both already dependencies). A file outside `include` is never read for
+machines or findings. An optional `calls` key says what the project's own calls do (section 21.2); to answer what an
+imported function does, a file outside `include` but inside the repo root may be read.
 
 ## 1. The declared format
 
@@ -762,6 +764,7 @@ the file. Shape: `{ "schema": 1, "keys": [sorted keys] }`.
 | `key` | string | section 6.2 |
 | `message` | string | exact text from sections 1.5, 3, 4 |
 | `fix` | string | one instruction |
+| `evidence` | array of `{ file, line, text }`, optional | where the finding's reason lies in other files (section 21.2): `file` repo-relative, `line` 1-based, `text` one plain sentence. Absent when the reason is all in the finding's own file |
 
 ### 5.3 Determinism rules
 
@@ -856,6 +859,10 @@ nothing to the checks.
   file moved), fall back to scanning `include` for the text `@machine` and parsing those files only.
 - `machine-changed` log entries come from comparing the new canonical hash with the index's.
 - Nothing in the cache is needed for correctness. `--no-cache` ignores and does not write it.
+- (21.2) A finding may stand on other files: an imported helper, a `tsconfig.json`, a `package.json`. The entry keeps
+  them as `deps: { "<file>": <sha1 of its text, or null when it was looked for and not there> }`. On a hit each is
+  hashed again (once a run); one that differs makes the hit a miss. The key is unchanged. A file's summary (21.2) is
+  kept as `.state/cache/sum-<sha1(toolVersion, file, contents)>.json`. `calls` joins `configHash` when it is set.
 
 ### 7.4 File discovery
 
@@ -2390,7 +2397,7 @@ not reported are each put back in a `finally` or `catch`, or wait on a call that
 
 What these checks do not see: a double submit (a handler with no state to read), a wait whose callee's name says nothing
 (an app's own `runCheck()`), state kept outside React (`useAtom`, a store), and any failure path through a function in
-another file.
+another file. (21.1 added the double submit; 21.2 reads the called function, in this file or another.)
 
 ### 21.1 The second pass: server code and stores (2026-12-03)
 
@@ -2422,6 +2429,87 @@ Run on Node's `lib/`, Bun's `src/js`, Next.js, NestJS, socket.io, Fastify, Excal
 
 Over the twelve codebases: 139 of 144 labelled machines found, 0.91 of reported machines real; 25 of 32 judged bug
 findings real, 5 more unsure. VS Code's large classes are the weakest (0.78): flags one method happens to set together.
+
+### 21.2 What a call does: other files, the project's list, known clients (2026-12-04)
+
+`sm/stuck-wait` and `sm/double-submit` ask of an awaited call: does it leave the page, can it fail there, does it make
+a change. Until now the call's name answered, and the file it was written in. That was wrong both ways: an imported
+`saveSafely` that catches its own failure was reported, and an imported `runCheck` that awaits `fetch` was not. The
+question is now asked of four sources in order. Each may answer "unknown" for any of the three parts, and the next one
+is asked for what is left.
+
+1. **The project's list**, `calls` in `.state/config.json`:
+
+   ```json
+   "calls": {
+     "request": ["client.**", "api.*"],
+     "byValue": ["safeFetch"],
+     "safe":    ["track*", "logEvent"],
+     "change":  ["client.**.create*"]
+   }
+   ```
+
+   `request`: leaves the page and throws when it fails. `byValue`: leaves the page and hands its failure back in the
+   answer. `safe`: cannot fail. `change`: makes a change that differs when made twice (`sm/double-submit`). A pattern is
+   a picomatch glob over the callee's dotted name with `.` as the separator: `api.*` is one name deep, `client.**` any
+   depth, `track*` one name. A callee taken from a hook's answer is also matched by the hook
+   (`const { run } = useServerAction()`; `run()` matches `useServerAction` and `useServerAction.run`). Where two lists
+   name a call, `safe` wins, then `byValue`, then `request`. A key that is none of the four, or a value that is not a
+   list of patterns, is the usage error `bad-config`.
+2. **What the called function does.** Each file has a summary, built from that file alone (`src/summary.mjs`): for each
+   function, the calls it awaits or returns, whether each sits in a `try` whose `catch` does not throw again (or carries
+   `.catch`), a `throw` of its own that nothing in it catches, whether a `catch` returns an object with a verdict key
+   (`error`, `ok`, `status`, …), and what it hands back (`return { save }`, `return [run, state]`), so a function taken
+   from a hook is followed too. Summarised: top-level functions, functions declared inside them up to three deep, a
+   top-level object's functions, a class's methods. A question follows a name through `import` and `export … from`,
+   `export *`, `require` and `module.exports = { … }`, relative paths, `tsconfig.json` and `jsconfig.json` `baseUrl`
+   and `paths` (with a relative `extends`), and workspace packages (`workspaces` in the root `package.json`,
+   `pnpm-workspace.yaml`), through at most three files. Then:
+   - the function leaves the page when a call it awaits or returns does, and does not when none of them does;
+   - it throws when a call that leaves and throws is not caught, or when it makes a request and has a `throw` of its own;
+   - it cannot fail when every await in it is caught and it throws nothing itself (it hands failure back as a value
+     when a `catch` returns a verdict);
+   - anything else is unknown: a callback from props, a method on a field (`this.client.send`), a value from a hook
+     that cannot be read, a file that does not parse, is larger than 1 MB or sits under `node_modules`, two files that
+     only call each other.
+3. **Known clients** (`src/clients.mjs`), by package and call, each from the library's own documentation and with a
+   fixture: `fetch` (throws), `axios` and an `axios.create()` instance (throw), `ky` (throws), `got(…)` and `got.post`
+   (throw), `graphql-request`'s `GraphQLClient().request` (throws), `@apollo/client`'s `useLazyQuery()[0]` (throws) and,
+   for version 4, `client.query` and `client.mutate` (throw), `@tanstack/react-query`'s `mutateAsync` (throws),
+   `@supabase/supabase-js`'s `from(…).select|insert|update|upsert|delete` (by value), `node:fs/promises` (throws). A
+   version is read from the nearest `package.json` that names the package. POST and PATCH count as a change; GET, HEAD,
+   PUT and DELETE do not; `fetch` keeps its older rule (any method but GET).
+4. **The name**, as in 21 and 21.1, for what is still unknown. How the answer is used (`result.status`,
+   `const { error } = await …`) and a `.catch` on the call itself are read as before; a function known to throw is
+   reported whatever is read from its answer afterwards.
+
+A finding whose reason lies in another file says so. The message gains a clause, ``if `runCheck(…)` fails (it awaits
+`fetch(…)` in src/api.ts:3 and does not catch), …``, or, through more than one function, ``(it reaches `fetch(…)` in
+src/lib/http.ts:2, and nothing on the way catches)``. The finding carries `evidence` (5.2), one line per function on
+the way: `` `runCheck` awaits `fetch(…)` and does not catch ``. Keys do not change.
+
+The edit hook checks the edited file only. An edit that removes a `catch` from a helper changes the findings of the
+files that import it; the hook does not name them, and the commit hook and CI do (the cache entry of each importer
+misses, 7.3).
+
+`SM_FACTS=<file>` appends one JSON line per question asked (the call, where it led, the answer), for measuring.
+
+Measured on the ten public codebases of `bench/precision` (vm-agent, 2026-12-04, `score-bugs.mjs` before and after):
+no new finding on any of them, and one finding gone. Twenty's `SettingsWorkspaceMembersTeamTab` awaits
+`fetchMoreRecords()`, which comes from a hook two files away and wraps its request in a `try` whose `catch` returns
+`{ error }`; the label said `bug`, and by the code the wait cannot fail. Twenty's one `unsure` (a lazy query held under
+`isDownloading`) now carries its reason: `findManyRecordsLazy` awaits the function `useLazyQuery` returns and does not
+catch, and Apollo's pages say that promise rejects. Of 195 questions asked, 28 were answered "throws", 34 "cannot fail
+or by value", 133 stayed unknown; 43 of those are the function Apollo's `useMutation` returns, which has no row because
+no page of its documentation says what its promise does on an error. VS Code's classes call services held in fields,
+so nearly all of its 37 questions stay unknown. Time on VS Code `src/vs` (three rounds, both versions on the same
+loaded machine): first check 34.8 s before and 35.0 s after, cached 2.2 s and 2.1 s, edit hook 1.7 s and 1.7 s.
+
+Tests (`test/crossfile.test.mjs`, fixtures in `test/fixtures/crossfile/`): an imported helper that fetches, one that
+catches, one that hands the failure back, one with no request, one that throws after its request; a barrel and a
+second file; a `tsconfig` path; a hook's function; two files that call each other; a class calling into a CommonJS
+file and a workspace package; each `calls` list and a bad one;
+`sm/double-submit` through an import; the cache after the helper changes; every client row; the hook's text.
 
 ## 22. Onboarding a codebase that may not be edited (2026-12-03)
 
