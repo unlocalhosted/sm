@@ -34,7 +34,8 @@ export function ProfileViewValues() {
   return <form onSubmit={form.handleSubmit(save)}><input {...form.register('name')} /></form>;
 }
 
-// Supabase's side panel inputs (f47a738): a field keeps the previous row's value
+// look-alike for now: a prop copied by a field (Supabase's side panel inputs, f47a738). Followed, not reported: on real
+// apps such a field is most often mounted fresh (a dialog, a `key`), 2 real of 20 read
 export function RowInput({ row, onSave }) {
   const [value, setValue] = useState(row.value);
   return <input value={value} onChange={e => setValue(e.target.value)} onBlur={() => onSave(value)} />;

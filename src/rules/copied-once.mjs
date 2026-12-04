@@ -2,6 +2,8 @@
 // sm/copied-once (spec 21.3.1): a component copies a prop or a hook's answer into its own state once, when it mounts
 // (`useState(props.x)`, `useState(data?.x)`, `useForm({ defaultValues: user })`), the state can be edited, and nothing
 // puts the source into it again. When the source changes or finishes loading, the page keeps showing the first value.
+// Reported (as advice) for a request's data that the code expects to be missing at mount; props and store values are
+// followed but not reported (see `report`).
 // Built from the mined fixes in bench/recall (cal.com ProfileView, Supabase's forms).
 import { finding } from '../findings.mjs';
 import { walk, unwrap, isFunction, isReference, keyName } from '../parse.mjs';
@@ -14,6 +16,8 @@ import { topLevelFunctions } from '../machine.mjs';
 const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
 /** Hooks whose answer is the same value for the component's whole life, or is state of its own (not a copy to keep fresh). */
 const STABLE = /^use(State|Reducer|Ref|Id|Callback|Transition|DeferredValue|ImperativeHandle|Form|FormContext|FieldArray|Controller|Dispatch|AppDispatch|Store|Translation|Translations|T|I18n|Intl|Locale|Lingui|Theme|Styles|ClassNames|Navigate|Navigation|History|Router|QueryClient|ApolloClient|Mutation|Toast|Toasts|Snackbar|Analytics|Tracking|Telemetry|Event|EventCallback|Latest|Stable\w*|Constant|Disclosure|Boolean|Toggle|Debounce\w*|Throttle\w*|Previous|MediaQuery|Breakpoint\w*|IsMobile|IsMounted|Mounted|FirstRender|WindowSize|Hotkeys?|KeyPress|Click\w*|Outside\w*|Hover|Focus\w*|Measure|Size|Resize\w*|Scroll\w*|Intersection\w*|InView|Animat\w*|Spring\w*|Motion\w*|Atom|SetAtom|RecoilState|SetRecoilState|LocalStorage|SessionStorage|Persisted\w*|Cookie\w*|Memo|Sync\w*|Subscription|Interval|Timeout|Timer)$/;
+/** A hook that makes a request, by its name: its whole answer read as `.data` is the request's data. */
+const REQUEST = /(Query|Queries|SWR|Fetch|Request)$|^use(SWR|Fetch|Get|Load)/;
 /** A prop the parent hands over as a starting value on purpose, or one that is not data. */
 const ONE_TIME = /^(initial|default|start|seed|children$|className$|style$|key$|ref$|id$|on[A-Z])/;
 /** Calls on a form that put values into it. */
@@ -107,7 +111,7 @@ function component(file, parsed, name, fn, out) {
         // A suspense query has its data at mount
         const request = !/Suspense/.test(hook);
         const dataNames = new Set(d.id?.type === 'ObjectPattern' ? d.id.properties.filter((/** @type {Node} */ q) => q.type === 'Property' && keyName(q.key, q.computed) === 'data').flatMap((/** @type {Node} */ q) => bound(q.value)) : []);
-        for (const b of bound(d.id, true)) sources.set(b, { roots: new Set([b]), from: text, answer: request && (d.id?.type === 'Identifier' ? 'whole' : dataNames.has(b)) });
+        for (const b of bound(d.id, true)) sources.set(b, { roots: new Set([b]), from: text, answer: request && (d.id?.type === 'Identifier' ? (REQUEST.test(hook) ? 'whole' : false) : dataNames.has(b)) });
         continue;
       }
       // a plain value worked out from a source carries it on: `const user = data?.user`
@@ -157,12 +161,14 @@ function component(file, parsed, name, fn, out) {
   });
 
   const report = (/** @type {Node} */ node, /** @type {Node} */ init, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
-    // an error only where the code itself says the value can be missing at mount: a request's data, read with `?.` or
-    // a fallback. A prop, a store's value or a URL's may well be there from the start (a dialog mounted when opened,
-    // a parent that waits): on the seven apps those were right 2 times in 20, so they are advice
+    // reported only where the code itself says the value can be missing at mount: a request's data, read with `?.` or
+    // a fallback. A prop, a store's value or a URL's is most often there from the start (a dialog mounted when opened,
+    // a parent that waits, a `key`): on seven apps those were right 2 times in 20 read, so they are not reported.
+    // Advice, not an error: the seven apps gave only two findings of this kind, too few to hold the 0.75 bar
     const loading = [...r.entries()].find(([, s]) => s.answer === true);
-    const [src, info] = loading && allowsMissing(init) ? loading : [...r.entries()][0];
-    const level = loading && allowsMissing(init) ? 'error' : 'advice';
+    if (!loading || !allowsMissing(init)) return;
+    const [src, info] = loading;
+    const level = 'advice';
     const isProp = info.from.startsWith('the prop') && (src.includes('.') || info.from.includes(`\`${src}\``));
     const shown = isProp ? info.from : `\`${src}\` (from ${info.from})`;
     out.push(finding({

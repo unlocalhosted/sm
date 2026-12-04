@@ -2598,6 +2598,45 @@ second file; a `tsconfig` path; a hook's function; two files that call each othe
 file and a workspace package; each `calls` list and a bad one;
 `sm/double-submit` through an import; the cache after the helper changes; every client row; the hook's text.
 
+### 21.3.1 `sm/copied-once`: a request's data copied into state before it has loaded (2026-12-04)
+
+A component asks for data with a hook and, in the same render, copies that data into state of its own:
+`useState(data?.unit ?? 'MB')`, `useForm({ defaultValues: { name: user?.name || '' } })`. The copy is taken once, when
+the component mounts. If the request has not answered yet, the copy is the fallback, and it stays the fallback when
+the answer arrives. The person sees an empty or default form over data that did load (cal.com `52959fe`: the profile
+form took its defaults before the user had loaded).
+
+**Reported** (advice) when all of these hold, in a top-level component of a `.tsx` or `.jsx` file:
+
+1. The first value of a `useState`, or the `defaultValues` of a `useForm` with no `values`, reads a request's data:
+   a name bound to `data` in a hook's answer (`const { data: user } = useMeQuery()`), `.data` of the whole answer of a
+   hook named like a request (`…Query`, `…SWR`, `…Fetch`, `…Request`, `useGet…`, `useLoad…`), or a plain `const` or
+   `useMemo` worked out from one. A hook with `Suspense` in its name has its data at mount and does not count.
+2. The read allows for the data being missing: `?.`, `||` or `??`. Code that reads it bare relies on the data being
+   there at mount (a parent that waits, a cache), and is left alone.
+3. The copy can be edited: the setter is used (a form always can).
+4. Nothing puts the source into the copy again: no write whose value reads the source, no write under a test that
+   reads it (`if (prev !== value) …`), no write in an effect that lists or reads the source or has no dependency list.
+   For a form a write is `reset`, `setValue`, `resetField` and their like on the form, also under another name
+   (`const { reset: resetProfile } = form`).
+
+The message names what was copied and from which hook, says the page shows the old value when it changes or finishes
+loading, and ends "unless its parent remounts it with a `key`": a `key` at the call site cannot be seen from one file.
+The fix offers three ways: reset it in an effect on the source (or pass `values` to the form), give the component a
+`key`, or work the value out while rendering instead of copying it.
+
+**Why advice.** On twenty, cal.diy, excalidraw, outline, supabase, plane and mattermost (11,026 files) this shape was
+found twice, both in cal.diy: one real (the onboarding availability form shows the default schedule when the saved one
+has not answered at mount), one patched by a child that sets the value while rendering when it is empty. Two findings
+cannot hold the 0.75 bar of this section, so the rule does not fail a check.
+
+**Followed but not reported.** A prop (`useState(props.row.value)`), a store's value (`useSelector`, an atom, a
+context) and a URL's value are traced the same way, and a first run reported them: 296 findings on the seven apps, 2
+real of 20 read. The rest were dialogs and menus mounted when opened, parents that pass a `key`, a parent that waits
+for the data, and values meant as a start (`autoOpen`, a snapshot). Telling those apart needs the call site (is the
+component mounted under a condition, does it get a `key`), which is the next step for this rule. Props named
+`initial…`, `default…`, `start…`, `seed…` are never a source.
+
 ## 22. Onboarding a codebase that may not be edited (2026-12-03)
 
 In most teams an agent or a tool may not edit source files to add a table. Everything sm needs lives in `.state/`, and
