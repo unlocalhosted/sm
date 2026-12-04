@@ -80,7 +80,9 @@ test('onboarding: after init, an edit that adds one guarded step is told as one 
     assert.deepEqual(table(root, 'wizard-step').states, { fill: { on: { back: 'pick', clickReview: 'review' } }, pick: { on: { clickFill: 'fill' } }, review: { on: { clickFill: 'fill' } } });
     // one more button, drawn only in `review`
     edit(root, 'src/wizard.tsx', s => s.replace("    {step === 'review' && <button onClick={() => setStep('fill')}>Edit</button>}", "    {step === 'review' && <button onClick={() => setStep('fill')}>Edit</button>}\n    {step === 'review' && <button onClick={() => setStep('done')}>Done</button>}").replace("'pick' | 'fill' | 'review'", "'pick' | 'fill' | 'review' | 'done'"));
-    assert.equal(sm(root, ['sync', '--check']).code, 1, 'the table is behind the code');
+    const behind = sm(root, ['sync', '--check']);
+    assert.equal(behind.code, 1, 'the table is behind the code');
+    assert.equal(behind.stderr, 'sm: 1 table is behind the code. Run `sm sync` and commit .state/machines. (A new sm version can redraft every generated table once.)\n');
     const s = sm(root, ['sync']);
     assert.deepEqual(s.json.actions, [{ action: 'updated', file: 'src/wizard.tsx', id: 'wizard-step', why: 'new state `done`; now lets `review --clickDone--> done`' }]);
     const h = hook(root, 'src/wizard.tsx');

@@ -373,6 +373,8 @@ async function syncCommand(env, cwd, args, flags) {
     return 0;
   }
   emit({ actions, command: 'sync', schema: 1 });
+  // the one line a failed CI step shows (stdout stays JSON)
+  if (flags.check && changed) process.stderr.write(`sm: ${actions.length} table${actions.length === 1 ? ' is' : 's are'} behind the code. Run \`sm sync\` and commit .state/machines. (A new sm version can redraft every generated table once.)\n`);
   return flags.check && changed ? 1 : 0;
 }
 

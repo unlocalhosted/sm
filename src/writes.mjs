@@ -620,7 +620,15 @@ function expression(ctx, e, k) {
     if ((node.type === 'ConditionalExpression' || node.type === 'LogicalExpression') && effects(ctx, node)) {
       if (node.type === 'ConditionalExpression') {
         const k0 = expression(ctx, node.test, kk);
-        kk = join(expression(ctx, node.consequent, meet(k0, truth(ctx, node.test, true))), expression(ctx, node.alternate, meet(k0, truth(ctx, node.test, false))));
+        // both arms read the test as it stood: a setter call in one arm does not make the test stale for the other
+        const yes = meet(k0, truth(ctx, node.test, true)), no = meet(k0, truth(ctx, node.test, false));
+        const stale = ctx.stale;
+        const a = expression(ctx, node.consequent, yes);
+        const staleA = ctx.stale;
+        ctx.stale = stale;
+        const b = expression(ctx, node.alternate, no);
+        ctx.stale = ctx.stale || staleA;
+        kk = join(a, b);
       } else {
         const k0 = expression(ctx, node.left, kk);
         const ran = node.operator === '&&' ? truth(ctx, node.left, true) : node.operator === '||' ? truth(ctx, node.left, false) : new Map();
