@@ -8,7 +8,7 @@
 import { finding, listed, kebab, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, keyName, isStringLiteral, topLevelClass, isReference } from './parse.mjs';
 import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
-import { deferred } from './writes.mjs';
+import { handedOn, nameOf, refsOf, guardedBy } from './pins.mjs';
 import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 
@@ -386,53 +386,9 @@ function reactFlags(booleans, calls, at, ref, label, besideText, report, singles
  * @returns {(f: Field, states: number, isState: (w: Field['writes'][number]) => boolean) => boolean}
  */
 function historyOf(ctx, owner) {
-  const reads = (/** @type {Node | null | undefined} */ test, /** @type {string} */ name) => {
-    let hit = false;
-    if (test) walk(test, (u, up) => {
-      if (hit || isFunction(u)) return false;
-      const f = u.type === 'Identifier' ? (isReference(u, up[up.length - 1] ?? test) ? fieldOf(ctx, u) : null) : fieldOf(ctx, u);
-      if (f === name) hit = true;
-    });
-    return hit;
-  };
-  const leaves = (/** @type {Node} */ s) => s.type === 'ReturnStatement' || s.type === 'ThrowStatement'
-    || (s.type === 'BlockStatement' && s.body.some(x => x.type === 'ReturnStatement' || x.type === 'ThrowStatement'));
-  /** True when the node runs only while the value passed a test of itself. @param {Node} node @param {Node[]} parents @param {string} name */
-  const guarded = (node, parents, name) => {
-    for (let i = parents.length - 1; i >= 0; i--) {
-      const p = parents[i], c = parents[i + 1] ?? node;
-      if (p === owner.node) return false;
-      if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && c !== p.test && reads(p.test, name)) return true;
-      if (p.type === 'LogicalExpression' && c === p.right && reads(p.left, name)) return true;
-      if (p.type === 'SwitchStatement' && c !== p.discriminant && reads(p.discriminant, name)) return true;
-      if (p.type === 'BlockStatement') {
-        const k = p.body.indexOf(c);
-        if (p.body.slice(0, k).some(s => s.type === 'IfStatement' && leaves(s.consequent) && reads(s.test, name))) return true;
-      }
-    }
-    return false;
-  };
+  const guarded = guardedBy(ctx, owner);
   /** every reference to an owner's named function, with its parents */
-  /** @type {Map<string, Node[][]>} */
-  const refs = new Map();
-  walk(owner.node, (n, parents) => {
-    const up = parents[parents.length - 1];
-    if (n.type === 'Identifier' && isReference(n, up) && !(up?.type === 'VariableDeclarator' && up.id === n)) refs.set(n.name, [...(refs.get(n.name) ?? []), [...parents, n]]);
-    // a class's own method, named through `this` (`this.onClose()`, `this.#load()`)
-    if (n.type === 'MemberExpression' && !n.computed && unwrap(n.object)?.type === 'ThisExpression') {
-      const k = keyName(n.property);
-      if (k) refs.set(`this.${k}`, [...(refs.get(`this.${k}`) ?? []), [...parents, n]]);
-    }
-  });
-  /** The name a function is held by: `function go`, `const go = () => …`, `const go = useCallback(() => …)`. @param {Node} fn @param {Node[]} parents */
-  const nameOf = (fn, parents) => {
-    if (fn.type === 'FunctionDeclaration') return fn.id?.name ?? null;
-    const i = parents.indexOf(fn);
-    let p = parents[i - 1];
-    if (p?.type === 'MethodDefinition' || (p?.type === 'PropertyDefinition' && p.value === fn)) { const k = keyName(p.key, p.computed); return k ? `this.${k}` : null; }
-    if (p?.type === 'CallExpression') p = parents[i - 2];
-    return p?.type === 'VariableDeclarator' && p.id?.type === 'Identifier' ? p.id.name : null;
-  };
+  const refs = refsOf(owner.node);
   /** @param {Field['writes'][number]} w @param {string} name */
   const pinnedByTest = (w, name) => {
     if (guarded(w.node, w.parents, name)) return true;
@@ -485,23 +441,6 @@ function historyOf(ctx, owner) {
     if (!timed && !f.writes.some(w => pinnedByTest(w, f.name))) return false;
     return states >= 3 || timed;
   };
-}
-
-/** Calls that run a callback now, for each item: a callback given to one of these is no later step. */
-const NOW = new Set(['map', 'forEach', 'filter', 'reduce', 'some', 'every', 'find', 'findIndex', 'flatMap', 'sort', 'useMemo', 'useCallback', 'flushSync', 'startTransition']);
-
-/**
- * A callback that runs later: a timer's or an answer's (`deferred`), or one handed to any other call, such as an app's own
- * timer helper (`after(300, () => setPhase('fill'))`) or a player's event (`p.on('ended', …)`); a callback that runs
- * now, for each item, is not one. @param {Node} fn @param {Node[]} parents
- */
-function handedOn(fn, parents) {
-  if (deferred(fn, parents)) return true;
-  const call = parents[parents.length - 1];
-  if (call?.type !== 'CallExpression' || !call.arguments.includes(fn)) return false;
-  const c = unwrap(call.callee);
-  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
-  return !!name && !NOW.has(name);
 }
 
 /** A write of nothing (`null`, `undefined`): a value cleared, one of a machine's resting states. @param {Node | null | undefined} v */

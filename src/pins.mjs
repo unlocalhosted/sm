@@ -1,0 +1,143 @@
+// @ts-check
+// Where a write is pinned: the helpers that say what the code around a function tells about the state it runs in.
+// One copy, used by the machine test of spec 18.3 (`historyOf`, src/implicit.mjs: yes or no) and by the write-site walk
+// of spec 13.4 (`entryKnowledge`, src/writes.mjs: which states). Nothing here reports a finding.
+//
+//   deferred(fn, parents)        a timer's or an answer's callback: it runs later, with an old render's values (18.2)
+//   handedOn(fn, parents)        any callback that runs later (deferred, or handed to a call that is not in NOW)
+//   runsNow(fn, parents)         a callback its call runs at once (`items.map(…)`, `useMemo(…)`), or a function called
+//                                where it is written
+//   nameOf(fn, parents)          the name a function is held by, or null
+//   refsOf(root)                 every reference to a name under `root`, with its parents
+//   guardedBy(ctx, owner)        → (node, parents, name): does the node run only while `name` passed a test of itself
+import { walk, unwrap, isFunction, keyName, isReference } from './parse.mjs';
+import { fieldOf } from './lint.mjs';
+
+/** @typedef {import('./parse.mjs').Node} Node */
+/** @typedef {import('./machine.mjs').Owner} Owner */
+
+// callbacks that run later; a frame or a microtask runs within the same frame, so the value it reads is old only in
+// theory, and is not counted (18.2)
+const LATER = new Set(['setTimeout', 'setInterval', 'requestIdleCallback']);
+
+/** Calls that run a callback now, for each item: a callback given to one of these is no later step. */
+export const NOW = new Set(['map', 'forEach', 'filter', 'reduce', 'some', 'every', 'find', 'findIndex', 'flatMap', 'sort', 'useMemo', 'useCallback', 'flushSync', 'startTransition']);
+
+/** The name a call is made by (`f(…)`: `f`; `a.f(…)`: `f`), or null. @param {Node | undefined} call */
+function calleeName(call) {
+  const c = unwrap(call?.callee);
+  return c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name ?? null : null;
+}
+
+/**
+ * True when a function is a callback that runs later, with the values of the render that made it (spec 18.2): an argument
+ * of `setTimeout`, `setInterval`, `requestIdleCallback`, or of `.then`/`.catch`/`.finally`.
+ * @param {Node} fn @param {Node[]} parents
+ */
+export function deferred(fn, parents) {
+  const call = parents[parents.length - 1];
+  if (call?.type !== 'CallExpression' || !call.arguments.includes(fn)) return false;
+  const c = unwrap(call.callee);
+  const name = calleeName(call);
+  if (!name) return false;
+  if (LATER.has(name)) return true;
+  return c.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(name);
+}
+
+/**
+ * A callback that runs later: a timer's or an answer's (`deferred`), or one handed to any other call, such as an app's own
+ * timer helper (`after(300, () => setPhase('fill'))`) or a player's event (`p.on('ended', …)`); a callback that runs
+ * now, for each item, is not one. @param {Node} fn @param {Node[]} parents
+ */
+export function handedOn(fn, parents) {
+  if (deferred(fn, parents)) return true;
+  const call = parents[parents.length - 1];
+  if (call?.type !== 'CallExpression' || !call.arguments.includes(fn)) return false;
+  const name = calleeName(call);
+  return !!name && !NOW.has(name);
+}
+
+/**
+ * True when the function runs where it is written, before the code around it goes on: a callback of a call in `NOW`
+ * that is not kept for later (`useCallback` keeps it), or a function called on the spot (`(() => { … })()`).
+ * @param {Node} fn @param {Node[]} parents
+ */
+export function runsNow(fn, parents) {
+  let i = parents.length - 1;
+  while (i >= 0 && unwrap(parents[i]) !== parents[i] && unwrap(parents[i]) === fn) i--;   // `(fn)()`, `(fn as F)()`
+  const call = parents[i];
+  if (call?.type !== 'CallExpression') return false;
+  if (unwrap(call.callee) === fn) return true;
+  if (!call.arguments.includes(fn)) return false;
+  const name = calleeName(call);
+  return !!name && NOW.has(name) && name !== 'useCallback';
+}
+
+/**
+ * The name a function is held by: `function go`, `const go = () => …`, `const go = useCallback(() => …)`; a class's
+ * method is `this.<name>`. Null for a function with no name of its own (an inline handler, a callback).
+ * @param {Node} fn @param {Node[]} parents the chain that holds `fn` (it may go on below it)
+ */
+export function nameOf(fn, parents) {
+  if (fn.type === 'FunctionDeclaration') return fn.id?.name ?? null;
+  const i = parents.includes(fn) ? parents.indexOf(fn) : parents.length;
+  let p = parents[i - 1];
+  if (p?.type === 'MethodDefinition' || (p?.type === 'PropertyDefinition' && p.value === fn)) { const k = keyName(p.key, p.computed); return k ? `this.${k}` : null; }
+  if (p?.type === 'CallExpression') p = parents[i - 2];
+  return p?.type === 'VariableDeclarator' && p.id?.type === 'Identifier' ? p.id.name : null;
+}
+
+/**
+ * Every reference to a name under `root`, each with its parents and itself last: an identifier that names a variable
+ * (not where it is declared), and a class's own member named through `this` (`this.onClose`, as `this.onClose`).
+ * @param {Node} root @returns {Map<string, Node[][]>}
+ */
+export function refsOf(root) {
+  /** @type {Map<string, Node[][]>} */
+  const refs = new Map();
+  walk(root, (n, parents) => {
+    const up = parents[parents.length - 1];
+    if (n.type === 'Identifier' && isReference(n, up) && !(up?.type === 'VariableDeclarator' && up.id === n)) refs.set(n.name, [...(refs.get(n.name) ?? []), [...parents, n]]);
+    // a class's own method, named through `this` (`this.onClose()`, `this.#load()`)
+    if (n.type === 'MemberExpression' && !n.computed && unwrap(n.object)?.type === 'ThisExpression') {
+      const k = keyName(n.property);
+      if (k) refs.set(`this.${k}`, [...(refs.get(`this.${k}`) ?? []), [...parents, n]]);
+    }
+  });
+  return refs;
+}
+
+/**
+ * The yes-or-no test of spec 18.3: does a node run only while a field passed a test of itself, anywhere between the
+ * node and the owner (an `if` or `?:` arm, the right of `&&`/`||`, a `switch` on it, an early `return` above it).
+ * It says that the code looks at the value, not which values pass; `entryKnowledge` (src/writes.mjs) says which.
+ * @param {{ isClass: boolean, owner: Owner, shadowed: Set<Node> }} ctx @param {Owner} owner
+ * @returns {(node: Node, parents: Node[], name: string) => boolean}
+ */
+export function guardedBy(ctx, owner) {
+  const reads = (/** @type {Node | null | undefined} */ test, /** @type {string} */ name) => {
+    let hit = false;
+    if (test) walk(test, (u, up) => {
+      if (hit || isFunction(u)) return false;
+      const f = u.type === 'Identifier' ? (isReference(u, up[up.length - 1] ?? test) ? fieldOf(ctx, u) : null) : fieldOf(ctx, u);
+      if (f === name) hit = true;
+    });
+    return hit;
+  };
+  const leaves = (/** @type {Node} */ s) => s.type === 'ReturnStatement' || s.type === 'ThrowStatement'
+    || (s.type === 'BlockStatement' && s.body.some((/** @type {Node} */ x) => x.type === 'ReturnStatement' || x.type === 'ThrowStatement'));
+  return (node, parents, name) => {
+    for (let i = parents.length - 1; i >= 0; i--) {
+      const p = parents[i], c = parents[i + 1] ?? node;
+      if (p === owner.node) return false;
+      if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && c !== p.test && reads(p.test, name)) return true;
+      if (p.type === 'LogicalExpression' && c === p.right && reads(p.left, name)) return true;
+      if (p.type === 'SwitchStatement' && c !== p.discriminant && reads(p.discriminant, name)) return true;
+      if (p.type === 'BlockStatement') {
+        const k = p.body.indexOf(c);
+        if (p.body.slice(0, k).some((/** @type {Node} */ s) => s.type === 'IfStatement' && leaves(s.consequent) && reads(s.test, name))) return true;
+      }
+    }
+    return false;
+  };
+}

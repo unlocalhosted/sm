@@ -6,6 +6,9 @@
 import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
+import { deferred } from './pins.mjs';
+
+export { deferred };
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -217,25 +220,6 @@ function analyseFunction(ctx, fn, parents) {
   if (!fn.body) return;
   if (fn.body.type === 'BlockStatement') block(ctx, fn.body.body, new Map());
   else expression(ctx, fn.body, new Map());
-}
-
-// callbacks that run later; a frame or a microtask runs within the same frame, so the value it reads is old only in
-// theory, and is not counted (18.2)
-const LATER = new Set(['setTimeout', 'setInterval', 'requestIdleCallback']);
-
-/**
- * True when a function is a callback that runs later, with the values of the render that made it (spec 18.2): an argument
- * of `setTimeout`, `setInterval`, `requestIdleCallback`, or of `.then`/`.catch`/`.finally`.
- * @param {Node} fn @param {Node[]} parents
- */
-export function deferred(fn, parents) {
-  const call = parents[parents.length - 1];
-  if (call?.type !== 'CallExpression' || !call.arguments.includes(fn)) return false;
-  const c = unwrap(call.callee);
-  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
-  if (!name) return false;
-  if (LATER.has(name)) return true;
-  return c.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(name);
 }
 
 /** @param {Ctx} ctx @param {Node} s */
