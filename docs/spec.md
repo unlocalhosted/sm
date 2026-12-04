@@ -2795,8 +2795,8 @@ reported when a site gives it the parent's state, directly or through a parent's
   is a `useState(prop)` that a parent leaves mounted. `RenameQueryModal` already reset its form in an effect, guarded
   by `isDirty`; `StorageSettings` copies a request's data; the side-panel commit changes an `<input defaultValue>`;
   the rest are stores, a file input and a comment mark.
-- Time on twenty (6,661 `.tsx`), two rounds, same machine: first check 24.7 s and 23.9 s before, 24.6 s and 24.9 s
-  after; cached 1.74 to 1.83 s before, 1.70 to 1.76 s after.
+- Time on twenty (6,661 `.tsx`), two rounds, same machine: first check 23.5 s and 24.0 s before, 24.8 s and 24.7 s
+  after; cached 1.64 to 1.76 s before, 1.69 to 1.81 s after.
 
 **Not done.** A file that starts rendering a component it never rendered before does not make the component's cached
 entry miss (only files read for the last answer are in `deps`); `--no-cache` and any edit of the component do. A
