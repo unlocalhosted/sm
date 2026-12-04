@@ -63,13 +63,15 @@ test("config: the old fix panel's flags in the flag form: a write that leaves a 
     assert.equal(combo[0].message, 'After this write the flags are `#holding = false`, `#done = true`, a combination no state of `fix-panel-flags` has.');
     assert.equal(combo[0].fix, 'Add the state this combination is to `states` in .state/machines/fix-panel-flags.json (with its `is`), or set the flag this write forgot.');
     assert.equal(r.json.findings.filter(f => f.rule === 'sm/implicit-machine').length, 0, 'an owner with a sidecar is no longer a machine without a table');
-    assert.deepEqual(r.json.summary, { advice: 2, error: 0 });
+    // the third advice: the table's `write` flight, checked by the model (spec 22.5); on the flag form it never blocks
+    assert.deepEqual(r.json.findings.filter(f => f.rule === 'sm/stale-answer').map(f => [f.level, f.file, f.line]), [['advice', 'fixpanel.js', lineOf(code, 'finally { this.#writing = false;')]]);
+    assert.deepEqual(r.json.summary, { advice: 3, error: 0 });
     const show = sm(root, ['show', 'fix-panel-flags']).json.machine;
     assert.deepEqual([show.form, show.field, show.flags, show.send, show.token, show.code], ['config', null, ['#done', '#holding', '#keeping', '#on', '#undoing', '#writing'], null, null, 'fixpanel.js']);
     assert.deepEqual(show.states.find(s => s.name === 'writing').is, { '#done': false, '#holding': true, '#keeping': false, '#on': true, '#undoing': false, '#writing': true });
     copyFileSync(F('fixpanel-flags', 'after.json'), join(root, SIDECAR('fix-panel-flags')));
     const fixed = sm(root, ['check']);
-    assert.deepEqual(fixed.json.findings.map(f => f.rule), ['sm/machine-token-missing'], 'editing the sidecar misses the cache for its code file');
+    assert.deepEqual(fixed.json.findings.map(f => f.rule).sort(), ['sm/machine-token-missing', 'sm/stale-answer'], 'editing the sidecar misses the cache for its code file');
     assert.equal(fixed.code, 0);
   } finally { remove(root); }
 });

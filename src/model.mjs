@@ -18,7 +18,7 @@ import { cmp } from './findings.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
 /** @typedef {import('./promises.mjs').Promise_} Promise_ */
-/** @typedef {{ id: string, c: Canonical, facts: { bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string } } }} Member */
+/** @typedef {{ id: string, c: Canonical, facts: { bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string }, pushes?: string[], unguarded?: string[], forced?: Record<string, Record<string, Record<string, string>>> } }} Member */
 /** @typedef {{ when: string, then: string[], only: string[], unless?: string[] }} Link */
 
 const q = (/** @type {string} */ s) => JSON.stringify(s);
@@ -52,7 +52,8 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
     };
     const timeouts = c.flights.filter(x => x.timeout);
     // what the person or the code may send at any moment: events out of a state with no flight, and the cancel events
-    const pushed = new Set([...c.states.filter(s => !s.flight).flatMap(s => s.on.map(o => o.event)), ...c.cancel]);
+    // (a sidecar with no token: also what the code sends out of a waiting state without waiting, `facts.pushes`)
+    const pushed = new Set([...c.states.filter(s => !s.flight).flatMap(s => s.on.map(o => o.event)), ...c.cancel, ...(m.facts.pushes ?? [])]);
     L.push(`\\* ── ${m.id} (${c.owner}, ${c.field ?? c.flags.join('+')}${c.token ? `, token ${c.token}` : ', no token'})`);
     L.push(`Edges_${f} == {${c.states.flatMap(s => s.on.map(o => `<<${q(s.name)}, ${q(o.event)}, ${q(o.to)}>>`)).join(', ')}}`);
     L.push(`States_${f} == ${set(c.states.map(s => s.name))}`);
@@ -103,10 +104,11 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
     return [...by].map(([om, ss]) => `${l.only.length ? '' : '~'}(st.${fid(om)} \\in ${set(ss)})`).join(' /\\ ');
   });
   /** The TLA+ for moving `mid` by `e` (it handles it) and everything linked, with `kind` and `flight` for `last`. */
-  const move = (/** @type {string} */ mid, /** @type {string} */ e, /** @type {string} */ kind, /** @type {string} */ flightExpr, /** @type {string} */ airBase) => {
+  const move = (/** @type {string} */ mid, /** @type {string} */ e, /** @type {string} */ kind, /** @type {string} */ flightExpr, /** @type {string} */ airBase, /** @type {string | null} */ targetExpr = null) => {
     const f = fid(mid);
     const linked = thenOf(mid, e);
-    const lets = [`t0 == Target_${f}(st.${f}, ${q(e)})`, `r0 == Next_${f}(t0, ${q(e)}, run.${f})`];
+    // `targetExpr`: where an unguarded answer's write takes the state it lands in (not what that state's table says)
+    const lets = [`t0 == ${targetExpr ?? `Target_${f}(st.${f}, ${q(e)})`}`, `r0 == Next_${f}(t0, ${q(e)}, run.${f})`];
     linked.forEach(([lm, le], i) => {
       const g = fid(lm), n = i + 1;
       lets.push(`h${n} == Handles_${g}(st.${g}, ${q(le)})`, `t${n} == IF h${n} THEN Target_${g}(st.${g}, ${q(le)}) ELSE st.${g}`, `r${n} == IF h${n} THEN Next_${g}(t${n}, ${q(le)}, run.${g}) ELSE run.${g}`);
@@ -137,7 +139,13 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
       // the code checks the phase: an answer whose state was left goes where ifLeft says, and moves nothing
       const handed = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> "orphaned", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);
       const left = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> IF p[3] # run.${f} THEN "dropped" ELSE IF <<st.${f}, ${q(e)}>> \\in Declines_${f} THEN "declined" ELSE "ignored", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);
-      L.push(`${a} == \\E p \\in air : ${and([`p[1] = ${q(f)}`, `${q(e)} \\in Answers_${f}(p[4])`, `IF p[2] \\in PhaseChecked_${f} /\\ st.${f} # p[4]\n    THEN (${handed})\n    ELSE IF p[3] = run.${f} /\\ Handles_${f}(st.${f}, ${q(e)})\n    THEN (${taken})\n    ELSE (${left})`])}`);
+      // the code writes this answer with nothing that asks whether its wait is still wanted (spec 22.5): it lands in
+      // whatever state the machine is in, and sets what it would have set at home
+      const makes = Object.entries(m.facts.forced?.[e] ?? {}).sort(([a], [b]) => cmp(a, b)).flatMap(([home, by]) => Object.entries(by).sort(([a], [b]) => cmp(a, b)).map(([s, to]) => [home, s, to]));
+      const made = `(CASE ${makes.map(([home, s, to]) => `p[4] = ${q(home)} /\\ st.${f} = ${q(s)} -> ${q(to)}`).join(' [] ')} [] OTHER -> st.${f})`;
+      const forced = (m.facts.unguarded ?? []).includes(e) && makes.length
+        ? `IF st.${f} # p[4] /\\ ${made} # st.${f}\n    THEN (${move(m.id, e, '"stale"', 'p[2]', '(air \\ {p})', made)})\n    ELSE (${left})` : left;
+      L.push(`${a} == \\E p \\in air : ${and([`p[1] = ${q(f)}`, `${q(e)} \\in Answers_${f}(p[4])`, `IF p[2] \\in PhaseChecked_${f} /\\ st.${f} # p[4]\n    THEN (${handed})\n    ELSE IF p[3] = run.${f} /\\ Handles_${f}(st.${f}, ${q(e)})\n    THEN (${taken})\n    ELSE (${forced})`])}`);
       actions.push(a); fair.push(a);
     }
     for (const fl of c.flights.filter(x => x.timeout)) {

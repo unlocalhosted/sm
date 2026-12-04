@@ -187,14 +187,15 @@ async function hook(env, cwd, flags, check) {
       const { actions } = await sync({ env, cwd, files: [rel], flags: {}, check, helpers: { includeMatcher, relPath, statSync, updateIndex } });
       if (actions.length) kept = syncText(actions);
     }
-    const { answer } = await check({ env, cwd, files: [file], flags: own, includeMatcher, relPath, statSync, updateIndex });
+    const { answer, replaced } = await check({ env, cwd, files: [file], flags: own, includeMatcher, relPath, statSync, updateIndex });
     // spec 19.3: what the edit changed in behaviour, said before any finding
     const changed = await behaviourOf(env, cwd, file);
     // spec 22.3: the findings this edit brought, against the file as committed; the ones that were there before are
     // counted, not listed, so an agent fixes what it did and is not sent after old debt
     const before = await committedKeys(env, rel);
     const errors = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
-    const mine = before ? errors.filter((/** @type {any} */ f) => !takeKey(before, f.key)) : errors;
+    // a stale-answer stands for the late-answer the committed file already had (spec 22.5): it was there before
+    const mine = before ? errors.filter((/** @type {any} */ f) => !takeKey(before, f.key) && !(replaced?.get(f.key) ?? []).some((/** @type {string} */ k) => takeKey(before, k))) : errors;
     const old = errors.length - mine.length;
     const context = [changed, kept, old ? `${old} finding${old > 1 ? 's were' : ' was'} already in ${rel} before this edit (not yours; \`sm check ${rel}\` lists them).` : ''].filter(Boolean).join('\n\n');
     if (!mine.length) {

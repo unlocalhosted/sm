@@ -10,6 +10,8 @@
 //   nameOf(fn, parents)          the name a function is held by, or null
 //   refsOf(root)                 every reference to a name under `root`, with its parents
 //   guardedBy(ctx, owner)        → (node, parents, name): does the node run only while `name` passed a test of itself
+//   guardedByRun(w, fn)          a write under a test that asks whether this run is still the current one
+//   waiterOf(chain)              the function a late write waits in, when the write is an answer's step (not a timer's)
 import { walk, unwrap, isFunction, keyName, isReference } from './parse.mjs';
 import { fieldOf } from './lint.mjs';
 
@@ -140,4 +142,55 @@ export function guardedBy(ctx, owner) {
     }
     return false;
   };
+}
+
+/** Names that ask whether this run is still wanted: a token, a cancel flag, a ref. */
+const STALE = /cancel|ignore|stale|abort|active|mounted|alive|current|latest|unmount|disposed|valid|live|run|token|seq|generation|request|flight|epoch|version/i;
+
+/** A write under a test that asks whether this run is still the current one (a token, a cancel flag, a ref). @param {{ node: Node, parents: Node[] }} w @param {Node} fn the function that waits */
+export function guardedByRun(w, fn) {
+  const i = w.parents.indexOf(fn);
+  const inside = w.parents.slice(i + 1);
+  const asks = (/** @type {Node} */ test) => {
+    let hit = false;
+    walk(test, (u) => {
+      if (hit) return false;
+      if (u.type === 'Identifier' && STALE.test(u.name)) hit = true;
+      if (u.type === 'MemberExpression' && !u.computed && (u.property?.name === 'current' || u.property?.name === 'aborted')) hit = true;
+    });
+    return hit;
+  };
+  if (inside.some(p => (p.type === 'IfStatement' || p.type === 'ConditionalExpression' || p.type === 'LogicalExpression') && asks(p.type === 'LogicalExpression' ? p.left : p.test))) return true;
+  // an early return on such a test before the write, in the function or a callback inside it
+  let early = false;
+  walk(fn, (n) => {
+    if (early) return false;
+    if (n.type === 'IfStatement' && n.end <= w.node.start && asks(n.test)) {
+      const c = n.consequent;
+      if (c.type === 'ReturnStatement' || (c.type === 'BlockStatement' && c.body.some((/** @type {Node} */ s) => s.type === 'ReturnStatement'))) early = true;
+    }
+  });
+  return early;
+}
+
+
+/**
+ * The function a late write waits in, when the write is the step of an answer: it stands after an await in its own
+ * function, or in a `.then`/`.catch`/`.finally` callback (the function around the promise chain waits). Null for a
+ * step of a timer, a frame or a listener: such a callback has a handle the code can clear, and is not an answer.
+ * @param {Node[]} chain from the root to the write, the write last @returns {Node | null}
+ */
+export function waiterOf(chain) {
+  let i = chain.length - 2;
+  while (i >= 0 && !isFunction(chain[i])) i--;
+  if (i < 0) return null;
+  const settles = (/** @type {number} */ j) => {
+    const call = chain[j - 1], c = unwrap(call?.type === 'CallExpression' ? call.callee : null);
+    return call?.type === 'CallExpression' && call.arguments.includes(chain[j]) && c?.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(keyName(c.property) ?? '');
+  };
+  if (!handedOn(chain[i], chain.slice(0, i))) return chain[i];
+  if (!settles(i)) return null;
+  // the function around the chain, past any further then-callbacks (`a.then(() => b.then(() => …))`)
+  for (let j = i - 1; j >= 0; j--) if (isFunction(chain[j]) && !settles(j)) return handedOn(chain[j], chain.slice(0, j)) ? null : chain[j];
+  return null;
 }

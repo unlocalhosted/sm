@@ -14,6 +14,7 @@ import { fieldOf, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 import { camel, cmp } from './findings.mjs';
 import { checkModel } from './model.mjs';
+import { waiterOf, guardedByRun } from './pins.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
 /** @typedef {import('./parse.mjs').Node} Node */
@@ -25,7 +26,21 @@ import { checkModel } from './model.mjs';
  * `#landed` sends. `answers` is null when the code cannot be read: the model then takes every non-cancel event out of a
  * flight state as its answer.
  * `senders` says, per event, the owner's methods whose own code sends it: how a counterexample is replayed (spec 19.4).
- * @param {string} root @param {Canonical} c @param {string | null} code @returns {Promise<{ bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string } }>}
+ *
+ * For a sidecar-bound machine with no token (spec 22.5: every generated table) three more facts, because there the code
+ * does not ask the table before it writes:
+ * - `pushes`: the events the person or the code can send at any moment, also out of a waiting state: every event the
+ *   code is not known to send only as an answer (a Cancel button drawn while loading).
+ * - `unguarded`: the answer events whose write runs with nothing that says the wait is still wanted: the 13.4 walk does
+ *   not know the field there (`sm/source-unknown` with a home), and no test asks whether this run is the current one
+ *   (`guardedByRun`). Such an answer lands whatever state the machine is in.
+ * - `unguardedAt`: where that write is, per `<flight>.<event>`.
+ * - `forced`: per unguarded event and the state its wait began in, the state its write makes of each state it can land
+ *   in: the state it names (a phase), or the combination the flags it sets make of the one that holds (flags); a state
+ *   it leaves as it is, is left out.
+ * In the flag form the events are read from the flag steps (18.5): a step is the events between the states it joins.
+ * @param {string} root @param {Canonical} c @param {string | null} code
+ * @returns {Promise<{ bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string, react?: boolean }, pushes?: string[], unguarded?: string[], unguardedAt?: Record<string, { file: string, line: number }>, forced?: Record<string, Record<string, Record<string, string>>> }>}
  */
 export async function factsOf(root, c, code) {
   if (!code || !existsSync(join(root, code))) return { bumps: [], answers: null };
@@ -66,7 +81,7 @@ export async function factsOf(root, c, code) {
   });
   /** @param {Node} fn */
   const own = (fn) => {
-    /** @type {Set<string>} */ const sends = new Set(); /** @type {Set<string>} */ const late = new Set();
+    /** @type {Set<string>} */ const sends = new Set(); /** @type {Set<string>} */ const late = new Set(); /** @type {Set<string>} */ const prompt = new Set();
     /** @type {Set<string>} */ const calls = new Set(); /** @type {Set<string>} */ const lateCalls = new Set();
     let bumps = false;
     /** @type {number[]} */ const awaits = [];
@@ -76,13 +91,13 @@ export async function factsOf(root, c, code) {
       if (token && ((n.type === 'UpdateExpression' && field(n.argument) === token) || (n.type === 'AssignmentExpression' && field(n.left) === token))) bumps = true;
       const after = awaits.some(a => a <= n.start) || settles(parents);
       const events = eventsOf(n);
-      if (events) { for (const v of events) { sends.add(v); if (after) late.add(v); } return; }
+      if (events) { for (const v of events) { sends.add(v); if (after) late.add(v); else prompt.add(v); } return; }
       if (n.type !== 'CallExpression') return;
       const name = callee(n);
       if (!name) return;
       calls.add(name); if (after) lateCalls.add(name);
     });
-    return { sends, late, calls, lateCalls, bumps };
+    return { sends, late, prompt, calls, lateCalls, bumps };
   };
   /** @type {Map<string, ReturnType<typeof own>>} */
   const facts = new Map();
@@ -148,7 +163,57 @@ export async function factsOf(root, c, code) {
   for (const [name, f] of facts) for (const e of f.sends) (senders[e] ??= []).push(name);
   // a method a caller can reach (public, not `#`) first, then by name
   for (const e of Object.keys(senders)) senders[e].sort((a, b) => Number(a.startsWith('#')) - Number(b.startsWith('#')) || cmp(a, b));
-  return { bumps: bumps.sort(cmp), answers: unreadable ? null : [...answers].sort(cmp), senders, owner: { kind: owner.kind, name: owner.name } };
+  const base = { bumps: bumps.sort(cmp), answers: unreadable ? null : [...answers].sort(cmp), senders, owner: { kind: owner.kind, name: owner.name, react: !!owner.react } };
+  if (c.form !== 'config' || token || unreadable) return base;
+  // ── a sidecar with no token: what can be sent at any moment, and which answers land unasked
+  const allEvents = [...new Set(c.states.flatMap(s => s.on.map(o => o.event)))];
+  /** @type {Set<string>} */ const unguarded = new Set();
+  /** @type {Record<string, { file: string, line: number }>} */ const unguardedAt = {};
+  /** @type {Record<string, Record<string, Record<string, string>>>} */ const forced = {};
+  const lands = (/** @type {Canonical['states'][number]} */ home, /** @type {string} */ e, /** @type {number} */ line, /** @type {(s: Canonical['states'][number]) => string | null} */ makes) => {
+    if (!home.flight || forced[e]?.[home.name]) return;
+    unguarded.add(e); unguardedAt[`${home.flight}.${e}`] ??= { file: code, line };
+    (forced[e] ??= {})[home.name] = Object.fromEntries(c.states.map(s => [s.name, makes(s)]).filter(([name, to]) => to && to !== name));
+  };
+  if (c.field) {
+    const prompt = new Set([...facts.values()].flatMap(f => [...f.prompt]));
+    const { configFindings } = await import('./writes.mjs');
+    const table = { ...c, send: null, states: Object.fromEntries(c.states.map(s => [s.name, { on: Object.fromEntries(s.on.map(o => [o.event, o.to])), ignores: s.ignores, flight: s.flight, final: s.final, is: s.is }])), flights: {}, domains: {}, queue: [], serialCalls: false, promises: [] };
+    /** @type {Map<number, Node[]>} */
+    const chains = new Map();
+    walk(owner.node, (n, parents) => { if (n.type === 'CallExpression' || n.type === 'AssignmentExpression') chains.set(n.start, [...parents, n]); });
+    for (const f of configFindings(code, parsed, /** @type {any} */ ({ id: c.id, file: code, table, owner }), ctx.shadowed)) {
+      /** @type {string[] | undefined} */
+      const home = /** @type {any} */ (f)._home;
+      const chain = chains.get(f._start);
+      if (f.rule !== 'sm/source-unknown' || !home || !chain) continue;
+      const waiter = waiterOf(chain);
+      if (!waiter || guardedByRun({ node: chain[chain.length - 1], parents: chain.slice(0, -1) }, waiter)) continue;
+      const to = f.key.split('|')[3];
+      for (const s of c.states) if (home.includes(s.name)) for (const o of s.on) if (o.to === to) lands(s, o.event, f.line, () => to);
+    }
+    const known = new Set(base.answers ?? []);
+    return { ...base, pushes: allEvents.filter(e => !known.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced };
+  }
+  if (!c.flags.length || c.states.some(s => !s.is || Object.values(s.is).some(v => typeof v !== 'boolean'))) return base;
+  const { flagSteps } = await import('./draft.mjs');
+  const { steps, late, fits } = flagSteps(code, parsed, owner, c.flags);
+  /** @type {Set<string>} */ const landing = new Set(); /** @type {Set<string>} */ const prompt = new Set();
+  const same = (/** @type {any} */ a, /** @type {any} */ b) => c.flags.every(f => a[f] === b[f]);
+  for (const g of steps) {
+    const waiter = late(g) ? waiterOf(g.chain) : null;
+    const asked = waiter ? guardedByRun({ node: g.chain[g.chain.length - 1], parents: g.chain.slice(0, -1) }, waiter) : false;
+    for (const h of c.states) {
+      const is = /** @type {Record<string, boolean>} */ (h.is);
+      if (!fits(g, is)) continue;
+      const next = { ...is, ...Object.fromEntries(g.set) };
+      const t = c.states.find(x => same(x.is, next));
+      if (!t || t === h) continue;
+      const made = (/** @type {Canonical['states'][number]} */ s) => c.states.find(x => same(x.is, { .../** @type {any} */ (s.is), ...Object.fromEntries(g.set) }))?.name ?? null;
+      for (const o of h.on) if (o.to === t.name) { if (waiter) { landing.add(o.event); if (!asked) lands(h, o.event, g.line, made); } else prompt.add(o.event); }
+    }
+  }
+  return { ...base, answers: [...landing].sort(cmp), pushes: allEvents.filter(e => !landing.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced };
 }
 
 /** The string values an event argument can have: a literal, or either side of `a ? 'x' : 'y'` / `a || 'x'`. @param {Node | null} n @returns {string[]} */
@@ -179,8 +244,18 @@ export function runModel(dir, name, cfg) {
 /** @typedef {import('./cache.mjs').Slim} Slim */
 /** @typedef {import('./systems.mjs').System} System */
 
-/** What to do about a broken check, by kind (spec 16.5). @param {string} kind @param {string[]} refs @param {Canonical | null} c */
-function fixFor(kind, refs, c) {
+/**
+ * What to do about a broken check, by kind (spec 16.5). A sidecar with no token is fixed in the code, never by a line in
+ * the table: a team that generated its tables does not edit them (spec 22.5).
+ * @param {string} kind @param {string[]} refs @param {Canonical | null} c @param {{ kind: string, react?: boolean }} [owner]
+ */
+function fixFor(kind, refs, c, owner) {
+  if (kind === 'builtin' && c && c.form === 'config' && !c.token) {
+    const what = c.field ? `\`${c.field}\`` : c.flags.map(f => `\`${f}\``).join(', ');
+    return owner?.react
+      ? `Ignore an answer that is no longer current: keep a run number in a ref, take one before the await (\`const mine = ++run.current\`), and set ${what} only when it is still the latest (\`if (run.current !== mine) return\`); or abort the request when the state is left.`
+      : `Ignore an answer that is no longer current: keep a run number on the owner, take one before the await (\`const mine = ++${owner?.kind === 'class' ? 'this.' : ''}run\`), and write ${what} only when it is still the latest (\`if (${owner?.kind === 'class' ? 'this.' : ''}run !== mine) return\`); or abort the request when the state is left.`;
+  }
   if (kind === 'builtin') return c?.token
     ? `Change \`${c.token}\` where the code leaves the state the answer belongs to, so it no longer passes the guard; or stop the state it landed in from taking that event.`
     : `Give \`${c?.id}\` a token (\`token\` in its table), captured before the await and checked after it, and change it when the state is left.`;
@@ -216,9 +291,14 @@ export async function prove(root, machines, ids, systems = []) {
     const name = 'Sm' + camel(c.id).replace(/^./, ch => ch.toUpperCase());
     const { results: checks, distinct } = checkModel(dir, name, [{ id: c.id, c, facts: f }], [], promises, 3);
     const lines = /** @type {Record<string, number>} */ (m.promiseLines ?? {});
-    results.push(summarise({ kind: 'machine', id: c.id, model: `.state/models/${name}.tla`, file: m.file, distinct, bumps: f.bumps, answers: f.answers,
-      checks: checks.map(ch => ({ ...ch, line: ch.kind === 'builtin' ? m.line : lines[ch.name] ?? m.line, file: m.file,
-        ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, (c.promises ?? []).find(p => p.name === ch.name)?.refs ?? [], c) } : {}) })) }));
+    // a late answer the code lets land is shown where the code writes it: the line a person can fix
+    const landsAt = (/** @type {any} */ ch) => {
+      const stale = ch.kind === 'builtin' && ch.status === 'broken' ? (ch.reproduce?.calls ?? []).findLast((/** @type {any} */ x) => x.kind === 'stale') : null;
+      return (stale && f.unguardedAt?.[`${stale.flight}.${stale.event}`]) || null;
+    };
+    results.push(summarise({ kind: 'machine', id: c.id, model: `.state/models/${name}.tla`, file: m.file, distinct, bumps: f.bumps, answers: f.answers, ...(f.unguarded ? { unguarded: f.unguarded } : {}),
+      checks: checks.map(ch => ({ ...ch, line: landsAt(ch)?.line ?? (ch.kind === 'builtin' ? m.line : lines[ch.name] ?? m.line), file: landsAt(ch)?.file ?? m.file,
+        ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, (c.promises ?? []).find(p => p.name === ch.name)?.refs ?? [], c, f.owner) } : {}) })) }));
   }
   for (const sys of systems.filter(s => !ids.length || ids.includes(s.id)).sort((a, b) => cmp(a.id, b.id))) {
     if (!sys.valid) { results.push({ kind: 'system', id: sys.id, file: sys.file, status: 'invalid', reason: `${sys.findings.length} finding${sys.findings.length === 1 ? '' : 's'} in ${sys.file}: \`sm check ${sys.file}\` says what` }); continue; }

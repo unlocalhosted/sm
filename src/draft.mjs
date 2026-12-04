@@ -10,6 +10,7 @@ import { walk, unwrap, isFunction, keyName, isStringLiteral, position } from './
 import { extractMachines, findOwner, topLevelFunctions } from './machine.mjs';
 import { implicitFindings } from './implicit.mjs';
 import { configFindings, deferred, HOME } from './writes.mjs';
+import { waiterOf } from './pins.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 import { readSidecar } from './sidecar.mjs';
@@ -19,7 +20,7 @@ import { kebab, cmp } from './findings.mjs';
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Owner} Owner */
 /** @typedef {{ kind: string, message: string }} Open */
-/** @typedef {{ state: string, by: string, events: string[] }} Wait a state a late write comes home from, the function that waits there, and the events that land */
+/** @typedef {{ state: string, by: string, events: string[], kind: 'answer' | 'timer' }} Wait a state a late write comes home from, the function that waits there, the events that land, and what lands: an awaited answer, or a timer or listener callback */
 /** @typedef {{ id: string, file: string, sidecar: string, table: any, open: Open[], waits: Wait[] }} Draft */
 
 const NAME = /^[a-z][a-zA-Z0-9]*$/;
@@ -118,7 +119,7 @@ function nameEdges(edges) {
 /**
  * The late edges of a table, said: one `lands-late` line per write, and the waits (a home state, the function that waits
  * there, the events that land). An edge is late when it was drafted from its function's home, not from a test.
- * @param {{ from: string, event: string, to: string, late?: { by: string, line: number } }[]} edges named edges
+ * @param {{ from: string, event: string, to: string, late?: { by: string, line: number, answer: boolean } }[]} edges named edges
  * @param {(state: string) => string} [say] how a state is named in a sentence
  */
 function lateOf(edges, say = (s) => `\`${s}\``) {
@@ -135,7 +136,8 @@ function lateOf(edges, say = (s) => `\`${s}\``) {
     if (!w.from.includes(e.from)) w.from.push(e.from);
     byWrite.set(k, w);
     const wk = `${e.from}\0${e.late.by}`;
-    const wait = waits.get(wk) ?? { state: e.from, by: e.late.by, events: [] };
+    const wait = waits.get(wk) ?? { state: e.from, by: e.late.by, events: [], kind: e.late.answer ? 'answer' : 'timer' };
+    if (e.late.answer) wait.kind = 'answer';
     if (!wait.events.includes(e.event)) wait.events.push(e.event);
     waits.set(wk, wait);
   }
@@ -172,7 +174,7 @@ function phaseTable(file, parsed, owner, field, values, initial) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const found = configFindings(file, parsed, m, shadowed);
   const nodes = index(owner.node);
-  /** @type {{ from: string, event: string, to: string, late?: { by: string, line: number } }[]} */
+  /** @type {{ from: string, event: string, to: string, late?: { by: string, line: number, answer: boolean } }[]} */
   const edges = [];
   /** @type {Open[]} */
   const open = [];
@@ -190,7 +192,7 @@ function phaseTable(file, parsed, owner, field, values, initial) {
       const home = /** @type {any} */ (f)._home;
       if (home) {
         // a late write: from where its function was when it began to wait
-        for (const s of home) if (s !== to) edges.push({ from: s, event, to, late: { by: parts.name, line: f.line } });
+        for (const s of home) if (s !== to) edges.push({ from: s, event, to, late: { by: parts.name, line: f.line, answer: !!path && !!waiterOf(path) } });
         continue;
       }
       for (const s of values) if (s !== to) edges.push({ from: s, event, to });
@@ -211,14 +213,17 @@ function dedupe(edges) {
 }
 
 /**
- * A boolean machine's table (flag form, 13.5): the start is the initializers' combination; each run of literal writes in
- * one block is a step. A step is drafted from the combinations that fit what the 13.4 walk knows just before it (the
- * tests around it; after an await or in a timer, where its function was when it began to wait); a step nothing is known
- * about is drafted from every state reached so far. States are named after the flags that are true (`dragging`,
- * `draggingGliding`; none: `idle`).
- * @param {string} file @param {any} parsed @param {Owner} owner @param {string[]} flags @param {Map<string, Node | null>} inits
+ * @typedef {{ event: string, by: string, line: number, set: Map<string, boolean>, before: Map<string, Set<string>> | null, chain: Node[] }} Step
+ * A run of literal writes to flags in one block: what it sets, what 13.4's walk knew before its first write, and the
+ * path to that write.
  */
-function flagTable(file, parsed, owner, flags, inits) {
+
+/**
+ * The flag steps of an owner (13.5, 18.5), and how a step is held to a combination. Used by `sm draft` to make the
+ * table, and by `sm prove` to read which of a table's events are answers (src/tla.mjs).
+ * @param {string} file @param {any} parsed @param {Owner} owner @param {string[]} flags
+ */
+export function flagSteps(file, parsed, owner, flags) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   // what is known before each write: the 13.4 walk, run against a table that only names the flags
@@ -227,7 +232,7 @@ function flagTable(file, parsed, owner, flags, inits) {
   const stub = { id: 'draft', form: 'config', owner: owner.kind === 'class' ? owner.name : 'module', function: owner.kind === 'function' ? owner.name : null, field: null, flags, token: null, send: null, initial: 'idle', cancel: [],
     states: { idle: { on: {}, ignores: [], flight: null, final: false, is: Object.fromEntries(flags.map(f => [f, false])) } }, flights: {}, domains: Object.fromEntries(flags.map(f => [f, 'boolean'])), queue: [], serialCalls: false, promises: [] };
   configFindings(file, parsed, /** @type {any} */ ({ id: 'draft', file: 'draft', table: stub, owner }), shadowed, { collect: before });
-  /** @type {Map<string, { event: string, by: string, line: number, set: Map<string, boolean>, before: Map<string, Set<string>> | null }>} */
+  /** @type {Map<string, Step>} */
   const groups = new Map();
   // a group is a run of consecutive statements that only write flags (13.5); a write inside any other statement is its own
   const writesFlags = (/** @type {Node} */ st) => {
@@ -249,8 +254,6 @@ function flagTable(file, parsed, owner, flags, inits) {
   let groupId = 0;
   /** @type {Map<Node, Map<number, string>>} */
   const ids = new Map();
-  /** @type {Open[]} */
-  const open = [];
   walk(owner.node, (node, parents) => {
     /** @type {{ flag: string, value: Node | null } | null} */
     let w = null;
@@ -277,10 +280,33 @@ function flagTable(file, parsed, owner, flags, inits) {
     } else key = `g${groupId++}`;
     const parts = eventParts(parents, owner.node);
     // the group knows what its first write knew
-    const g = groups.get(key) ?? { event: parts.name + parts.suffix, by: parts.name, line: position(parsed.lines, node.start).line, set: new Map(), before: before.get(node.start) ?? null };
+    const g = groups.get(key) ?? { event: parts.name + parts.suffix, by: parts.name, line: position(parsed.lines, node.start).line, set: new Map(), before: before.get(node.start) ?? null, chain };
     g.set.set(w.flag, v);
     groups.set(key, g);
   });
+  // A group applies from a combination that fits what was known before it: what each flag held. After a wait only the
+  // flags the group itself writes count, at their home: another handler may have moved the others meanwhile (a child
+  // told to stop, then its exit lands), and that is the usual run, not a race.
+  const heldBy = (/** @type {Step} */ g, /** @type {string} */ f) => g.before?.get(f) ?? (g.set.has(f) ? g.before?.get(HOME + f) : undefined);
+  const known = (/** @type {Step} */ g) => flags.filter(f => heldBy(g, f));
+  const late = (/** @type {Step} */ g) => flags.some(f => !g.before?.has(f) && heldBy(g, f));
+  const fits = (/** @type {Step} */ g, /** @type {Record<string, boolean>} */ c) => known(g).every(f => /** @type {Set<string>} */ (heldBy(g, f)).has(String(c[f])));
+  return { steps: [...groups.values()], known, late, fits };
+}
+
+/**
+ * A boolean machine's table (flag form, 13.5): the start is the initializers' combination; each run of literal writes in
+ * one block is a step. A step is drafted from the combinations that fit what the 13.4 walk knows just before it (the
+ * tests around it; after an await or in a timer, where its function was when it began to wait); a step nothing is known
+ * about is drafted from every state reached so far. States are named after the flags that are true (`dragging`,
+ * `draggingGliding`; none: `idle`).
+ * @param {string} file @param {any} parsed @param {Owner} owner @param {string[]} flags @param {Map<string, Node | null>} inits
+ */
+function flagTable(file, parsed, owner, flags, inits) {
+  const { steps, known, late, fits } = flagSteps(file, parsed, owner, flags);
+  const groups = new Map(steps.map((g, i) => [`g${i}`, g]));
+  /** @type {Open[]} */
+  const open = [];
   const nameOf = (/** @type {Record<string, boolean>} */ c) => camel(flags.filter(f => c[f]).map(f => f.replace(/Ref$/, '')).join(' ')) ?? 'idle';
   /** @type {Record<string, boolean>} */
   const start = {};
@@ -291,17 +317,9 @@ function flagTable(file, parsed, owner, flags, inits) {
   }
   /** @type {Map<string, Record<string, boolean>>} */
   const states = new Map([[nameOf(start), start]]);
-  /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string, sets: string, late?: { by: string, line: number } }[]} */
+  /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string, sets: string, late?: { by: string, line: number, answer: boolean } }[]} */
   const edges = [];
   const queue = [nameOf(start)];
-  // A group applies from a combination that fits what was known before it: what each flag held. After a wait only the
-  // flags the group itself writes count, at their home: another handler may have moved the others meanwhile (a child
-  // told to stop, then its exit lands), and that is the usual run, not a race.
-  /** @typedef {{ set: Map<string, boolean>, before: Map<string, Set<string>> | null }} Group */
-  const heldBy = (/** @type {Group} */ g, /** @type {string} */ f) => g.before?.get(f) ?? (g.set.has(f) ? g.before?.get(HOME + f) : undefined);
-  const known = (/** @type {Group} */ g) => flags.filter(f => heldBy(g, f));
-  const late = (/** @type {Group} */ g) => flags.some(f => !g.before?.has(f) && heldBy(g, f));
-  const fits = (/** @type {Group} */ g, /** @type {Record<string, boolean>} */ c) => known(g).every(f => /** @type {Set<string>} */ (heldBy(g, f)).has(String(c[f])));
   // what a group means: the values it sets; its suffix, when two groups share a name, the state those values make alone
   const meaning = (/** @type {{ set: Map<string, boolean> }} */ g) => [...g.set].sort((a, b) => cmp(a[0], b[0])).map(([f, v]) => `${f}=${v}`).join(',');
   const suffix = (/** @type {{ set: Map<string, boolean> }} */ g) => nameOf(Object.fromEntries(flags.map(f => [f, g.set.get(f) ?? false])));
@@ -320,7 +338,7 @@ function flagTable(file, parsed, owner, flags, inits) {
         if (states.size >= MAX_STATES) { capped = true; continue; }
         states.set(n, next); queue.push(n);
       }
-      edges.push({ from: s, event: g.event, to: n, meaning: meaning(g), suffix: suffix(g), sets: sets(g), ...(late(g) ? { late: { by: g.by, line: g.line } } : {}) });
+      edges.push({ from: s, event: g.event, to: n, meaning: meaning(g), suffix: suffix(g), sets: sets(g), ...(late(g) ? { late: { by: g.by, line: g.line, answer: !!waiterOf(g.chain) } } : {}) });
     }
   }
   const blind = [...groups.values()].filter(g => !known(g).length);
@@ -389,12 +407,26 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
       table = { schema: 1, id, binding: { ...binding, flags }, initial: drafted.initial, states: drafted.states };
       open = drafted.open; waits = drafted.waits;
     } else continue;
+    // A state an awaited answer comes home to is a wait: it gets a flight named after the function that waits there, with
+    // `ifLeft: drop` (an answer whose state was left should do nothing). `sm prove` then says whether the code keeps to
+    // that. A timer's or a listener's callback is no flight: the code holds a handle it can clear.
+    /** @type {Record<string, { ifLeft: string }>} */
+    const flights = {};
+    for (const w of waits.filter(x => x.kind === 'answer' && table.states[x.state] && !table.states[x.state].flight)) {
+      let name = w.by, n = 2;
+      while (name in flights) name = `${w.by}${n++}`;
+      flights[name] = { ifLeft: 'drop' };
+      table.states[w.state] = { ...table.states[w.state], flight: name };
+    }
+    if (Object.keys(flights).length) table.flights = flights;
     // what the code cannot say: the graph checks on the drafted table, the cancel events, the flights
     const sidecar = `.state/machines/${id}.json`;
     const m = await readSidecar(sidecar, JSON.stringify(table));
     if (m.canonical) for (const g of graphFindings(sidecar, m.lines, m)) open.push({ kind: g.rule.replace('sm/graph-', ''), message: g.message });
     open.push({ kind: 'cancel', message: 'Which events end every state (Escape, close, unmount) is intent, not syntax: add them to `cancel` and decide them in each state.' });
-    if (owner.hasAsync) open.push({ kind: 'flight', message: `\`${label}\` awaits; decide which state owns that work (\`flight\`), what a late answer does (\`ifLeft\`), and name the token in \`binding.token\`.` });
+    const drafted = Object.entries(flights).map(([name]) => `\`${Object.keys(table.states).find(st => table.states[st].flight === name)}\` (\`${name}\`)`);
+    if (drafted.length) open.push({ kind: 'flight', message: `Drafted as the wait${drafted.length > 1 ? 's' : ''} of ${drafted.join(', ')}, with \`ifLeft: "drop"\`: an answer whose state was left should do nothing. \`sm prove\` says whether the code keeps to that; to hand a late answer on instead (\`"handOff"\`) is yours to decide.` });
+    else if (owner.hasAsync) open.push({ kind: 'flight', message: `\`${label}\` awaits; decide which state owns that work (\`flight\`), what a late answer does (\`ifLeft\`), and name the token in \`binding.token\`.` });
     drafts.push({ id, file, sidecar, table, open: open.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.message, b.message)), waits });
   }
   return { drafts, skipped };

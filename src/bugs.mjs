@@ -12,6 +12,7 @@ import { walk, unwrap, isFunction, isReference, position, thisMember, topLevelCl
 import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames, scopeOf } from './lint.mjs';
 import { deferred } from './writes.mjs';
+import { guardedByRun } from './pins.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
@@ -20,7 +21,6 @@ import { shadowedIdentifiers } from './scope.mjs';
 /** A wait for time, or one that has already caught its failure, cannot fail. */
 const TIME = /^(wait|sleep|delay|tick|nextFrame|frame|raf|tween|animate|after|pause|settle|idle|timeout|yieldToMain|nextTick)$/i;
 /** A name that says a run is no longer current, or that the component has gone. */
-const STALE = /cancel|ignore|stale|abort|active|mounted|alive|current|latest|unmount|disposed|valid|live|run|token|seq|generation|request|flight|epoch|version/i;
 const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
 
 /**
@@ -652,32 +652,6 @@ function releasedOnFailure(fn, wait, releases) {
     return releases.some(r => r.node.start > t.end && r.parents.includes(fn));
   }
   return false;
-}
-
-/** A write under a test that asks whether this run is still the current one (a token, a cancel flag, a ref). @param {Write} w @param {Node} fn */
-function guardedByRun(w, fn) {
-  const i = w.parents.indexOf(fn);
-  const inside = w.parents.slice(i + 1);
-  const asks = (/** @type {Node} */ test) => {
-    let hit = false;
-    walk(test, (u) => {
-      if (hit) return false;
-      if (u.type === 'Identifier' && STALE.test(u.name)) hit = true;
-      if (u.type === 'MemberExpression' && !u.computed && (u.property?.name === 'current' || u.property?.name === 'aborted')) hit = true;
-    });
-    return hit;
-  };
-  if (inside.some(p => (p.type === 'IfStatement' || p.type === 'ConditionalExpression' || p.type === 'LogicalExpression') && asks(p.type === 'LogicalExpression' ? p.left : p.test))) return true;
-  // an early return on such a test before the write, in the function or a callback inside it
-  let early = false;
-  walk(fn, (n) => {
-    if (early) return false;
-    if (n.type === 'IfStatement' && n.end <= w.node.start && asks(n.test)) {
-      const c = n.consequent;
-      if (c.type === 'ReturnStatement' || (c.type === 'BlockStatement' && c.body.some((/** @type {Node} */ s) => s.type === 'ReturnStatement'))) early = true;
-    }
-  });
-  return early;
 }
 
 /** A write in an effect that runs once, on mount (`useEffect(…, [])`): it cannot run while a later wait is out. @param {Write} w */

@@ -76,6 +76,8 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   // Spec 15 and 16: the machines of the checked files that start flights or make promises, and the systems they are in
   // (or that were named), are checked by everystate. A late answer that moves a state it does not belong to is
   // sm/stale-answer; a promise that breaks is sm/promise-broken at the promise's own line, with the story.
+  /** @type {Map<string, string[]>} a stale-answer's key → the keys of the late-answer findings it stands for */
+  const replaced = new Map();
   if (!flags['no-prove']) {
     const { prove } = await import('./tla.mjs');
     const { loadSystems } = await import('./systems.mjs');
@@ -101,8 +103,22 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
             findings.push({ ...base, rule: 'sm/promise-error', key: `sm/promise-error|${ch.file}|${owner}|${ch.name}|1`,
               message: `everystate could not check \`${ch.name}\` of \`${r.id}\`: ${ch.message}`, fix: ch.kind === 'tla' ? 'Fix the TLA+ expression (spec 16.4 lists the names it can use).' : `Run \`sm prove ${r.id}\` and read its result.` });
           } else if (ch.kind === 'builtin') {
-            findings.push({ ...base, rule: 'sm/stale-answer', key: `sm/stale-answer|${ch.file}|${owner}|${r.id}|1`,
+            // shown at the code's own line when the model found it there; the key stays on the table (the baseline's)
+            const key = `sm/stale-answer|${r.file ?? ch.file}|${owner}|${r.id}|1`;
+            const c = r.kind === 'machine' ? every.find(x => x.id === r.id)?.canonical : null;
+            // the flag form is a projection of the code (13.5): what the model finds on it advises, and never blocks
+            const flagForm = !!c && c.form === 'config' && !c.field;
+            findings.push({ ...base, ...(flagForm ? { level: 'advice' } : {}), rule: 'sm/stale-answer', key,
               message: `A late answer can move ${r.kind === 'system' ? `a machine of \`${r.id}\`` : `\`${r.id}\``} from a state it does not belong to${story}`, fix: ch.fix });
+            // Spec 22.5: the model's finding carries the steps, so the pattern's finding for the same value steps aside
+            // (`sm/late-answer`, spec 21). Only here, where the model did report: with `--no-prove` the pattern still speaks.
+            const code = r.kind === 'machine' ? every.find(x => x.id === r.id)?.code : null;
+            if (c && c.form === 'config' && code && !flagForm) {
+              const names = c.field ? [c.field] : c.flags, scope = c.function ?? (c.owner === 'module' ? null : c.owner);
+              const same = (/** @type {any} */ f) => { const [, , sc, detail] = f.key.split('|'); return f.rule === 'sm/late-answer' && f.file === code && names.includes(detail) && (!scope || sc === scope || sc.startsWith(`${scope}.`)); };
+              const gone = findings.filter(same);
+              if (gone.length) { replaced.set(key, gone.map(f => f.key)); for (const f of gone) findings.splice(findings.indexOf(f), 1); }
+            }
           } else {
             findings.push({ ...base, rule: 'sm/promise-broken', key: `sm/promise-broken|${ch.file}|${owner}|${ch.name}|1`,
               message: `\`${r.id}\` breaks its promise \`${ch.name}\`${said}${story}`, fix: ch.fix });
@@ -179,7 +195,8 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
       if (file && !existsSync(join(root, file))) { const m = `${rule}|${scope}|${detail}`; moved.set(m, (moved.get(m) ?? 0) + 1); }
     }
     kept = findings.filter(f => {
-      if (keys.has(f.key)) { suppressed++; return false; }
+      // a stale-answer that stands for a late-answer the team already accepted is the same known finding
+      if (keys.has(f.key) || (replaced.get(f.key) ?? []).some(k => keys.has(k))) { suppressed++; return false; }
       const [rule, , scope, detail] = f.key.split('|');
       const m = `${rule}|${scope}|${detail}`;
       if (moved.get(m)) { moved.set(m, /** @type {number} */ (moved.get(m)) - 1); suppressed++; return false; }
@@ -194,5 +211,6 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   return {
     code: summary.error ? 1 : 0,
     answer: { baseline, command: 'check', files: targets, findings: sorted, schema: 1, skipped, suppressed, summary },
+    replaced,
   };
 }

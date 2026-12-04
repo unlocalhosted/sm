@@ -33,24 +33,29 @@ test('draft: a write after an await is an edge from the state the function was i
   assert.deepEqual(d.table.states, {
     done: {},
     idle: { on: { startLoading: 'loading' } },
-    loading: { on: { click: 'idle', startDone: 'done' } },
+    loading: { flight: 'start', on: { click: 'idle', startDone: 'done' } },
   });
+  // spec 22.5: the state the answer comes home to is drafted as a wait, so `sm prove` has something to check
+  assert.deepEqual(d.table.flights, { start: { ifLeft: 'drop' } });
+  assert.equal(d.open.find((/** @type {any} */ o) => o.kind === 'flight').message,
+    'Drafted as the wait of `loading` (`start`), with `ifLeft: "drop"`: an answer whose state was left should do nothing. `sm prove` says whether the code keeps to that; to hand a late answer on instead (`"handOff"`) is yours to decide.');
   assert.deepEqual(kinds(d), ['cancel', 'dead-end', 'flight', 'lands-late']);
   assert.equal(d.open.find((/** @type {any} */ o) => o.kind === 'lands-late').message,
     'Line 8: `startDone` is drafted from `loading`, where `start` waits. If another handler leaves `loading` first, the code still sets `done`.');
-  assert.deepEqual(d.waits, [{ by: 'start', events: ['startDone'], state: 'loading' }]);
+  assert.deepEqual(d.waits, [{ by: 'start', events: ['startDone'], kind: 'answer', state: 'loading' }]);
 });
 
 test('draft, flags: a step is drafted only from the combinations its guards allow; a combination no step reaches is no state', () => {
   const d = draftOf('finder.ts');
   assert.deepEqual(d.table.states, {
     active: { is: { active: true, working: false }, on: { applyWorking: 'activeWorking', close: 'idle' } },
-    activeWorking: { is: { active: true, working: true }, on: { applyIdle: 'active' } },
+    activeWorking: { flight: 'apply', is: { active: true, working: true }, on: { applyIdle: 'active' } },
     idle: { is: { active: false, working: false }, on: { open: 'active' } },
   });
   assert.ok(!('working' in d.table.states), '`working` alone cannot happen: a search starts only while the finder is open');
   assert.deepEqual(kinds(d), ['cancel', 'flight', 'lands-late'], 'every step has a guard: nothing is widened');
-  assert.deepEqual(d.waits, [{ by: 'apply', events: ['applyIdle'], state: 'activeWorking' }]);
+  assert.deepEqual(d.waits, [{ by: 'apply', events: ['applyIdle'], kind: 'answer', state: 'activeWorking' }]);
+  assert.deepEqual(d.table.flights, { apply: { ifLeft: 'drop' } });
 });
 
 test('draft: a named test of the state (`const isPick = step === \'pick\'`) is read where the name is tested; `!` is every other state', () => {
@@ -81,8 +86,9 @@ test('draft: the tables written are clean against the code they were read from',
     const w = sm(root, ['draft', '--write']);
     assert.equal(w.json.written.length, 5, w.stdout);
     const c = sm(root, ['check', '--no-cache']);
-    // what is left is true of the code: the loader's two bugs (a table does not fix them), and its `done` has no way out
-    assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.level === 'error').map((/** @type {any} */ f) => f.rule).sort(), ['sm/graph-dead-end', 'sm/late-answer', 'sm/stuck-wait']);
+    // what is left is true of the code: the loader's two bugs (a table does not fix them; the late answer is now told by
+    // the model, with its steps), and its `done` has no way out
+    assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.level === 'error').map((/** @type {any} */ f) => f.rule).sort(), ['sm/graph-dead-end', 'sm/stale-answer', 'sm/stuck-wait']);
     assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.rule.startsWith('sm/write-')), []);
   } finally { remove(root); }
 });

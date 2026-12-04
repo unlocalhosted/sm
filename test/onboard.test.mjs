@@ -156,3 +156,54 @@ test('onboarding: after init, an edit that adds one guarded step is told as one 
     assert.equal(said.match(/now lets/g).length, 1, said);
   } finally { remove(root); }
 });
+
+// Spec 22.5: a generated table has its waits as flights, so `sm prove` checks it with no line of it edited.
+test('onboarding: after init the loader\'s wait is a flight; prove breaks it with the three steps; check says it at the write, in place of late-answer', () => {
+  const root = repo({ 'src/loader.tsx': fixture('draft', 'loader.tsx') }, { config: null });
+  try {
+    git(root, ['init', '-q']);
+    assert.equal(sm(root, ['init']).code, 0);
+    const t = table(root, 'loader-status');
+    assert.deepEqual([t.states.loading.flight, t.flights], ['start', { start: { ifLeft: 'drop' } }]);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, '.state/baseline.json'), 'utf8')).keys,
+      ['sm/stale-answer|.state/machines/loader-status.json|machine:loader-status|loader-status|1', 'sm/stuck-wait|src/loader.tsx|Loader.start|status|1']);
+    const p = sm(root, ['prove']);
+    assert.equal(p.code, 1);
+    const [r] = p.json.results;
+    assert.deepEqual([r.id, r.status, r.unguarded], ['loader-status', 'broken', ['startDone']]);
+    assert.deepEqual(r.checks[0].story, [
+      'starts in `idle`',
+      '`startLoading` in `idle` → `loading`',
+      '`click` in `loading` → `idle`',
+      'the late start answer `startDone` lands in `idle`, which it does not belong to, and moves it to `done`',
+    ]);
+    const c = sm(root, ['check', '--no-baseline']);
+    const late = c.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stale-answer' || f.rule === 'sm/late-answer');
+    assert.deepEqual(late.map((/** @type {any} */ f) => [f.rule, f.level, f.file, f.line, f.key]),
+      [['sm/stale-answer', 'error', 'src/loader.tsx', 8, 'sm/stale-answer|.state/machines/loader-status.json|machine:loader-status|loader-status|1']]);
+    assert.match(late[0].message, /^A late answer can move `loader-status` from a state it does not belong to: starts in `idle`; .* moves it to `done`\.$/);
+    // the fix is in the code: a team that generated its tables does not edit them
+    assert.equal(late[0].fix, 'Ignore an answer that is no longer current: keep a run number in a ref, take one before the await (`const mine = ++run.current`), and set `status` only when it is still the latest (`if (run.current !== mine) return`); or abort the request when the state is left.');
+    // without the model the pattern still speaks: nothing is lost
+    assert.deepEqual(sm(root, ['check', '--no-baseline', '--no-prove']).json.findings.filter((/** @type {any} */ f) => /answer/.test(f.rule)).map((/** @type {any} */ f) => f.rule), ['sm/late-answer']);
+    assert.equal(sm(root, ['check']).code, 0, 'known since init');
+  } finally { remove(root); }
+});
+
+test('onboarding: a loader that checks its run number is kept by prove; the edit that removes the check is told by the hook as one stale-answer with its story', () => {
+  const root = repo({ 'src/loader.tsx': fixture('draft', 'loader-fixed.tsx') }, { config: null });
+  try {
+    git(root, ['init', '-q']);
+    assert.equal(sm(root, ['init']).code, 0);
+    git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app and sm init']);
+    assert.equal(table(root, 'loader-status').states.loading.flight, 'start');
+    const p = sm(root, ['prove']);
+    assert.equal(p.code, 0, p.stdout);
+    assert.deepEqual(p.json.results.map((/** @type {any} */ r) => [r.id, r.status, r.unguarded]), [['loader-status', 'kept', []]]);
+    edit(root, 'src/loader.tsx', s => s.replace('    if (run.current !== mine) return;\n', ''));
+    const h = hook(root, 'src/loader.tsx');
+    assert.equal(h.code, 2);
+    assert.match(h.stderr, /Your edit to src\/loader\.tsx brought 1 finding:\n\nsrc\/loader\.tsx:10  stale-answer\n  A late answer can move `loader-status` from a state it does not belong to: starts in `idle`; `startLoading` in `idle` → `loading`; `click` in `loading` → `idle`; the late start answer `startDone` lands in `idle`, which it does not belong to, and moves it to `done`\.\n  Fix: Ignore an answer that is no longer current: keep a run number in a ref/);
+    assert.doesNotMatch(h.stderr, /late-answer/);
+  } finally { remove(root); }
+});

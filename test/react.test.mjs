@@ -111,9 +111,10 @@ test('draft: the tables the code implies, with what it cannot say; --write never
       idle: { on: { copyCopied: 'copied', copyFailed: 'failed' } },
     });
     assert.deepEqual(chip.open.map((/** @type {any} */ o) => o.kind), ['cancel', 'flight', 'lands-late', 'unknown-source', 'unknown-source']);
-    assert.deepEqual(chip.waits, [{ by: 'copy', events: ['copyTimeout'], state: 'copied' }, { by: 'copy', events: ['copyTimeout'], state: 'failed' }]);
+    assert.deepEqual(chip.waits, [{ by: 'copy', events: ['copyTimeout'], kind: 'timer', state: 'copied' }, { by: 'copy', events: ['copyTimeout'], kind: 'timer', state: 'failed' }]);
+    assert.equal(chip.table.flights, undefined, 'a timer the code can clear is no flight');
     assert.deepEqual(magnifier.table.states.idle, { is: { dragging: false, lingering: false }, on: { linger: 'lingering', press: 'dragging' } });
-    assert.deepEqual(refresh.table.states, { busy: { is: { busy: true }, on: { goIdle: 'idle' } }, idle: { is: { busy: false }, on: { goBusy: 'busy' } } });
+    assert.deepEqual(refresh.table.states, { busy: { flight: 'go', is: { busy: true }, on: { goIdle: 'idle' } }, idle: { is: { busy: false }, on: { goBusy: 'busy' } } });
     const w = sm(root, ['draft', 'components.tsx', '--write']);
     assert.deepEqual(w.json.written, ['.state/machines/copy-chip-state.json', '.state/machines/use-magnifier-dragging-lingering.json', '.state/machines/refresh-busy.json', '.state/machines/key-down-over.json', '.state/machines/knob-dragging-settled.json', '.state/machines/launcher-phase.json']);
     assert.deepEqual(JSON.parse(readFileSync(join(root, '.state/machines/copy-chip-state.json'), 'utf8')), chip.table);
