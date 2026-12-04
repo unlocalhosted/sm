@@ -64,3 +64,26 @@ export async function openFirst(ids: string[]) {
     show(cache.channels[ids[0]]);
   }
 }
+
+// The same bug with a callback per item: none of the saves is waited for.
+export async function saveAll(drafts: string[]) {
+  const saved: string[] = [];
+  drafts.forEach(async (draft) => {
+    const res = await api.post('/drafts', { draft });
+    saved.push(res.id);
+  });
+  return saved.length;
+}
+
+// A store written as an object: `this.load()` is its neighbour.
+export const cart = {
+  lines: [] as string[],
+  async load() {
+    const res = await api.get('/cart');
+    this.lines = res.lines;
+  },
+  async open() {
+    this.load();
+    return this.lines.length;
+  },
+};

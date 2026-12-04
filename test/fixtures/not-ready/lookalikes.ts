@@ -64,3 +64,27 @@ export class Inbox {
     return this.unread;
   }
 }
+
+// a timer is not a step anyone could wait for: the handle is read on purpose
+export function debounce(run: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let fired = 0;
+  const schedule = () => {
+    timer = setTimeout(() => { fired += 1; run(); }, 100);
+  };
+  schedule();
+  return () => { clearTimeout(timer); return fired; };
+}
+
+// a router's `push` is not a change to `this.props`
+export class Page {
+  props!: { history: { push(to: string): void }; id: string };
+  async go() {
+    await api.get('/me');
+    this.props.history.push('/home');
+  }
+  mount() {
+    this.go();
+    return this.props.id;
+  }
+}

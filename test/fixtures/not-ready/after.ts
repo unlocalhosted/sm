@@ -61,3 +61,24 @@ export async function openFirst(ids: string[]) {
     show(cache.channels[ids[0]]);
   }
 }
+
+export async function saveAll(drafts: string[]) {
+  const saved: string[] = [];
+  await Promise.all(drafts.map(async (draft) => {
+    const res = await api.post('/drafts', { draft });
+    saved.push(res.id);
+  }));
+  return saved.length;
+}
+
+export const cart = {
+  lines: [] as string[],
+  async load() {
+    const res = await api.get('/cart');
+    this.lines = res.lines;
+  },
+  async open() {
+    await this.load();
+    return this.lines.length;
+  },
+};

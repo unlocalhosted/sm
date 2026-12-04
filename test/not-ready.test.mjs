@@ -10,14 +10,18 @@ const run = (/** @type {string} */ name) => {
   try { return sm(root, ['check', name, '--no-cache', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/not-ready'); } finally { remove(root); }
 };
 
-test('not-ready: a step started and not waited for, then its result read; each of the four mined shapes is reported at the call', () => {
+test('not-ready: a step started and not waited for, then its result read; the mined shapes, a callback per item and an object store are each reported at the call', () => {
   const found = run('before.ts');
   assert.deepEqual(found.map((/** @type {any} */ f) => f.key).sort(), [
     'sm/not-ready|before.ts|Documents.publish|this.refetch:this.ordered|1',
     'sm/not-ready|before.ts|Library.importFrom|this.load:this.items|1',
     'sm/not-ready|before.ts|Session.boot|this.fetch:this.user|1',
     'sm/not-ready|before.ts|openFirst|loadChannel:cache.channels|1',
+    'sm/not-ready|before.ts|open|this.load:this.lines|1',
+    'sm/not-ready|before.ts|saveAll|drafts.forEach:saved|1',
   ]);
+  assert.ok(found.every((/** @type {any} */ f) => f.level === 'advice'));
+  assert.match(found.find((/** @type {any} */ f) => f.key.includes('saveAll')).message, /^`drafts\.forEach\(…\)` starts an async callback for each item and waits for none of them/);
   const boot = found.find((/** @type {any} */ f) => f.key.includes('Session.boot'));
   const file = fixture('not-ready', 'before.ts');
   assert.equal(boot.line, lineOf(file, 'void this.fetch();'));
@@ -30,6 +34,6 @@ test('not-ready: the fixes are clean', () => {
   assert.deepEqual(run('after.ts'), []);
 });
 
-test('not-ready: fire-and-forget, a voided analytics call, a flag set before the first await, a value the caller sets itself, a later callback and a voided call with its reason all stay clean', () => {
+test('not-ready: fire-and-forget, a voided analytics call, a flag set before the first await, a value the caller sets itself, a later callback, a voided call with its reason, a timer and a router push all stay clean', () => {
   assert.deepEqual(run('lookalikes.ts'), []);
 });
