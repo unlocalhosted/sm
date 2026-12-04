@@ -1,5 +1,211 @@
-// sm/copied-once: see docs/spec.md 21.3. Built from the mined fixes in bench/recall.
+// @ts-check
+// sm/copied-once (spec 21.3.1): a component copies a prop or a hook's answer into its own state once, when it mounts
+// (`useState(props.x)`, `useState(data?.x)`, `useForm({ defaultValues: user })`), the state can be edited, and nothing
+// puts the source into it again. When the source changes or finishes loading, the page keeps showing the first value.
+// Built from the mined fixes in bench/recall (cal.com ProfileView, Supabase's forms).
+import { finding } from '../findings.mjs';
+import { walk, unwrap, isFunction, isReference, keyName } from '../parse.mjs';
+import { topLevelFunctions } from '../machine.mjs';
+
+/** @typedef {import('../parse.mjs').Node} Node */
+/** @typedef {{ roots: Set<string>, from: string }} Source what a name's value comes from: the props and hook answers behind it */
+
+const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
+/** Hooks whose answer is the same value for the component's whole life, or is state of its own (not a copy to keep fresh). */
+const STABLE = /^use(State|Reducer|Ref|Id|Callback|Transition|DeferredValue|ImperativeHandle|Form|FormContext|FieldArray|Controller|Dispatch|AppDispatch|Store|Translation|Translations|T|I18n|Intl|Locale|Lingui|Theme|Styles|ClassNames|Navigate|Navigation|History|Router|QueryClient|ApolloClient|Mutation|Toast|Toasts|Snackbar|Analytics|Tracking|Telemetry|Event|EventCallback|Latest|Stable\w*|Constant|Disclosure|Boolean|Toggle|Debounce\w*|Throttle\w*|Previous|MediaQuery|Breakpoint\w*|IsMobile|IsMounted|Mounted|FirstRender|WindowSize|Hotkeys?|KeyPress|Click\w*|Outside\w*|Hover|Focus\w*|Measure|Size|Resize\w*|Scroll\w*|Intersection\w*|InView|Animat\w*|Spring\w*|Motion\w*|Atom|SetAtom|RecoilState|SetRecoilState|LocalStorage|SessionStorage|Persisted\w*|Cookie\w*|Memo|Sync\w*|Subscription|Interval|Timeout|Timer)$/;
+/** A prop the parent hands over as a starting value on purpose, or one that is not data. */
+const ONE_TIME = /^(initial|default|start|seed|children$|className$|style$|key$|ref$|id$|on[A-Z])/;
+/** Calls on a form that put values into it. */
+const FORM_WRITES = new Set(['reset', 'setValue', 'resetField', 'setValues', 'resetForm', 'setFieldValue', 'setFieldsValue', 'resetFields', 'replace']);
+
 /** @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts @returns {any[]} findings */
 export function copiedOnce(file, parsed, machines, facts) {
+  void machines; void facts;
+  /** @type {any[]} */
+  const out = [];
+  if (!/\.[jt]sx$/.test(file)) return out;
+  for (const [name, fn] of topLevelFunctions(parsed.program)) {
+    if (!/^[A-Z]/.test(name) || fn.body?.type !== 'BlockStatement') continue;
+    component(file, parsed, name, fn, out);
+  }
+  return out;
+}
+
+/** @param {string} file @param {any} parsed @param {string} name @param {Node} fn @param {any[]} out */
+function component(file, parsed, name, fn, out) {
+  /** @type {Map<string, Source>} */
+  const sources = new Map();
+  /** the whole-props object's name, when the component takes `props` @type {string | null} */
+  let propsName = null;
+  const p = fn.params?.[0]?.type === 'AssignmentPattern' ? fn.params[0].left : fn.params?.[0];
+  if (p?.type === 'Identifier') propsName = p.name;
+  if (p?.type === 'ObjectPattern') {
+    for (const prop of p.properties) {
+      if (prop.type !== 'Property') continue;
+      const key = keyName(prop.key, prop.computed);
+      const local = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
+      if (!key || local?.type !== 'Identifier' || ONE_TIME.test(key)) continue;
+      sources.set(local.name, { roots: new Set([local.name]), from: `the prop \`${key}\`` });
+    }
+  }
+
+  /** The sources an expression reads. A function's body counts: a lazy initialiser and a memo read what they close over. @param {Node | null | undefined} expr */
+  const reads = expr => {
+    /** @type {Map<string, Source>} */
+    const found = new Map();
+    if (!expr) return found;
+    walk(expr, (n, parents) => {
+      if (n.type === 'Identifier' && sources.has(n.name) && isReference(n, parents[parents.length - 1] ?? { type: 'ExpressionStatement' })) found.set(n.name, /** @type {Source} */ (sources.get(n.name)));
+      if (propsName && n.type === 'MemberExpression' && !n.computed && n.object?.type === 'Identifier' && n.object.name === propsName && n.property?.type === 'Identifier' && !ONE_TIME.test(n.property.name)) {
+        const key = `${propsName}.${n.property.name}`;
+        found.set(key, { roots: new Set([key, n.property.name]), from: `the prop \`${n.property.name}\`` });
+      }
+    });
+    return found;
+  };
+
+  /** @type {{ state: string, setter: string, init: Node, decl: Node }[]} */
+  const states = [];
+  /** @type {{ form: string | null, names: Set<string>, init: Node, decl: Node, call: Node }[]} */
+  const forms = [];
+  for (const stmt of fn.body.body) {
+    if (stmt.type !== 'VariableDeclaration') continue;
+    for (const d of stmt.declarations) {
+      const init = unwrap(d.init);
+      if (!init) continue;
+      const hook = init.type === 'CallExpression' ? hookName(init) : null;
+      if (hook === 'useState') {
+        const [x, set] = d.id?.type === 'ArrayPattern' ? d.id.elements : [];
+        if (x?.type === 'Identifier' && set?.type === 'Identifier' && init.arguments[0]) states.push({ state: x.name, setter: set.name, init: init.arguments[0], decl: d });
+        continue;
+      }
+      if (hook === 'useForm') {
+        const opts = unwrap(init.arguments[0]);
+        const props = opts?.type === 'ObjectExpression' ? opts.properties : [];
+        const get = (/** @type {string} */ k) => props.find((/** @type {Node} */ q) => q.type === 'Property' && keyName(q.key, q.computed) === k);
+        // `values` keeps the form on its source by itself
+        if (get('defaultValues') && !get('values')) forms.push({ form: d.id?.type === 'Identifier' ? d.id.name : null, names: new Set(bound(d.id)), init: get('defaultValues').value, decl: d, call: init });
+        continue;
+      }
+      if (hook === 'useMemo') {
+        const r = reads(init);
+        if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from });
+        continue;
+      }
+      if (hook) {
+        if (STABLE.test(hook)) continue;
+        const text = `\`${hook}()\``;
+        // a pair whose second name is a setter is state of its own (`const [x, setX] = useAtom(a)`)
+        if (d.id?.type === 'ArrayPattern' && d.id.elements[1]?.type === 'Identifier' && /^set[A-Z]/.test(d.id.elements[1].name)) continue;
+        for (const b of bound(d.id, true)) sources.set(b, { roots: new Set([b]), from: text });
+        continue;
+      }
+      // a plain value worked out from a source carries it on: `const user = data?.user`
+      if (isFunction(init)) continue;
+      // `const { reset } = form`: the form's own calls under their short names
+      const ofForm = init.type === 'Identifier' && forms.find(f => f.form === init.name);
+      if (ofForm) { for (const b of bound(d.id)) ofForm.names.add(b); continue; }
+      const r = reads(init);
+      if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from });
+    }
+  }
+  if (!states.length && !forms.length) return;
+
+  /** @param {Node} expr @param {Set<string>} roots */
+  const readsRoot = (expr, roots) => [...reads(expr).values()].some(s => [...s.roots].some(r => roots.has(r)));
+
+  // every effect, and every call anywhere in the component
+  /** @type {{ cb: Node, deps: Node | null }[]} */
+  const effects = [];
+  /** @type {{ node: Node, parents: Node[] }[]} */
+  const calls = [];
+  /** @type {Map<string, number>} */
+  const mentions = new Map();
+  walk(fn.body, (n, parents) => {
+    if (n.type === 'Identifier') mentions.set(n.name, (mentions.get(n.name) ?? 0) + 1);
+    if (n.type !== 'CallExpression') return;
+    calls.push({ node: n, parents: [...parents] });
+    if (EFFECTS.has(hookName(n) ?? '') && n.arguments[0] && isFunction(unwrap(n.arguments[0]))) effects.push({ cb: unwrap(n.arguments[0]), deps: n.arguments[1] ? unwrap(n.arguments[1]) : null });
+  });
+
+  /**
+   * Whether something puts the source into the copy again: a write that reads the source, a write under a test that
+   * reads it (`if (prev !== value) { … }`), or a write in an effect that re-runs on it.
+   * @param {(call: Node) => boolean} isWrite @param {Set<string>} roots
+   */
+  const resets = (isWrite, roots) => calls.some(({ node, parents }) => {
+    if (!isWrite(node)) return false;
+    if (node.arguments.some((/** @type {Node} */ a) => readsRoot(a, roots))) return true;
+    if (parents.some(q => (q.type === 'IfStatement' || q.type === 'ConditionalExpression') && readsRoot(q.test, roots))) return true;
+    const eff = effects.find(e => parents.includes(e.cb));
+    // an effect with no dependency list runs after every render; one that lists or reads the source re-runs on it
+    return !!eff && (!eff.deps || eff.deps.type !== 'ArrayExpression' || readsRoot(eff.deps, roots) || readsRoot(eff.cb, roots));
+  });
+
+  const report = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
+    const [src, info] = [...r.entries()][0];
+    const isProp = info.from.startsWith('the prop') && (src.includes('.') || info.from.includes(`\`${src}\``));
+    const shown = isProp ? info.from : `\`${src}\` (from ${info.from})`;
+    out.push(finding({
+      rule: 'sm/copied-once', file, lines: parsed.lines, node, machine: null, scope: name, detail,
+      message: `\`${name}()\` copies ${shown} into ${what} once, when it mounts, and nothing puts it in again: when ${isProp ? info.from : `\`${src}\``} changes or finishes loading, ${what} keeps the first value and the page shows the old one, unless its parent remounts it with a \`key\`.`,
+      fix: `${fixReset}, or give \`<${name}>\` a \`key\` that changes with it, or work the value out while rendering instead of copying it.`,
+    }));
+  };
+
+  for (const s of states) {
+    const r = reads(s.init);
+    if (!r.size) continue;
+    // editable: the setter is used somewhere besides its own declaration
+    if ((mentions.get(s.setter) ?? 0) < 2) continue;
+    const roots = union(r);
+    const isWrite = (/** @type {Node} */ c) => unwrap(c.callee)?.type === 'Identifier' && unwrap(c.callee).name === s.setter;
+    if (resets(isWrite, roots)) continue;
+    report(s.decl, s.state, r, `\`${s.state}\``, `Reset it in an effect on the source (\`useEffect(() => ${s.setter}(…), [${[...r.keys()][0]}])\`)`);
+  }
+  for (const f of forms) {
+    const r = reads(f.init);
+    if (!r.size) continue;
+    const roots = union(r);
+    const isWrite = (/** @type {Node} */ c) => {
+      const callee = unwrap(c.callee);
+      if (callee?.type === 'Identifier') return FORM_WRITES.has(callee.name) && f.names.has(callee.name);
+      if (callee?.type !== 'MemberExpression' || callee.property?.type !== 'Identifier' || !FORM_WRITES.has(callee.property.name)) return false;
+      const obj = unwrap(callee.object);
+      return obj?.type === 'Identifier' && (obj.name === f.form || f.names.has(obj.name));
+    };
+    if (resets(isWrite, roots)) continue;
+    report(f.decl, `form:${f.form ?? 'useForm'}`, r, `the form's default values`, `Reset the form in an effect on the source (\`useEffect(() => ${f.form ? `${f.form}.` : ''}reset(…), [${[...r.keys()][0]}])\`), or pass \`values\` instead of \`defaultValues\``);
+  }
+}
+
+/** `useState`, `React.useState`, `trpc.viewer.me.useQuery`: the last name of a call when it is a hook's. @param {Node} call */
+function hookName(call) {
+  const c = unwrap(call.callee);
+  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed && c.property?.type === 'Identifier' ? c.property.name : null;
+  return name && /^use[A-Z]/.test(name) ? name : null;
+}
+
+/** The names a declaration's left side binds. `data` skips what a query hook returns beside its data. @param {Node | null | undefined} id @param {boolean} [data] @returns {string[]} */
+function bound(id, data = false) {
+  if (!id) return [];
+  if (id.type === 'Identifier') return [id.name];
+  if (id.type === 'AssignmentPattern') return bound(id.left, data);
+  if (id.type === 'RestElement') return bound(id.argument, data);
+  if (id.type === 'ArrayPattern') return id.elements.flatMap((/** @type {Node} */ e) => bound(e, data));
+  if (id.type === 'ObjectPattern') {
+    return id.properties.flatMap((/** @type {Node} */ q) => {
+      if (q.type !== 'Property') return bound(q, data);
+      const key = keyName(q.key, q.computed) ?? '';
+      // a hook's flags and functions are not values to copy (`isLoading`, `refetch`, `mutate`)
+      if (data && /^(is[A-Z]|has[A-Z]|set[A-Z]|on[A-Z]|handle[A-Z]|refetch|mutate|mutateAsync|fetch[A-Z]?|status$|error$|loading$|t$)/.test(key)) return [];
+      return bound(q.value, data);
+    });
+  }
   return [];
+}
+
+/** @param {Map<string, Source>} r */
+function union(r) {
+  return new Set([...r.values()].flatMap(s => [...s.roots]));
 }
