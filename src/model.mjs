@@ -144,8 +144,9 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
     for (const e of answers) {
       const a = `Land_${f}_${e}`;
       // In the flag form one wait is met in several combinations (`seeking`, `readySeeking`): another flag moving
-      // meanwhile does not end it. The answer is at home in any state that runs its flight.
-      const home = c.flags.length && !c.field ? `(st.${f} = p[4] \\/ (IsFlight_${f}(st.${f}) /\\ FlightAt_${f}(st.${f}) = p[2]))` : `st.${f} = p[4]`;
+      // meanwhile does not end it. The answer is at home in every state that takes it: the states where the flags it
+      // writes are as they were when its wait began (18.5).
+      const home = c.flags.length && !c.field ? `Handles_${f}(st.${f}, ${q(e)})` : `st.${f} = p[4]`;
       const taken = move(m.id, e, `IF ${home} THEN "landed" ELSE "stale"`, 'p[2]', '(air \\ {p})');
       // the code checks the phase: an answer whose state was left goes where ifLeft says, and moves nothing
       const handed = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> "orphaned", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);

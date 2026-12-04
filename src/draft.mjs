@@ -119,7 +119,8 @@ function nameEdges(edges) {
 /**
  * The late edges of a table, said: one `lands-late` line per write, and the waits (a home state, the function that waits
  * there, the events that land). An edge is late when it was drafted from its function's home, not from a test.
- * @param {{ from: string, event: string, to: string, late?: { by: string, line: number, answer: boolean } }[]} edges named edges
+ * @param {{ from: string, event: string, to: string, late?: { by: string, line: number, answer: boolean, waits?: boolean } }[]} edges named edges;
+ *   `waits: false`: the function was not in `from` when it began to wait (a flag step is drafted from more states than that)
  * @param {(state: string) => string} [say] how a state is named in a sentence
  */
 function lateOf(edges, say = (s) => `\`${s}\``) {
@@ -135,6 +136,7 @@ function lateOf(edges, say = (s) => `\`${s}\``) {
     const w = byWrite.get(k) ?? { event: e.event, to: e.to, by: e.late.by, line: e.late.line, from: [] };
     if (!w.from.includes(e.from)) w.from.push(e.from);
     byWrite.set(k, w);
+    if (e.late.waits === false) continue;
     const wk = `${e.from}\0${e.late.by}`;
     const wait = waits.get(wk) ?? { state: e.from, by: e.late.by, events: [], kind: e.late.answer ? 'answer' : 'timer' };
     if (e.late.answer) wait.kind = 'answer';
@@ -291,7 +293,11 @@ export function flagSteps(file, parsed, owner, flags) {
   const known = (/** @type {Step} */ g) => flags.filter(f => heldBy(g, f));
   const late = (/** @type {Step} */ g) => flags.some(f => !g.before?.has(f) && heldBy(g, f));
   const fits = (/** @type {Step} */ g, /** @type {Record<string, boolean>} */ c) => known(g).every(f => /** @type {Set<string>} */ (heldBy(g, f)).has(String(c[f])));
-  return { steps: [...groups.values()], known, late, fits };
+  // what the step itself tested just before it wrote (not what it remembers from before its wait)
+  const tested = (/** @type {Step} */ g, /** @type {Record<string, boolean>} */ c) => flags.every(f => !g.before?.has(f) || /** @type {Set<string>} */ (g.before.get(f)).has(String(c[f])));
+  // where the function was when it began to wait: every flag as it was known then, also the ones the step does not write
+  const began = (/** @type {Step} */ g, /** @type {Record<string, boolean>} */ c) => flags.every(f => { const s = g.before?.get(f) ?? g.before?.get(HOME + f); return !s || s.has(String(c[f])); });
+  return { steps: [...groups.values()], known, late, fits, tested, began };
 }
 
 /**
@@ -303,7 +309,7 @@ export function flagSteps(file, parsed, owner, flags) {
  * @param {string} file @param {any} parsed @param {Owner} owner @param {string[]} flags @param {Map<string, Node | null>} inits
  */
 function flagTable(file, parsed, owner, flags, inits) {
-  const { steps, known, late, fits } = flagSteps(file, parsed, owner, flags);
+  const { steps, known, late, fits, began } = flagSteps(file, parsed, owner, flags);
   const groups = new Map(steps.map((g, i) => [`g${i}`, g]));
   /** @type {Open[]} */
   const open = [];
@@ -317,7 +323,7 @@ function flagTable(file, parsed, owner, flags, inits) {
   }
   /** @type {Map<string, Record<string, boolean>>} */
   const states = new Map([[nameOf(start), start]]);
-  /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string, sets: string, late?: { by: string, line: number, answer: boolean } }[]} */
+  /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string, sets: string, late?: { by: string, line: number, answer: boolean, waits?: boolean } }[]} */
   const edges = [];
   const queue = [nameOf(start)];
   // what a group means: the values it sets; its suffix, when two groups share a name, the state those values make alone
@@ -338,7 +344,7 @@ function flagTable(file, parsed, owner, flags, inits) {
         if (states.size >= MAX_STATES) { capped = true; continue; }
         states.set(n, next); queue.push(n);
       }
-      edges.push({ from: s, event: g.event, to: n, meaning: meaning(g), suffix: suffix(g), sets: sets(g), ...(late(g) ? { late: { by: g.by, line: g.line, answer: !!waiterOf(g.chain) } } : {}) });
+      edges.push({ from: s, event: g.event, to: n, meaning: meaning(g), suffix: suffix(g), sets: sets(g), ...(late(g) ? { late: { by: g.by, line: g.line, answer: !!waiterOf(g.chain), waits: began(g, c) } } : {}) });
     }
   }
   const blind = [...groups.values()].filter(g => !known(g).length);

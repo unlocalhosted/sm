@@ -208,7 +208,7 @@ export async function factsOf(root, c, code) {
   }
   if (!c.flags.length || c.states.some(s => !s.is || Object.values(s.is).some(v => typeof v !== 'boolean'))) return base;
   const { flagSteps } = await import('./draft.mjs');
-  const { steps, late, fits } = flagSteps(code, parsed, owner, c.flags);
+  const { steps, late, fits, tested } = flagSteps(code, parsed, owner, c.flags);
   /** @type {Set<string>} */ const landing = new Set(); /** @type {Set<string>} */ const prompt = new Set();
   const same = (/** @type {any} */ a, /** @type {any} */ b) => c.flags.every(f => a[f] === b[f]);
   for (const g of steps) {
@@ -220,7 +220,8 @@ export async function factsOf(root, c, code) {
       const next = { ...is, ...Object.fromEntries(g.set) };
       const t = c.states.find(x => same(x.is, next));
       if (!t || t === h) continue;
-      const made = (/** @type {Canonical['states'][number]} */ s) => c.states.find(x => same(x.is, { .../** @type {any} */ (s.is), ...Object.fromEntries(g.set) }))?.name ?? null;
+      // a state the step's own test rules out is left as it is (`if (!this.closed) this.disposing = false`)
+      const made = (/** @type {Canonical['states'][number]} */ s) => !tested(g, /** @type {any} */ (s.is)) ? null : c.states.find(x => same(x.is, { .../** @type {any} */ (s.is), ...Object.fromEntries(g.set) }))?.name ?? null;
       // the events between the two states; when several steps join them, the ones named after this step's function
       const joins = h.on.filter(o => o.to === t.name);
       const named = joins.filter(o => o.event.startsWith(g.event));

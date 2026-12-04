@@ -2682,7 +2682,10 @@ await) writes whatever the state is.
 in its function, or in a `.then`/`.catch`/`.finally` callback) gets `"flight": "<function>"`, and the table gets
 `"flights": { "<function>": { "ifLeft": "drop" } }`. `drop` is the expectation that an answer whose state was left does
 nothing; `prove` says whether the code keeps to it. A second state the same function waits in is `<function>2` in a
-phase table (its second await); in a flag table it is the same flight, met in each combination the wait can begin in.
+phase table (its second await); in a flag table it is the same flight, met in each combination the wait can begin in:
+the combinations that fit every flag as the function knew it when it began to wait, not only the flags the step
+writes (a step is drafted from more states than that, 18.5). Where two functions wait in one state, the first by name
+stands for both: a state has one flight.
 A timer's, a frame's or a listener's callback is a wait of kind `timer` and gets no flight: the code holds a handle it
 can clear, and `sm/timer-overlap` (21) reads that.
 
@@ -2690,21 +2693,30 @@ can clear, and `sm/timer-overlap` (21) reads that.
 hand-written sidecar without a token too). In-file machines and sidecars with a token get the model of 16.4 unchanged.
 
 - `pushes`: every event the code is not known to send only as an answer can be sent at any moment, also out of a
-  state with a flight (a Cancel button drawn while loading). Before, only the events of states with no flight and the
-  `cancel` events could.
+  state with a flight (a Cancel button drawn while loading). An event sent only as an answer is sent out of a state
+  with no flight (its wait is not in the table) and only lands out of a state with one: a `.catch` and the write after
+  the await are two ends of one answer, never both.
+- A write is the events to its target that carry its method's name, when any do (a generated table names each event
+  after the function that writes it): `_download()` writing `'idle'` is `download`, not every event that ends in
+  `idle`.
 - `unguarded`: an answer event whose write runs with nothing that says its wait is still wanted. Field form: the
   write is `sm/source-unknown` with a home (13.4), it is an answer's step, and no test between the wait and the write
   asks whether this run is the current one (a run number, a ref's `.current`, an abort or cancel flag: the test
   `sm/late-answer` uses, spec 21). Flag form: the same for a flag step (18.5) whose own flags are known only by their
   home; a step is the events between the states it joins.
 - `forced`: what such a write makes of each state it can land in: the state it names (field form), or the
-  combination its flags make of the one that holds (flag form).
+  combination its flags make of the one that holds (flag form). A state the step's own test rules out (`if
+  (!this.closed) this.disposing = false`) is left as it is.
 
 **The model.** An unguarded answer that lands in a state other than its home, and that the state does not take by the
 table, moves the machine to what its write makes of that state; `last.kind` is `"stale"`, so `noLateMove` breaks and
 the story's last line is "the late `<flight>` answer `<event>` lands in `<state>`, which it does not belong to, and
-moves it to `<state>`". A write that leaves the state as it is, is no move. In the flag form an answer is at home in
-every state that runs its flight: another flag moving meanwhile does not end the wait.
+moves it to `<state>`". A write that leaves the state as it is, is no move. Any other answer lands at home only: with
+no token in the table the model cannot tell one run from the next, so an answer the code guards (a request id checked
+after the await) is taken to be dropped once its state was left. In the flag form an answer is at home in every state
+that takes its event, the states where the flags it writes are as they were when its wait began: another flag moving
+meanwhile does not end the wait. A wait in the first state has its answer out from the start (the code can ask
+before any move).
 
 **The finding.** `sm check` reports a broken `noLateMove` as `sm/stale-answer` (15). For a machine with `unguardedAt`
 the finding's file and line are the code's write, the line a person can fix; its key stays
