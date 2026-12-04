@@ -24,6 +24,17 @@ list.forEach((c, i) => {
   if (kind === 'shape') console.log(`    shape: ${c.rule} in ${c.fn}: ${c.construct}`);
   const diff = git('show', '--format=', '-U2', '--no-color', c.sha, '--', ...files).split('\n')
     .filter(l => !/^(index |diff --git|--- a|new file|deleted file)/.test(l) && !/^[+-]\s*(import |\/\/|\*|\/\*)/.test(l) && l.trim() !== '+' && l.trim() !== '-');
+  // for a shape, the hunks that hold the construct first
+  if (kind === 'shape') {
+    const needle = c.construct.replace(/^[a-z.]+:/, '').slice(0, 18);
+    const hunks = []; let cur = [];
+    for (const l of diff) { if (l.startsWith('@@') && cur.length) { hunks.push(cur); cur = []; } cur.push(l); }
+    hunks.push(cur);
+    const head = hunks.filter(h => h.some(l => l.startsWith('+++')));
+    const hit = hunks.filter(h => h.some(l => l.includes(needle)));
+    const rest = hunks.filter(h => !hit.includes(h) && !head.includes(h));
+    diff.splice(0, diff.length, ...hit.flat(), ...rest.flat());
+  }
   console.log(diff.slice(0, maxLines).map(l => l.length > 150 ? l.slice(0, 150) + '…' : l).join('\n'));
   if (diff.length > maxLines) console.log(`    … ${diff.length - maxLines} more lines`);
 });

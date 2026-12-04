@@ -57,6 +57,7 @@ const results = [];
 for (const label of labels) {
   if (label.is !== 'state-bug') continue;
   const base = { sha: label.sha, file: label.file, fn: label.fn, class: label.class, where: label.where, sample: label.sample };
+  if (!label.file) { results.push({ ...base, checked: false, why: 'not pinned to a file' }); continue; }
   const beforeText = show(`${label.sha}^`, label.file), afterText = show(label.sha, label.file);
   if (beforeText == null || afterText == null) { results.push({ ...base, checked: false, why: 'file missing at sha^ or sha' }); continue; }
   const before = check(label.file, beforeText), after = check(label.file, afterText);
