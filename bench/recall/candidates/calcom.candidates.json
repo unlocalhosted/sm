@@ -1,0 +1,2886 @@
+{
+ "repo": "calcom",
+ "head": "ae027bb70e694e2d2c44569f398d6cbcee0389b1",
+ "since": "2022-01-01",
+ "paths": [
+  "apps/web",
+  "packages/features",
+  "packages/ui",
+  "packages/app-store"
+ ],
+ "words": {
+  "pattern": "race|stale|stuck|spinner|twice|double.?(click|submit)|loading forever|cancel|rollback|optimistic",
+  "matched": 386,
+  "sampled": 100,
+  "seed": 1,
+  "commits": [
+   {
+    "sha": "22663014697b33a5b34bff240bd929d325aaf13b",
+    "date": "2025-08-22",
+    "subject": "feat: implement system filter segments for data tables (#22939)",
+    "files": [
+     "apps/web/app/(use-page-wrapper)/(main-nav)/bookings/[status]/page.tsx",
+     "apps/web/modules/bookings/views/bookings-listing-view.tsx",
+     "apps/web/modules/insights/insights-view.tsx",
+     "apps/web/playwright/filter-helpers.ts",
+     "apps/web/playwright/insights.e2e.ts",
+     "apps/web/playwright/system-segments.e2e.ts",
+     "packages/features/data-table/DataTableProvider.tsx",
+     "packages/features/data-table/components/segment/DeleteSegmentDialog.tsx",
+     "packages/features/data-table/components/segment/DuplicateSegmentDialog.tsx",
+     "packages/features/data-table/components/segment/FilterSegmentSelect.tsx",
+     "packages/features/data-table/components/segment/RenameSegmentDialog.tsx",
+     "packages/features/data-table/components/segment/SaveFilterSegmentButton.tsx",
+     "packages/features/data-table/hooks/useSegments.ts",
+     "packages/features/data-table/hooks/useSegmentsNoop.ts",
+     "packages/features/data-table/lib/parsers.ts",
+     "packages/features/data-table/lib/types.ts"
+    ]
+   },
+   {
+    "sha": "fd476bf7f7c494cebb7d178b47d05a8981134afe",
+    "date": "2026-01-27",
+    "subject": "fix: cancel download fetch when progress toast is closed (#27152)",
+    "files": [
+     "apps/web/app/providers.tsx",
+     "apps/web/lib/components/CsvDownloadButton.tsx",
+     "apps/web/modules/bookings/components/BookingsCsvDownload.tsx",
+     "apps/web/modules/insights/components/filters/Download/Download.tsx",
+     "apps/web/modules/insights/components/filters/Download/RoutingFormResponsesDownload.tsx",
+     "apps/web/playwright/insights.e2e.ts"
+    ]
+   },
+   {
+    "sha": "39199e515ef1cba67658a1e3968f0c1214966494",
+    "date": "2022-07-13",
+    "subject": "Workflows (#3236)",
+    "files": [
+     "apps/web/components/Shell.tsx",
+     "apps/web/components/booking/pages/BookingPage.tsx",
+     "apps/web/components/ui/form/MultiSelectCheckboxes.tsx",
+     "apps/web/ee/components/workflows/AddActionDialog.tsx",
+     "apps/web/ee/components/workflows/NewWorkflowButton.tsx",
+     "apps/web/ee/components/workflows/WorkflowDetailsPage.tsx",
+     "apps/web/ee/components/workflows/WorkflowListPage.tsx",
+     "apps/web/ee/components/workflows/WorkflowStepContainer.tsx",
+     "apps/web/ee/lib/workflows/constants.ts",
+     "apps/web/ee/lib/workflows/getOptions.ts",
+     "apps/web/ee/lib/workflows/reminders/emailReminderManager.ts",
+     "apps/web/ee/lib/workflows/reminders/reminderScheduler.ts",
+     "apps/web/ee/lib/workflows/reminders/smsProviders/twilioProvider.ts",
+     "apps/web/ee/lib/workflows/reminders/smsReminderManager.ts",
+     "apps/web/ee/lib/workflows/reminders/templates/emailReminderTemplate.ts",
+     "apps/web/ee/lib/workflows/reminders/templates/smsReminderTemplate.ts",
+     "apps/web/ee/pages/api/cron/workflows/scheduleEmailReminders.ts",
+     "apps/web/ee/pages/api/cron/workflows/scheduleSMSReminders.ts",
+     "apps/web/ee/pages/workflows/[workflow].tsx",
+     "apps/web/ee/pages/workflows/index.tsx",
+     "apps/web/lib/types/booking.ts",
+     "apps/web/pages/api/book/confirm.ts",
+     "apps/web/pages/api/book/event.ts",
+     "apps/web/pages/api/cancel.ts",
+     "apps/web/pages/team/[slug]/book.tsx",
+     "apps/web/pages/workflows/[workflow].tsx",
+     "apps/web/pages/workflows/index.tsx",
+     "apps/web/server/routers/viewer.tsx",
+     "apps/web/server/routers/viewer/workflows.tsx",
+     "packages/ui/form/fields.tsx"
+    ]
+   },
+   {
+    "sha": "ded1fce6fae99668d9653bc4291f8200f3b9806f",
+    "date": "2022-09-12",
+    "subject": "V2 settings - developer view (#4085)",
+    "files": [
+     "apps/web/components/webhook/WebhookDialogForm.tsx",
+     "apps/web/components/webhook/WebhookListContainer.tsx",
+     "apps/web/components/webhook/WebhookListItem.tsx",
+     "apps/web/components/webhook/WebhookTestDisclosure.tsx",
+     "apps/web/lib/webhooks/integrationTemplate.tsx",
+     "apps/web/lib/webhooks/sendPayload.tsx",
+     "apps/web/middleware.ts",
+     "apps/web/pages/api/book/event.ts",
+     "apps/web/pages/v2/settings/developer/api-keys.tsx",
+     "apps/web/pages/v2/settings/developer/webhooks/[id]/index.tsx",
+     "apps/web/pages/v2/settings/developer/webhooks/index.tsx",
+     "apps/web/pages/v2/settings/developer/webhooks/new.tsx",
+     "packages/app-store/ee/routing_forms/trpc-router.ts",
+     "packages/features/ee/api-keys/components/v2/ApiKeyDialogForm.tsx",
+     "packages/features/ee/api-keys/components/v2/ApiKeyListItem.tsx",
+     "packages/features/webhooks/components/WebhookForm.tsx",
+     "packages/features/webhooks/components/WebhookListItem.tsx",
+     "packages/features/webhooks/components/WebhookListItemSkeleton.tsx",
+     "packages/features/webhooks/components/WebhookListSkeleton.tsx",
+     "packages/features/webhooks/components/WebhookTestDisclosure.tsx",
+     "packages/features/webhooks/components/index.ts",
+     "packages/features/webhooks/pages/webhook-edit-view.tsx",
+     "packages/features/webhooks/pages/webhook-new-view.tsx",
+     "packages/features/webhooks/pages/webhooks-view.tsx",
+     "packages/features/webhooks/utils/getWebhooks.tsx",
+     "packages/features/webhooks/utils/integrationTemplate.tsx",
+     "packages/ui/v2/core/Meta.tsx",
+     "packages/ui/v2/core/form/fields.tsx",
+     "packages/ui/v2/core/layouts/AdminLayout.tsx",
+     "packages/ui/v2/core/layouts/SettingsLayout.tsx",
+     "packages/ui/v2/core/skeleton/index.tsx",
+     "packages/ui/v2/modules/List.tsx"
+    ]
+   },
+   {
+    "sha": "9df4867fca26992d22cb0189cc485a8f910a700a",
+    "date": "2022-05-26",
+    "subject": "License server (#2379)",
+    "files": [
+     "apps/web/components/AppsShell.tsx",
+     "apps/web/components/BookingsShell.tsx",
+     "apps/web/components/EmptyScreen.tsx",
+     "apps/web/components/NavTabs.tsx",
+     "apps/web/components/SettingsShell.tsx",
+     "apps/web/components/Shell.tsx",
+     "apps/web/components/ui/ModalContainer.tsx",
+     "apps/web/ee/components/LicenseRequired.tsx",
+     "apps/web/ee/components/apiKeys/ApiKeyDialogForm.tsx",
+     "apps/web/ee/components/apiKeys/ApiKeyListContainer.tsx",
+     "apps/web/ee/components/saml/Configuration.tsx",
+     "apps/web/ee/components/stripe/PaymentPage.tsx",
+     "apps/web/ee/components/team/availability/TeamAvailabilityModal.tsx",
+     "apps/web/ee/components/web3/CryptoSection.tsx",
+     "apps/web/ee/pages/settings/teams/[id]/availability.tsx",
+     "apps/web/lib/ErrorBoundary.tsx",
+     "apps/web/lib/app-providers.tsx",
+     "apps/web/pages/_app.tsx",
+     "apps/web/pages/api/auth/[...nextauth].tsx",
+     "apps/web/pages/settings/billing.tsx",
+     "apps/web/pages/settings/profile.tsx",
+     "apps/web/pages/settings/security.tsx",
+     "apps/web/pages/settings/teams/index.tsx"
+    ]
+   },
+   {
+    "sha": "75b93cebdb22e727bc8241bf25cd19301d587425",
+    "date": "2025-12-09",
+    "subject": "fix: troubleshooter team events + improve race condition  (#25704)",
+    "files": [
+     "packages/features/troubleshooter/components/EventScheduleItem.tsx",
+     "packages/features/troubleshooter/components/EventTypeSelect.tsx",
+     "packages/features/troubleshooter/components/LargeCalendar.tsx",
+     "packages/features/troubleshooter/store.ts"
+    ]
+   },
+   {
+    "sha": "0eabe7f28bc43b0fb91808badaa0a9ea3728e4a2",
+    "date": "2024-09-23",
+    "subject": "refactor: v2 bookings (#16200)",
+    "files": [
+     "packages/features/bookings/lib/handleNewRecurringBooking.ts"
+    ]
+   },
+   {
+    "sha": "6287026638950f003b35700ffe0923b4a31d0f80",
+    "date": "2026-02-09",
+    "subject": "fix: prevent 500 error when deleting calendar events with empty uid (#27500)",
+    "files": [
+     "packages/features/calendars/lib/CalendarManager.ts"
+    ]
+   },
+   {
+    "sha": "e8a315ac4eb3a26d2eef379b55ae6178d4b70251",
+    "date": "2025-11-05",
+    "subject": "Remove cal.cache query parameter to prevent stale calendar data (#24939)",
+    "files": [
+     "packages/features/bookings/lib/bookingCreateBodySchema.ts",
+     "packages/features/bookings/lib/client/booking-event-form/booking-to-mutation-input-mapper.tsx",
+     "packages/features/bookings/lib/service/RegularBookingService.ts",
+     "packages/features/schedules/lib/use-schedule/useApiV2AvailableSlots.ts",
+     "packages/features/schedules/lib/use-schedule/useSchedule.ts"
+    ]
+   },
+   {
+    "sha": "076afdc00eda79c3499697ea71ed580d540b2e87",
+    "date": "2025-07-08",
+    "subject": "fix: Unable to cancel a team event if any event host is an attendee (#22233)",
+    "files": [
+     "packages/features/bookings/lib/handleCancelBooking.ts"
+    ]
+   },
+   {
+    "sha": "ac3699dcb42d95aebf8ae81c9b3fefcc94ea689d",
+    "date": "2026-01-08",
+    "subject": "fix: set attendeeSeatId in evt for seated booking reschedule emails (#26498)",
+    "files": [
+     "packages/features/bookings/lib/handleSeats/reschedule/attendee/attendeeRescheduleSeatedBooking.ts"
+    ]
+   },
+   {
+    "sha": "9fa73aca863b779747b84c4a0cc92cb532326d3e",
+    "date": "2024-11-22",
+    "subject": "fix: v2 booking confirmation emails not sent (#17764)",
+    "files": [
+     "packages/features/bookings/lib/handleConfirmation.ts",
+     "packages/features/bookings/lib/handleNewRecurringBooking.ts",
+     "packages/features/ee/round-robin/roundRobinManualReassignment.ts",
+     "packages/features/ee/round-robin/roundRobinReassignment.ts"
+    ]
+   },
+   {
+    "sha": "1a645f3110fdf95c5e7866636d2fe9821002ec58",
+    "date": "2024-03-12",
+    "subject": "fix: update to `cancel_event` dictionary key in an event related context (#14047)",
+    "files": [
+     "apps/web/components/booking/BookingListItem.tsx"
+    ]
+   },
+   {
+    "sha": "dff49ec28a227722c5d8681119174e1e04732144",
+    "date": "2022-11-29",
+    "subject": "Rename /success to /manage and fix link in calendar event (#5719)",
+    "files": [
+     "apps/web/components/booking/BookingListItem.tsx",
+     "apps/web/components/booking/pages/BookingPage.tsx",
+     "apps/web/components/dialog/RescheduleDialog.tsx",
+     "apps/web/lib/hooks/usePublicPage.ts",
+     "apps/web/next.config.js",
+     "apps/web/pages/404.tsx",
+     "apps/web/pages/booking/[uid].tsx",
+     "apps/web/pages/cancel/[uid].tsx",
+     "apps/web/pages/success.tsx",
+     "apps/web/playwright/booking-pages.e2e.ts",
+     "apps/web/playwright/dynamic-booking-pages.e2e.ts",
+     "apps/web/playwright/lib/testUtils.ts",
+     "apps/web/playwright/reschedule.e2e.ts",
+     "packages/features/ee/payments/components/Payment.tsx"
+    ]
+   },
+   {
+    "sha": "3e27735ccb5f297706f9781078ae903d898f16d8",
+    "date": "2023-01-16",
+    "subject": "Disable redirect for cancellation page (#6498)",
+    "files": [
+     "apps/web/pages/booking/[uid].tsx"
+    ]
+   },
+   {
+    "sha": "625a7ec180b41ab4b7288a85d636ab7a78a17fad",
+    "date": "2024-05-31",
+    "subject": "refactor: Introduce `crmManager` (#14272)",
+    "files": [
+     "packages/app-store/_components/AppCard.tsx",
+     "packages/app-store/_utils/getCrm.ts",
+     "packages/app-store/_utils/oauth/createOAuthAppCredential.ts",
+     "packages/app-store/_utils/useAddAppMutation.ts",
+     "packages/app-store/_utils/useIsAppEnabled.ts",
+     "packages/app-store/apps.browser.generated.tsx",
+     "packages/app-store/apps.keys-schemas.generated.ts",
+     "packages/app-store/apps.schemas.generated.ts",
+     "packages/app-store/closecom/api/_getAdd.ts",
+     "packages/app-store/closecom/api/_postAdd.ts",
+     "packages/app-store/closecom/components/EventTypeAppCardInterface.tsx",
+     "packages/app-store/closecom/lib/CalendarService.ts",
+     "packages/app-store/closecom/lib/CrmService.ts",
+     "packages/app-store/closecom/lib/index.ts",
+     "packages/app-store/closecom/pages/setup/index.tsx",
+     "packages/app-store/closecom/zod.ts",
+     "packages/app-store/hubspot/_metadata.ts",
+     "packages/app-store/hubspot/api/callback.ts",
+     "packages/app-store/hubspot/components/EventTypeAppCardInterface.tsx",
+     "packages/app-store/hubspot/lib/CalendarService.ts",
+     "packages/app-store/hubspot/lib/CrmService.ts",
+     "packages/app-store/hubspot/lib/index.ts",
+     "packages/app-store/hubspot/zod.ts",
+     "packages/app-store/pipedrive-crm/api/add.ts",
+     "packages/app-store/pipedrive-crm/components/EventTypeAppCardInterface.tsx",
+     "packages/app-store/pipedrive-crm/lib/CalendarService.ts",
+     "packages/app-store/pipedrive-crm/lib/CrmService.ts",
+     "packages/app-store/pipedrive-crm/lib/index.ts",
+     "packages/app-store/pipedrive-crm/zod.ts",
+     "packages/app-store/salesforce/api/callback.ts",
+     "packages/app-store/salesforce/components/EventTypeAppCardInterface.tsx",
+     "packages/app-store/salesforce/lib/CalendarService.ts",
+     "packages/app-store/salesforce/lib/CrmService.ts",
+     "packages/app-store/salesforce/lib/index.ts",
+     "packages/app-store/salesforce/zod.ts",
+     "packages/app-store/zoho-bigin/api/callback.ts",
+     "packages/app-store/zoho-bigin/components/EventTypeAppCardInterface.tsx",
+     "packages/app-store/zoho-bigin/lib/CalendarService.ts",
+     "packages/app-store/zoho-bigin/lib/CrmService.ts",
+     "packages/app-store/zoho-bigin/lib/index.ts",
+     "packages/app-store/zoho-bigin/zod.ts",
+     "packages/app-store/zohocrm/api/callback.ts",
+     "packages/app-store/zohocrm/components/EventTypeAppCardInterface.tsx",
+     "packages/app-store/zohocrm/lib/CalendarService.ts",
+     "packages/app-store/zohocrm/lib/CrmService.ts",
+     "packages/app-store/zohocrm/lib/index.ts",
+     "packages/app-store/zohocrm/zod.ts",
+     "packages/features/bookings/Booker/components/hooks/useBookings.ts",
+     "packages/features/bookings/Booker/utils/event.ts",
+     "packages/features/bookings/lib/book-event-form/booking-to-mutation-input-mapper.tsx",
+     "packages/features/bookings/lib/getAllCredentialsForUsersOnEvent/getAllCredentials.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleNewBooking.ts",
+     "packages/features/schedules/lib/use-schedule/useSchedule.ts"
+    ]
+   },
+   {
+    "sha": "6e834aa8ebcce3c23a27a77e0c8a5601e6cb34c2",
+    "date": "2022-10-12",
+    "subject": "Delete Dialog once closed, makes the entire app unresponsive. (#4906)",
+    "files": [
+     "apps/web/pages/v2/event-types/index.tsx"
+    ]
+   },
+   {
+    "sha": "9fe912c39255983f1949b9c9d4645c8505e7ab48",
+    "date": "2023-04-02",
+    "subject": "feat: soft delete rescheduled booking (#7970)",
+    "files": [
+     "apps/web/playwright/booking-seats.e2e.ts",
+     "apps/web/playwright/reschedule.e2e.ts",
+     "packages/features/bookings/lib/handleNewBooking.ts"
+    ]
+   },
+   {
+    "sha": "82a47801458810d1fc6aa9ca56648dea7697ddcb",
+    "date": "2026-02-09",
+    "subject": "feat: show routing trace dialog on assignment reason badge click (#27629)",
+    "files": [
+     "apps/web/components/booking/BookingListItem.tsx",
+     "apps/web/components/booking/actions/BookingActionsDropdown.tsx",
+     "apps/web/modules/bookings/views/bookings-single-view.tsx"
+    ]
+   },
+   {
+    "sha": "ecc5e66fd4ae7034bb9eaf2fd9f99debb25ddd61",
+    "date": "2026-03-25",
+    "subject": "fix(e2e): replace false-passing assertions and hard-coded waits in test suite (#28486)",
+    "files": [
+     "apps/web/playwright/booking-phone-autofill.e2e.ts",
+     "apps/web/playwright/event-types.e2e.ts",
+     "apps/web/playwright/eventType/limit-tab.e2e.ts",
+     "apps/web/playwright/login.api.e2e.ts",
+     "apps/web/playwright/out-of-office.e2e.ts",
+     "apps/web/playwright/payment-apps.e2e.ts",
+     "apps/web/playwright/signup.e2e.ts"
+    ]
+   },
+   {
+    "sha": "dccaf5fb677e4840c4cdb7077d3d0d51f8d61acf",
+    "date": "2024-01-08",
+    "subject": "align username update, cancel and check icon (#13085)",
+    "files": [
+     "apps/web/components/ui/UsernameAvailability/UsernameTextfield.tsx"
+    ]
+   },
+   {
+    "sha": "7ff54b4a276864b0ea86729cdf6e72ef59cfc6ca",
+    "date": "2026-01-23",
+    "subject": "feat: add graceful error handling for audit log enrichment (#27142)",
+    "files": [
+     "packages/features/booking-audit/client/components/BookingHistory.tsx",
+     "packages/features/booking-audit/lib/service/BookingAuditViewerService.ts"
+    ]
+   },
+   {
+    "sha": "41041226b472863b4f0a4502268101ffc14e8bb8",
+    "date": "2025-03-22",
+    "subject": "wait in advance and avoid race condition (#20311)",
+    "files": [
+     "apps/web/playwright/bookings-list.e2e.ts"
+    ]
+   },
+   {
+    "sha": "e781a78eea305e474048841d5a2548f0500f48a8",
+    "date": "2025-06-10",
+    "subject": "fix: Prevent Timing Attacks by Removing await in Password Reset Flow (#21747)",
+    "files": [
+     "apps/web/app/api/auth/forgot-password/route.ts"
+    ]
+   },
+   {
+    "sha": "d1a877e70db9b6d734b1c4b147f81756ac80d64e",
+    "date": "2023-01-31",
+    "subject": "Add additional guests (#6419)",
+    "files": [
+     "apps/web/components/booking/pages/BookingPage.tsx",
+     "packages/ui/components/form/inputs/Input.tsx",
+     "packages/ui/form/AddressInput.tsx"
+    ]
+   },
+   {
+    "sha": "a06c564517eefc2e7a75588d9cb5e32193869697",
+    "date": "2022-08-22",
+    "subject": "cancel booking new design added (#3660)",
+    "files": [
+     "apps/web/pages/cancel/[uid].tsx"
+    ]
+   },
+   {
+    "sha": "42a690305759733dad4e24583817ebe4c2b627fa",
+    "date": "2025-05-02",
+    "subject": "fix: wrong info on cancelled email (#21085)",
+    "files": [
+     "packages/features/bookings/lib/handleCancelBooking.ts"
+    ]
+   },
+   {
+    "sha": "f6f36750ecdfd2c77d586c6b95fb2c0890420a7a",
+    "date": "2025-09-02",
+    "subject": "chore: CSRF protect cancel functionality (#23439)",
+    "files": [
+     "apps/web/app/api/cancel/route.ts",
+     "apps/web/app/api/csrf/route.ts",
+     "apps/web/components/booking/CancelBooking.tsx",
+     "apps/web/playwright/booking-pages.e2e.ts"
+    ]
+   },
+   {
+    "sha": "d3e9adf3825d647f47be78ca19660e87acaa130c",
+    "date": "2022-11-29",
+    "subject": "allow cancelling and rescheduling for not confirmed bookings (#5770)",
+    "files": [
+     "apps/web/pages/success.tsx"
+    ]
+   },
+   {
+    "sha": "d78ed21a9f98910dbba38ef35c699e6692bace0e",
+    "date": "2025-07-30",
+    "subject": "feat: add race condition test with dynamic date selection (#22533)",
+    "files": [
+     "apps/web/playwright/booking-race-condition.e2e.ts"
+    ]
+   },
+   {
+    "sha": "562309d24b5ff4a5467fc08ee7e79c948dc27faa",
+    "date": "2024-09-17",
+    "subject": "fix: add optimistic UI for deleting member on org user table (#16662)",
+    "files": [
+     "packages/features/users/components/UserTable/DeleteMemberModal.tsx"
+    ]
+   },
+   {
+    "sha": "1a45cb35c119eece98c635d1fe3b16188fe782ec",
+    "date": "2022-12-21",
+    "subject": "remove cancel button for unconfirmed past bookings (#6142)",
+    "files": [
+     "apps/web/components/booking/BookingListItem.tsx"
+    ]
+   },
+   {
+    "sha": "96810b5ba12a11ceb6ebb695dc1fd07e461a96dd",
+    "date": "2023-10-24",
+    "subject": "test: Create E2E tests for bookings with custom/required Long Text + other questions (teste2e-longTextQuestion) (#11559)",
+    "files": [
+     "apps/web/playwright/booking/longTextQuestion.e2e.ts",
+     "apps/web/playwright/booking/phoneQuestion.e2e.ts"
+    ]
+   },
+   {
+    "sha": "e044f963f8b7a988ca547d3befe3869f655a20b2",
+    "date": "2022-10-21",
+    "subject": "[CAL-216] Confirming a booking shows old toast. Also removes old notification component. (#5146)",
+    "files": [
+     "apps/web/components/App.tsx",
+     "apps/web/components/availability/NewScheduleButton.tsx",
+     "apps/web/components/booking/BookingListItem.tsx",
+     "apps/web/components/dialog/RescheduleDialog.tsx",
+     "apps/web/components/eventtype/CreateEventType.tsx",
+     "apps/web/components/getting-started/components/CalendarSwitch.tsx",
+     "apps/web/components/integrations/CalendarListContainer.tsx",
+     "apps/web/components/integrations/DisconnectIntegration.tsx",
+     "apps/web/components/integrations/DisconnectStripeIntegration.tsx",
+     "apps/web/components/security/ChangePasswordSection.tsx",
+     "apps/web/components/security/DisableUserImpersonation.tsx",
+     "apps/web/components/team/DisableTeamImpersonation.tsx",
+     "apps/web/components/team/MemberListItem.tsx",
+     "apps/web/components/team/TeamSettings.tsx",
+     "apps/web/components/team/TeamSettingsRightSidebar.tsx",
+     "apps/web/components/team/UpgradeToFlexibleProModal.tsx",
+     "apps/web/components/v2/apps/CalendarListContainer.tsx",
+     "apps/web/pages/auth/verify.tsx",
+     "apps/web/pages/old-getting-started.tsx",
+     "packages/app-store/closecomothercalendar/pages/setup/index.tsx",
+     "packages/app-store/ee/routing-forms/pages/routing-link/[...appPages].tsx",
+     "packages/app-store/rainbow/components/RainbowKit.tsx",
+     "packages/app-store/vital/components/AppConfiguration.tsx",
+     "packages/app-store/wipemycalother/components/confirmDialog.tsx",
+     "packages/app-store/zapier/pages/setup/index.tsx",
+     "packages/features/ee/api-keys/components/ApiKeyDialogForm.tsx",
+     "packages/features/ee/api-keys/components/v2/ApiKeyDialogForm.tsx",
+     "packages/features/ee/support/components/HelpMenuItem.tsx",
+     "packages/features/ee/workflows/components/NewWorkflowButton.tsx",
+     "packages/features/ee/workflows/components/WorkflowDetailsPage.tsx",
+     "packages/features/ee/workflows/components/WorkflowListPage.tsx",
+     "packages/features/ee/workflows/components/WorkflowStepContainer.tsx",
+     "packages/features/ee/workflows/components/v2/WorkflowStepContainer.tsx",
+     "packages/features/webhooks/components/WebhookTestDisclosure.tsx",
+     "packages/ui/form/fields.tsx"
+    ]
+   },
+   {
+    "sha": "f536100224841fdc4031c4dc41eea39ae6f7603f",
+    "date": "2026-01-28",
+    "subject": "feat: Add `RoutingFormTrace` (#27316)",
+    "files": [
+     "packages/app-store/routing-forms/lib/processRoute.tsx",
+     "packages/features/routing-forms/lib/findTeamMembersMatchingAttributeLogic.ts",
+     "packages/features/routing-forms/lib/getRoutedUrl.ts",
+     "packages/features/routing-forms/lib/handleResponse.ts",
+     "packages/features/routing-trace/domains/RoutingFormTraceService.ts"
+    ]
+   },
+   {
+    "sha": "f14b13a1bad965b58f9e7b5f49b6755204266d6d",
+    "date": "2022-09-22",
+    "subject": "feat: optimistically update when deleting an availability (#4648)",
+    "files": [
+     "apps/web/pages/availability/index.tsx",
+     "apps/web/pages/v2/availability/index.tsx",
+     "packages/features/schedules/components/ScheduleListItem.tsx"
+    ]
+   },
+   {
+    "sha": "11bddbb71dc4db7f53c4e3bbdb28d67dac6ee54e",
+    "date": "2025-06-07",
+    "subject": "feat: add setting to allow booking through a reschedule link (#21652)",
+    "files": [
+     "apps/web/lib/reschedule/[uid]/getServerSideProps.ts",
+     "apps/web/lib/team/[slug]/[type]/getServerSideProps.tsx",
+     "apps/web/playwright/booking-pages.e2e.ts",
+     "apps/web/playwright/reschedule.e2e.ts",
+     "apps/web/server/lib/[user]/[type]/getServerSideProps.ts",
+     "packages/features/ee/managed-event-types/lib/handleChildrenEventTypes.ts",
+     "packages/features/eventtypes/components/tabs/advanced/EventAdvancedTab.tsx",
+     "packages/features/eventtypes/lib/getPublicEvent.ts"
+    ]
+   },
+   {
+    "sha": "a6101b3da98838f673805ec71a67d27361822378",
+    "date": "2025-09-03",
+    "subject": "fix: Disable cancel button for past bookings (#22667)",
+    "files": [
+     "apps/web/components/booking/bookingActions.ts",
+     "apps/web/modules/bookings/views/bookings-single-view.tsx",
+     "apps/web/playwright/booking-pages.e2e.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts"
+    ]
+   },
+   {
+    "sha": "b61661214aa96c010ff3565cb18083a9008a107f",
+    "date": "2024-11-22",
+    "subject": "fix: improvements for canceling workflow reminders (#17807)",
+    "files": [
+     "packages/features/ee/workflows/lib/getWorkflowReminders.ts",
+     "packages/features/ee/workflows/lib/reminders/emailReminderManager.ts"
+    ]
+   },
+   {
+    "sha": "c4104af8a211f9cba3cd461422614b799a90829e",
+    "date": "2024-07-08",
+    "subject": "feat: org-wide workflows (#15083)",
+    "files": [
+     "apps/web/lib/booking.ts",
+     "apps/web/modules/event-types/views/event-types-single-view.tsx",
+     "apps/web/playwright/availability.e2e.ts",
+     "apps/web/playwright/workflow.e2e.ts",
+     "packages/features/bookings/lib/getBookingFields.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleConfirmation.ts",
+     "packages/features/bookings/lib/handleNewBooking.ts",
+     "packages/features/bookings/lib/handleNewBooking/getEventTypesFromDB.ts",
+     "packages/features/bookings/lib/handleSeats/cancel/cancelAttendeeSeat.ts",
+     "packages/features/bookings/lib/handleSeats/create/createNewSeat.ts",
+     "packages/features/bookings/lib/handleSeats/handleSeats.ts",
+     "packages/features/ee/teams/lib/deleteWorkflowRemindersOfRemovedMember.ts",
+     "packages/features/ee/teams/lib/removeMember.ts",
+     "packages/features/ee/workflows/components/EmptyScreen.tsx",
+     "packages/features/ee/workflows/components/EventWorkflowsTab.tsx",
+     "packages/features/ee/workflows/components/WorkflowDetailsPage.tsx",
+     "packages/features/ee/workflows/components/WorkflowListPage.tsx",
+     "packages/features/ee/workflows/lib/allowDisablingStandardEmails.ts",
+     "packages/features/ee/workflows/lib/getActionIcon.tsx",
+     "packages/features/ee/workflows/lib/getAllWorkflows.ts",
+     "packages/features/ee/workflows/lib/reminders/emailReminderManager.ts",
+     "packages/features/ee/workflows/lib/reminders/providers/sendgridProvider.ts",
+     "packages/features/ee/workflows/lib/reminders/providers/twilioProvider.ts",
+     "packages/features/ee/workflows/lib/reminders/reminderScheduler.ts",
+     "packages/features/ee/workflows/lib/reminders/scheduleMandatoryReminder.ts",
+     "packages/features/ee/workflows/lib/reminders/smsReminderManager.ts",
+     "packages/features/ee/workflows/lib/types.ts",
+     "packages/features/ee/workflows/pages/index.tsx",
+     "packages/features/ee/workflows/pages/workflow.tsx",
+     "packages/features/eventtypes/lib/bookingFieldsManager.ts",
+     "packages/features/shell/Shell.tsx",
+     "packages/features/webhooks/pages/webhooks-view.tsx",
+     "packages/ui/components/createButton/CreateButtonWithTeamsList.tsx",
+     "packages/ui/components/form/checkbox/MultiSelectCheckboxes.tsx"
+    ]
+   },
+   {
+    "sha": "3e299f95115d868e9c091597d190d511a8116e7b",
+    "date": "2025-07-29",
+    "subject": "refactor: update charts on /insights to use InsightsBookingService (#22744)",
+    "files": [
+     "apps/web/app/(use-page-wrapper)/settings/(admin-layout)/admin/playground/bookings-by-hour/page.tsx",
+     "apps/web/app/(use-page-wrapper)/settings/(admin-layout)/admin/playground/routing-funnel/page.tsx",
+     "apps/web/modules/insights/insights-routing-view.tsx",
+     "apps/web/modules/insights/insights-view.tsx",
+     "packages/features/insights/components/AverageEventDurationChart.tsx",
+     "packages/features/insights/components/BookingAtCell.tsx",
+     "packages/features/insights/components/BookingKPICards.tsx",
+     "packages/features/insights/components/BookingsByHourChart.tsx",
+     "packages/features/insights/components/ChartCard.tsx",
+     "packages/features/insights/components/EventTrendsChart.tsx",
+     "packages/features/insights/components/FailedBookingsByField.tsx",
+     "packages/features/insights/components/FeedbackTable.tsx",
+     "packages/features/insights/components/HighestNoShowHostTable.tsx",
+     "packages/features/insights/components/HighestRatedMembersTable.tsx",
+     "packages/features/insights/components/KPICard.tsx",
+     "packages/features/insights/components/LeastBookedTeamMembersTable.tsx",
+     "packages/features/insights/components/LowestRatedMembersTable.tsx",
+     "packages/features/insights/components/MostBookedTeamMembersTable.tsx",
+     "packages/features/insights/components/MostCancelledBookingsTables.tsx",
+     "packages/features/insights/components/PopularEventsTable.tsx",
+     "packages/features/insights/components/RecentFeedbackTable.tsx",
+     "packages/features/insights/components/RoutedToPerPeriod.tsx",
+     "packages/features/insights/components/RoutingFormResponsesTable.tsx",
+     "packages/features/insights/components/RoutingFunnel.tsx",
+     "packages/features/insights/components/RoutingFunnelContent.tsx",
+     "packages/features/insights/components/RoutingFunnelSkeleton.tsx",
+     "packages/features/insights/components/RoutingKPICards.tsx",
+     "packages/features/insights/components/TimezoneBadge.tsx",
+     "packages/features/insights/components/TotalBookingUsersTable.tsx",
+     "packages/features/insights/components/TotalUserFeedbackTable.tsx",
+     "packages/features/insights/components/UserStatsTable.tsx",
+     "packages/features/insights/components/booking/AverageEventDurationChart.tsx",
+     "packages/features/insights/components/booking/BookingKPICards.tsx",
+     "packages/features/insights/components/booking/BookingsByHourChart.tsx",
+     "packages/features/insights/components/booking/EventTrendsChart.tsx",
+     "packages/features/insights/components/booking/HighestNoShowHostTable.tsx",
+     "packages/features/insights/components/booking/HighestRatedMembersTable.tsx",
+     "packages/features/insights/components/booking/LeastBookedTeamMembersTable.tsx",
+     "packages/features/insights/components/booking/LowestRatedMembersTable.tsx",
+     "packages/features/insights/components/booking/MostBookedTeamMembersTable.tsx",
+     "packages/features/insights/components/booking/MostCancelledBookingsTables.tsx",
+     "packages/features/insights/components/booking/PopularEventsTable.tsx",
+     "packages/features/insights/components/booking/RecentFeedbackTable.tsx",
+     "packages/features/insights/components/booking/TimezoneBadge.tsx",
+     "packages/features/insights/components/booking/index.ts",
+     "packages/features/insights/components/index.ts",
+     "packages/features/insights/components/routing/FailedBookingsByField.tsx",
+     "packages/features/insights/components/routing/RoutedToPerPeriod.tsx",
+     "packages/features/insights/components/routing/RoutingFormResponsesTable.tsx",
+     "packages/features/insights/components/routing/RoutingFunnel.tsx",
+     "packages/features/insights/components/routing/RoutingFunnelContent.tsx",
+     "packages/features/insights/components/routing/RoutingFunnelSkeleton.tsx",
+     "packages/features/insights/components/routing/RoutingKPICards.tsx",
+     "packages/features/insights/components/routing/index.ts",
+     "packages/features/insights/components/tremor/BarList.tsx",
+     "packages/features/insights/filters/Download/Download.tsx",
+     "packages/features/insights/hooks/useInsightsBookingParameters.ts",
+     "packages/features/insights/hooks/useInsightsBookings.ts",
+     "packages/features/insights/server/events.ts",
+     "packages/features/insights/server/insightsDateUtils.ts",
+     "packages/features/insights/server/trpc-router.ts"
+    ]
+   },
+   {
+    "sha": "91ac952a724490c9c06b4f577f08656be93e15b7",
+    "date": "2023-10-17",
+    "subject": "feat: Adds missing bookingId to Cancel Webhook payload (#11906)",
+    "files": [
+     "packages/features/bookings/lib/handleCancelBooking.ts"
+    ]
+   },
+   {
+    "sha": "0465c639e672f3e001332a48f401074153d42a99",
+    "date": "2025-04-04",
+    "subject": "feat: options to disable cancelling and/or rescheduling (#20489)",
+    "files": [
+     "apps/web/components/booking/BookingListItem.tsx",
+     "apps/web/lib/booking.ts",
+     "apps/web/lib/reschedule/[uid]/getServerSideProps.ts",
+     "apps/web/lib/team/[slug]/[type]/getServerSideProps.tsx",
+     "apps/web/modules/bookings/views/bookings-single-view.tsx",
+     "apps/web/playwright/booking-pages.e2e.ts",
+     "apps/web/server/lib/[user]/[type]/getServerSideProps.ts",
+     "packages/features/bookings/lib/get-booking.ts",
+     "packages/features/bookings/lib/getBookingToDelete.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/types.ts",
+     "packages/features/eventtypes/components/tabs/advanced/EventAdvancedTab.tsx",
+     "packages/features/eventtypes/lib/getPublicEvent.ts",
+     "packages/features/eventtypes/lib/types.ts"
+    ]
+   },
+   {
+    "sha": "7ce5096f135c8a5d7d24cb79219ccbb26286628f",
+    "date": "2022-12-08",
+    "subject": "fix: resetting input on cancel and refactoring input fiedl (#5522)",
+    "files": [
+     "apps/web/components/getting-started/steps-views/UserSettings.tsx",
+     "apps/web/components/ui/UsernameAvailability/UsernameTextfield.tsx",
+     "apps/web/components/ui/UsernameAvailability/index.tsx",
+     "apps/web/pages/settings/my-account/profile.tsx"
+    ]
+   },
+   {
+    "sha": "7ba1557d1d0382c41accee51b34d1298232aeb9e",
+    "date": "2024-02-13",
+    "subject": "fix: use destination calendar email (#12821)",
+    "files": [
+     "apps/web/components/eventtype/EventAdvancedTab.tsx",
+     "apps/web/modules/bookings/views/bookings-single-view.getServerSideProps.tsx",
+     "apps/web/modules/bookings/views/bookings-single-view.tsx",
+     "apps/web/modules/event-types/views/event-types-single-view.tsx",
+     "apps/web/pages/api/cron/bookingReminder.ts",
+     "apps/web/pages/api/recorded-daily-video.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleNewBooking.ts"
+    ]
+   },
+   {
+    "sha": "af970c049a4651c02583c7805d99bdf7081665aa",
+    "date": "2023-02-21",
+    "subject": "Do not show location when booking has been cancelled (#7244)",
+    "files": [
+     "apps/web/pages/booking/[uid].tsx"
+    ]
+   },
+   {
+    "sha": "f3e2cf5075c9147174def251e2dcd06650bc57d4",
+    "date": "2022-10-01",
+    "subject": "Onboarding, input validation error isn't positioned correctly (#4758)",
+    "files": [
+     "apps/web/components/getting-started/steps-views/UserProfile.tsx",
+     "apps/web/components/getting-started/steps-views/UserSettings.tsx"
+    ]
+   },
+   {
+    "sha": "d52e2d9fad222e377befedf190d58fd8fdb91227",
+    "date": "2026-02-12",
+    "subject": "feat: active user billing (#27867)",
+    "files": [
+     "apps/web/modules/feature-flags/hooks/useFlags.ts",
+     "apps/web/modules/settings/billing/billing-view.tsx",
+     "apps/web/modules/settings/billing/components/ActiveUserBreakdown.tsx",
+     "apps/web/modules/settings/billing/components/ActiveUserBreakdownSkeleton.tsx",
+     "packages/features/ee/billing/active-user/repositories/ActiveUserBillingRepository.ts",
+     "packages/features/ee/billing/active-user/seed-active-user-test.ts",
+     "packages/features/ee/billing/active-user/services/ActiveUserBillingService.integration-test.ts",
+     "packages/features/ee/billing/active-user/services/ActiveUserBillingService.ts",
+     "packages/features/ee/billing/di/modules/SeatBillingStrategyFactory.module.ts",
+     "packages/features/ee/billing/repository/billingPeriod/BillingPeriodRepository.ts",
+     "packages/features/ee/billing/seed.ts",
+     "packages/features/ee/billing/service/billingPeriod/BillingPeriodService.ts",
+     "packages/features/ee/billing/service/seatBillingStrategy/ActiveUserBillingStrategy.ts",
+     "packages/features/ee/billing/service/seatBillingStrategy/SeatBillingStrategyFactory.ts",
+     "packages/features/flags/config.ts"
+    ]
+   },
+   {
+    "sha": "620445d85fe2e30d71e60de30aac1fa407b6e6f8",
+    "date": "2026-01-28",
+    "subject": "feat: Use `RoutingTraceService` to write assignment reasons (#27225)",
+    "files": [
+     "apps/web/app/api/routing-forms/queued-response/route.ts",
+     "packages/app-store/routing-forms/lib/crmRouting/routerGetCrmContactOwnerEmail.ts",
+     "packages/features/bookings/lib/service/RegularBookingService.ts",
+     "packages/features/routing-forms/lib/findTeamMembersMatchingAttributeLogic.ts",
+     "packages/features/routing-forms/lib/getRoutedUrl.ts",
+     "packages/features/routing-forms/lib/getUrlSearchParamsToForward.ts",
+     "packages/features/routing-forms/lib/handleResponse.ts",
+     "packages/features/routing-trace/di/PendingRoutingTraceRepository.module.ts",
+     "packages/features/routing-trace/di/RoutingTraceRepository.module.ts",
+     "packages/features/routing-trace/di/RoutingTraceService.container.ts",
+     "packages/features/routing-trace/di/tokens.ts",
+     "packages/features/routing-trace/repositories/PendingRoutingTraceRepository.interface.ts",
+     "packages/features/routing-trace/repositories/PrismaPendingRoutingTraceRepository.ts",
+     "packages/features/routing-trace/repositories/PrismaRoutingTraceRepository.ts",
+     "packages/features/routing-trace/repositories/RoutingTraceRepository.interface.ts",
+     "packages/features/routing-trace/schema/zod.ts",
+     "packages/features/routing-trace/services/RoutingTraceService.ts"
+    ]
+   },
+   {
+    "sha": "c44e444271ed32939e5fe7a8761c0499ffaa60c0",
+    "date": "2022-08-22",
+    "subject": "Revert \" cancel booking new design added\" (#3922)",
+    "files": [
+     "apps/web/pages/cancel/[uid].tsx"
+    ]
+   },
+   {
+    "sha": "64796a96fc0b8884ba72eb531500da10a19b757f",
+    "date": "2023-06-05",
+    "subject": "Fix alignment of update and cancel button on sign up flow (#9218)",
+    "files": [
+     "apps/web/components/ui/UsernameAvailability/UsernameTextfield.tsx"
+    ]
+   },
+   {
+    "sha": "d1810d9f1413a55f2de3af453a9cef1b22a6521b",
+    "date": "2024-01-18",
+    "subject": "refactor: Canceling Seats (#13136)",
+    "files": [
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleSeats/cancel/cancelAttendeeSeat.ts"
+    ]
+   },
+   {
+    "sha": "69656b7861c2dde62c8d9b5e967990fdf6eeca65",
+    "date": "2023-12-22",
+    "subject": "fix: Dont allow rescheduling for an already cancelled/rejected and thus resheduled booking (#12926)",
+    "files": [
+     "apps/web/pages/reschedule/[uid].tsx"
+    ]
+   },
+   {
+    "sha": "52959fe257808b4868a7d6ed5b7275a724831bab",
+    "date": "2022-09-21",
+    "subject": "Fixes password prompt race condition (#4644)",
+    "files": [
+     "apps/web/pages/v2/settings/my-account/profile.tsx"
+    ]
+   },
+   {
+    "sha": "4e02b22472edca1a74085829563412efcab7d07e",
+    "date": "2022-12-08",
+    "subject": "fix: add optimistic update for disabling forms (#5547)",
+    "files": [
+     "packages/app-store/ee/routing-forms/components/FormActions.tsx"
+    ]
+   },
+   {
+    "sha": "87cf3210dc9eff865ad6e798d038a8be4c7abd97",
+    "date": "2026-01-05",
+    "subject": "feat: queue or cancel payment reminder flow (#24889)",
+    "files": [
+     "apps/web/modules/bookings/views/bookings-single-view.tsx",
+     "packages/app-store/_utils/payments/handlePaymentSuccess.ts",
+     "packages/app-store/stripepayment/lib/PaymentService.ts",
+     "packages/features/bookings/repositories/AttendeeRepository.ts",
+     "packages/features/tasker/tasker.ts",
+     "packages/features/tasker/tasks/index.ts",
+     "packages/features/tasker/tasks/sendAwaitingPaymentEmail.ts"
+    ]
+   },
+   {
+    "sha": "1d5228ef3820f0496a5f1a39d9b1a4e0348b7fbf",
+    "date": "2026-02-02",
+    "subject": "fix: skip duplicate CRM lookup when router already performed it (#27487)",
+    "files": [
+     "apps/web/app/(booking-page-wrapper)/team/[slug]/[type]/queries.ts",
+     "apps/web/lib/team/[slug]/[type]/getServerSideProps.tsx",
+     "packages/features/routing-forms/lib/getRoutedUrl.ts",
+     "packages/features/routing-forms/lib/getUrlSearchParamsToForward.ts"
+    ]
+   },
+   {
+    "sha": "5feca13cfbd39ad7b72dc1b665a77b5bd7def509",
+    "date": "2025-09-16",
+    "subject": "fix: phone number cancel billing (#23854)",
+    "files": [
+     "packages/features/calAIPhone/providers/retellAI/services/BillingService.ts",
+     "packages/features/ee/billing/api/webhook/_customer.subscription.deleted.ts"
+    ]
+   },
+   {
+    "sha": "34c5360a4d0020b1e974f91ef412e20927d37f87",
+    "date": "2022-02-16",
+    "subject": "Remove intercom from public booking pages (#1835)",
+    "files": [
+     "apps/web/lib/app-providers.tsx",
+     "apps/web/lib/hooks/usePublicPage.ts"
+    ]
+   },
+   {
+    "sha": "57869f0b8879c9306d677b6a21455ec4a94a0d44",
+    "date": "2022-08-09",
+    "subject": "fix: cancel booking buttons design (#3748)",
+    "files": [
+     "apps/web/components/booking/CancelBooking.tsx"
+    ]
+   },
+   {
+    "sha": "a5b538230625e35c103d6d836179a3b684e3fb61",
+    "date": "2023-07-11",
+    "subject": "fix: seats regression [CAL-2041]",
+    "files": [
+     "apps/web/components/booking/AvailableTimes.tsx",
+     "apps/web/pages/[user]/[type].tsx",
+     "apps/web/pages/d/[link]/[slug].tsx",
+     "apps/web/pages/reschedule/[uid].tsx",
+     "apps/web/pages/team/[slug]/[type].tsx",
+     "apps/web/pages/team/[slug]/[type]/embed.tsx",
+     "apps/web/playwright/booking-pages.e2e.ts",
+     "apps/web/playwright/booking-seats.e2e.ts",
+     "apps/web/playwright/lib/testUtils.ts",
+     "packages/features/bookings/Booker/Booker.tsx",
+     "packages/features/bookings/Booker/components/AvailableTimeSlots.tsx",
+     "packages/features/bookings/Booker/components/BookEventForm/BookEventForm.tsx",
+     "packages/features/bookings/Booker/components/EventMeta.tsx",
+     "packages/features/bookings/Booker/store.ts",
+     "packages/features/bookings/Booker/types.ts",
+     "packages/features/bookings/Booker/utils/query-param.ts",
+     "packages/features/bookings/components/AvailableTimes.tsx",
+     "packages/features/bookings/lib/book-event-form/booking-to-mutation-input-mapper.tsx",
+     "packages/features/bookings/lib/get-booking.ts",
+     "packages/features/bookings/lib/handleNewBooking.ts",
+     "packages/features/ee/organizations/pages/settings/appearance.tsx",
+     "packages/features/ee/teams/components/TeamList.tsx",
+     "packages/features/filters/components/TeamsFilter.tsx"
+    ]
+   },
+   {
+    "sha": "e2cfd0d1d153ca679607fdcc0c4bc88bed1aa7ab",
+    "date": "2023-05-11",
+    "subject": "Webex integration (#7651)",
+    "files": [
+     "packages/app-store/apps.keys-schemas.generated.ts",
+     "packages/app-store/apps.metadata.generated.ts",
+     "packages/app-store/apps.schemas.generated.ts",
+     "packages/app-store/apps.server.generated.ts",
+     "packages/app-store/index.ts",
+     "packages/app-store/webex/api/add.ts",
+     "packages/app-store/webex/api/callback.ts",
+     "packages/app-store/webex/api/index.ts",
+     "packages/app-store/webex/index.ts",
+     "packages/app-store/webex/lib/VideoApiAdapter.ts",
+     "packages/app-store/webex/lib/getWebexAppKeys.ts",
+     "packages/app-store/webex/lib/index.ts",
+     "packages/app-store/webex/zod.ts",
+     "packages/app-store/zoomvideo/lib/VideoApiAdapter.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts"
+    ]
+   },
+   {
+    "sha": "03321187246bc32ebd8a1690365204d0b9c7529b",
+    "date": "2025-09-15",
+    "subject": "feat: add e2e tests for insights charts (#23777)",
+    "files": [
+     "apps/web/playwright/insights.e2e.ts",
+     "packages/features/insights/components/booking/HighestRatedMembersTable.tsx",
+     "packages/features/insights/components/booking/LowestRatedMembersTable.tsx",
+     "packages/ui/components/card/PanelCard.tsx"
+    ]
+   },
+   {
+    "sha": "0a2de203a624729122496bf5508b8ceeab48e88e",
+    "date": "2022-09-20",
+    "subject": "feat: animate event list while reordering (#4611)",
+    "files": [
+     "apps/web/pages/v2/event-types/index.tsx"
+    ]
+   },
+   {
+    "sha": "afe1f5b72f6a5d6de5f7f6a473ccabad13d815b5",
+    "date": "2023-04-21",
+    "subject": "Fix/seats-cancel-links (#8394)",
+    "files": [
+     "apps/web/pages/booking/[uid].tsx",
+     "apps/web/playwright/booking-seats.e2e.ts",
+     "packages/features/bookings/lib/handleNewBooking.ts"
+    ]
+   },
+   {
+    "sha": "bb24539731de0319ae31231a589817a7db44edbc",
+    "date": "2022-09-08",
+    "subject": "Improves Zapier response and payload (#3892)",
+    "files": [
+     "apps/web/lib/webhooks/sendPayload.tsx",
+     "apps/web/pages/api/book/event.ts",
+     "apps/web/pages/api/cancel.ts",
+     "packages/app-store/zapier/api/subscriptions/listBookings.ts"
+    ]
+   },
+   {
+    "sha": "733a06a67252bb3ada270641e7ced06a24987914",
+    "date": "2022-11-25",
+    "subject": "Show correct cancelled page after cancellation (#5664)",
+    "files": [
+     "apps/web/components/booking/CancelBooking.tsx",
+     "apps/web/pages/cancel/success.tsx",
+     "apps/web/pages/success.tsx",
+     "apps/web/playwright/booking-pages.e2e.ts",
+     "apps/web/playwright/dynamic-booking-pages.e2e.ts"
+    ]
+   },
+   {
+    "sha": "af61b6d341a1d352bae77c6ba6a6812618534bf6",
+    "date": "2025-10-30",
+    "subject": "feat: move bookings tabs to sidebar navigation (#24605)",
+    "files": [
+     "apps/web/modules/bookings/views/bookings-view.tsx",
+     "apps/web/playwright/booking-filters.e2e.ts",
+     "packages/features/shell/navigation/Navigation.tsx",
+     "packages/features/shell/navigation/NavigationItem.tsx"
+    ]
+   },
+   {
+    "sha": "c746fdcdfe69fee8782c86675e1afb1ee76ca103",
+    "date": "2025-12-22",
+    "subject": "ix disable cancelling persistence and rescheduling toggle (#26131)",
+    "files": [
+     "packages/features/eventtypes/components/tabs/advanced/DisableReschedulingController.tsx",
+     "packages/features/eventtypes/components/tabs/advanced/EventAdvancedTab.tsx"
+    ]
+   },
+   {
+    "sha": "656d6dc1951e02c2905967db708005aad2093b56",
+    "date": "2025-01-24",
+    "subject": "feat: Internal Notes for bookings (#18804)",
+    "files": [
+     "apps/web/app/(use-page-wrapper)/apps/page.tsx",
+     "apps/web/app/(use-page-wrapper)/signup/page.tsx",
+     "apps/web/app/(use-page-wrapper)/video/meeting-ended/[uid]/page.tsx",
+     "apps/web/app/settings/(settings-layout)/teams/[id]/bookingLimits/page.tsx",
+     "apps/web/app/settings/(settings-layout)/teams/[id]/settings/page.tsx",
+     "apps/web/components/booking/CancelBooking.tsx",
+     "apps/web/lib/booking.ts",
+     "apps/web/modules/bookings/views/bookings-single-view.getServerSideProps.tsx",
+     "apps/web/modules/bookings/views/bookings-single-view.tsx",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleInternalNote.ts",
+     "packages/features/ee/teams/components/InternalNotePresetsView.tsx",
+     "packages/features/ee/teams/pages/team-booking-limits-view.tsx",
+     "packages/features/ee/teams/pages/team-settings-view.tsx",
+     "packages/features/settings/appDir/SettingsLayoutAppDirClient.tsx"
+    ]
+   },
+   {
+    "sha": "9e183e6ad1d0cd1ce620fdf483db39af8286e48e",
+    "date": "2022-10-06",
+    "subject": "Remove black ring on focus when copying private link (#4883)",
+    "files": [
+     "packages/ui/v2/core/Button.tsx"
+    ]
+   },
+   {
+    "sha": "19563aa697c16cd42f762de202e353a5e585e55e",
+    "date": "2025-07-09",
+    "subject": "feat: Self hosted onboarding (#22102)",
+    "files": [
+     "apps/web/components/setup/AdminUser.tsx",
+     "apps/web/components/setup/LicenseSelection.tsx",
+     "apps/web/modules/auth/setup-view.tsx",
+     "apps/web/server/lib/setup/getServerSideProps.tsx",
+     "packages/features/apps/AdminAppsList.tsx",
+     "packages/features/ee/api-keys/components/ApiKeyDialogForm.tsx",
+     "packages/features/ee/common/server/LicenseKeyService.ts",
+     "packages/features/ee/common/server/checkLicense.ts",
+     "packages/features/ee/deployment/lib/getDeploymentKey.ts",
+     "packages/features/ee/index.ts",
+     "packages/ui/components/form/wizard/WizardForm.tsx",
+     "packages/ui/components/form/wizard/index.ts",
+     "packages/ui/components/form/wizard/useWizardState.ts"
+    ]
+   },
+   {
+    "sha": "12466fb0640cc449d3e6927b9b9c8c7f8307fd8a",
+    "date": "2024-02-03",
+    "subject": "feat: New Organization Schema along with the ability to invite existing users to an organization (#13002)",
+    "files": [
+     "apps/web/components/getting-started/steps-views/UserProfile.tsx",
+     "apps/web/components/team/screens/Team.tsx",
+     "apps/web/lib/d/[link]/[slug]/getServerSideProps.tsx",
+     "apps/web/lib/orgMigration.ts",
+     "apps/web/lib/team/[slug]/getServerSideProps.tsx",
+     "apps/web/modules/event-types/views/event-types-listing-view.tsx",
+     "apps/web/modules/users/views/users-public-view.getServerSideProps.tsx",
+     "apps/web/modules/users/views/users-public-view.tsx",
+     "apps/web/modules/users/views/users-type-public-view.getServerSideProps.tsx",
+     "apps/web/modules/videos/views/videos-single-view.getServerSideProps.tsx",
+     "apps/web/pages/api/link.ts",
+     "apps/web/pages/api/user/avatar.ts",
+     "apps/web/pages/settings/my-account/profile.tsx",
+     "apps/web/playwright/organization/organization-invitation.e2e.ts",
+     "packages/app-store/_utils/installation.ts",
+     "packages/app-store/amie/api/add.ts",
+     "packages/app-store/around/api/_getAdd.ts",
+     "packages/app-store/cal-ai/api/_getCallback.ts",
+     "packages/app-store/campfire/api/add.ts",
+     "packages/app-store/cron/api/add.ts",
+     "packages/app-store/deel/api/add.ts",
+     "packages/app-store/discord/api/add.ts",
+     "packages/app-store/eightxeight/api/add.ts",
+     "packages/app-store/element-call/api/add.ts",
+     "packages/app-store/facetime/api/add.ts",
+     "packages/app-store/fathom/api/add.ts",
+     "packages/app-store/ga4/api/add.ts",
+     "packages/app-store/gtm/api/add.ts",
+     "packages/app-store/make/api/add.ts",
+     "packages/app-store/matomo/api/add.ts",
+     "packages/app-store/metapixel/api/add.ts",
+     "packages/app-store/mirotalk/api/add.ts",
+     "packages/app-store/mock-payment-app/api/add.ts",
+     "packages/app-store/n8n/api/add.ts",
+     "packages/app-store/ping/api/_getAdd.ts",
+     "packages/app-store/pipedream/api/add.ts",
+     "packages/app-store/pipedrive-crm/api/add.ts",
+     "packages/app-store/plausible/api/add.ts",
+     "packages/app-store/qr_code/api/add.ts",
+     "packages/app-store/raycast/api/add.ts",
+     "packages/app-store/riverside/api/_getAdd.ts",
+     "packages/app-store/roam/api/add.ts",
+     "packages/app-store/routing-forms/pages/router/getServerSideProps.ts",
+     "packages/app-store/routing-forms/pages/routing-link/getServerSideProps.ts",
+     "packages/app-store/routing-forms/trpc/forms.handler.ts",
+     "packages/app-store/salesroom/api/add.ts",
+     "packages/app-store/shimmervideo/api/add.ts",
+     "packages/app-store/signal/api/add.ts",
+     "packages/app-store/sirius_video/api/add.ts",
+     "packages/app-store/skiff/api/add.ts",
+     "packages/app-store/telegram/api/add.ts",
+     "packages/app-store/templates/basic/api/add.ts",
+     "packages/app-store/templates/booking-pages-tag/api/add.ts",
+     "packages/app-store/templates/event-type-app-card/api/add.ts",
+     "packages/app-store/templates/event-type-location-video-static/api/add.ts",
+     "packages/app-store/templates/general-app-settings/api/add.ts",
+     "packages/app-store/templates/link-as-an-app/api/add.ts",
+     "packages/app-store/typeform/api/add.ts",
+     "packages/app-store/vimcal/api/add.ts",
+     "packages/app-store/weather_in_your_calendar/api/add.ts",
+     "packages/app-store/whatsapp/api/add.ts",
+     "packages/app-store/whereby/api/_getAdd.ts",
+     "packages/app-store/wordpress/api/add.ts",
+     "packages/features/auth/lib/getServerSession.ts",
+     "packages/features/auth/lib/next-auth-custom-adapter.ts",
+     "packages/features/auth/lib/next-auth-options.ts",
+     "packages/features/auth/signup/handlers/calcomHandler.ts",
+     "packages/features/auth/signup/handlers/selfHostedHandler.ts",
+     "packages/features/auth/signup/username.ts",
+     "packages/features/auth/signup/utils/createOrUpdateMemberships.ts",
+     "packages/features/auth/signup/utils/getOrgUsernameFromEmail.ts",
+     "packages/features/auth/signup/utils/organization.ts",
+     "packages/features/bookings/components/BookerSeo.tsx",
+     "packages/features/bookings/lib/handleNewBooking.ts",
+     "packages/features/ee/impersonation/lib/ImpersonationProvider.ts",
+     "packages/features/ee/managed-event-types/lib/handleChildrenEventTypes.ts",
+     "packages/features/ee/organizations/pages/components/MemberListItem.tsx",
+     "packages/features/ee/organizations/pages/settings/other-team-members-view.tsx",
+     "packages/features/ee/teams/components/MemberListItem.tsx",
+     "packages/features/ee/teams/components/TeamListItem.tsx",
+     "packages/features/ee/teams/components/TeamsListing.tsx",
+     "packages/features/ee/teams/lib/getUserAdminTeams.ts",
+     "packages/features/ee/teams/lib/payments.ts",
+     "packages/features/ee/users/components/UsersTable.tsx",
+     "packages/features/eventtypes/lib/getPublicEvent.ts",
+     "packages/features/filters/components/TeamsFilter.tsx",
+     "packages/features/filters/lib/getTeamsFiltersFromQuery.ts",
+     "packages/features/shell/Shell.tsx",
+     "packages/features/timezone-buddy/components/AvailabilitySliderTable.tsx",
+     "packages/ui/components/avatar/UserAvatar.tsx",
+     "packages/ui/components/avatar/UserAvatarGroup.tsx",
+     "packages/ui/components/avatar/UserAvatarGroupWithOrg.tsx"
+    ]
+   },
+   {
+    "sha": "f6f257c70597b6ced2ff15b54d3476f44d5ac4ff",
+    "date": "2023-04-11",
+    "subject": "Refactor app store & fix admin apps list bugs (#7812)",
+    "files": [
+     "packages/app-store-cli/src/core.ts",
+     "packages/app-store/_utils/useAddAppMutation.ts",
+     "packages/app-store/applecalendar/components/InstallAppButton.tsx",
+     "packages/app-store/applecalendar/components/index.ts",
+     "packages/app-store/apps.browser.generated.tsx",
+     "packages/app-store/around/components/InstallAppButton.tsx",
+     "packages/app-store/around/components/index.ts",
+     "packages/app-store/caldavcalendar/_metadata.ts",
+     "packages/app-store/caldavcalendar/components/InstallAppButton.tsx",
+     "packages/app-store/caldavcalendar/components/index.ts",
+     "packages/app-store/caldavcalendar/index.ts",
+     "packages/app-store/closecom/components/InstallAppButton.tsx",
+     "packages/app-store/closecom/components/index.ts",
+     "packages/app-store/exchangecalendar/components/InstallAppButton.tsx",
+     "packages/app-store/exchangecalendar/components/index.ts",
+     "packages/app-store/googlecalendar/components/InstallAppButton.tsx",
+     "packages/app-store/googlecalendar/components/index.ts",
+     "packages/app-store/hubspot/components/InstallAppButton.tsx",
+     "packages/app-store/hubspot/components/index.ts",
+     "packages/app-store/huddle01video/components/InstallAppButton.tsx",
+     "packages/app-store/huddle01video/components/index.ts",
+     "packages/app-store/jitsivideo/components/InstallAppButton.tsx",
+     "packages/app-store/jitsivideo/components/index.ts",
+     "packages/app-store/larkcalendar/components/InstallAppButton.tsx",
+     "packages/app-store/larkcalendar/components/index.ts",
+     "packages/app-store/office365calendar/_metadata.ts",
+     "packages/app-store/office365calendar/components/InstallAppButton.tsx",
+     "packages/app-store/office365calendar/components/index.ts",
+     "packages/app-store/riverside/components/InstallAppButton.tsx",
+     "packages/app-store/riverside/components/index.ts",
+     "packages/app-store/tandemvideo/components/InstallAppButton.tsx",
+     "packages/app-store/tandemvideo/components/index.ts",
+     "packages/app-store/whereby/components/InstallAppButton.tsx",
+     "packages/app-store/whereby/components/index.ts",
+     "packages/app-store/wipemycalother/components/InstallAppButton.tsx",
+     "packages/app-store/zapier/components/InstallAppButton.tsx",
+     "packages/app-store/zapier/components/index.ts",
+     "packages/app-store/zoomvideo/components/InstallAppButton.tsx",
+     "packages/app-store/zoomvideo/components/index.ts",
+     "packages/features/apps/AdminAppsList.tsx"
+    ]
+   },
+   {
+    "sha": "07789ba6971ba9fe32468151199351848522da88",
+    "date": "2025-02-26",
+    "subject": "feat: Introduce a 'slot no longer available' message  (#18935)",
+    "files": [
+     "apps/web/playwright/booking-limits.e2e.ts",
+     "apps/web/playwright/booking-pages.e2e.ts",
+     "apps/web/playwright/lib/testUtils.ts",
+     "packages/features/bookings/Booker/Booker.tsx",
+     "packages/features/bookings/Booker/components/AvailableTimeSlots.tsx",
+     "packages/features/bookings/Booker/components/BookEventForm/BookEventForm.tsx",
+     "packages/features/bookings/Booker/components/hooks/useSlots.ts",
+     "packages/features/bookings/Booker/store.ts",
+     "packages/features/bookings/Booker/utils/event.ts",
+     "packages/features/bookings/Booker/utils/isSlotEquivalent.ts",
+     "packages/features/bookings/Booker/utils/isTimeslotAvailable.ts",
+     "packages/features/bookings/components/AvailableTimes.tsx",
+     "packages/features/schedules/lib/use-schedule/useSchedule.ts"
+    ]
+   },
+   {
+    "sha": "7eee2728a27c4bf96a1f0cff06d163dbee12ecaf",
+    "date": "2025-03-11",
+    "subject": "feat: implement standard pagination for org member list (#19802)",
+    "files": [
+     "apps/web/modules/bookings/views/bookings-listing-view.tsx",
+     "packages/features/data-table/components/DataTable.tsx",
+     "packages/features/data-table/components/DataTablePagination.tsx",
+     "packages/features/data-table/components/DataTableWrapper.tsx",
+     "packages/features/data-table/hooks/useFetchMoreOnBottomReached.ts",
+     "packages/features/data-table/lib/context.tsx",
+     "packages/features/ee/teams/components/MemberList.tsx",
+     "packages/features/ee/users/components/UsersTable.tsx",
+     "packages/features/insights/components/RoutingFormResponsesTable.tsx",
+     "packages/features/settings/outOfOffice/OutOfOfficeEntriesList.tsx",
+     "packages/features/timezone-buddy/components/AvailabilitySliderTable.tsx",
+     "packages/features/users/components/UserTable/BulkActions/DeleteBulkUsers.tsx",
+     "packages/features/users/components/UserTable/BulkActions/MassAssignAttributes.tsx",
+     "packages/features/users/components/UserTable/DeleteMemberModal.tsx",
+     "packages/features/users/components/UserTable/PlatformManagedUsersTable.tsx",
+     "packages/features/users/components/UserTable/UserListTable.tsx",
+     "packages/features/users/components/UserTable/types.ts",
+     "packages/ui/components/pagination/Pagination.tsx"
+    ]
+   },
+   {
+    "sha": "f350542d0dad2f809b10acd46982903f000f48dd",
+    "date": "2025-12-09",
+    "subject": "feat: add booking audit action services for lib/actions folder (#25720)",
+    "files": [
+     "packages/features/booking-audit/lib/actions/AcceptedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/AttendeeAddedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/AttendeeNoShowUpdatedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/AttendeeRemovedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/CancelledAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/CreatedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/HostNoShowUpdatedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/IAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/LocationChangedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/ReassignmentAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/RejectedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/RescheduleRequestedAuditActionService.ts",
+     "packages/features/booking-audit/lib/actions/RescheduledAuditActionService.ts",
+     "packages/features/booking-audit/lib/common/changeSchemas.ts",
+     "packages/features/booking-audit/lib/service/booking-audit.integration-test.ts"
+    ]
+   },
+   {
+    "sha": "e04a394e1c0953a2671d03a24a2e558ce650e873",
+    "date": "2026-02-09",
+    "subject": "fix: (booking-audit) Remove IS_PRODUCTION gate and add feature flag check in producer (#26524)",
+    "files": [
+     "packages/features/booking-audit/lib/service/BookingAuditProducerService.interface.ts",
+     "packages/features/booking-audit/lib/service/BookingAuditTaskerProducerService.ts",
+     "packages/features/bookings/di/RecurringBookingService.module.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleConfirmation.ts",
+     "packages/features/bookings/lib/handleSeats/handleSeats.ts",
+     "packages/features/bookings/lib/onBookingEvents/BookingEventHandlerService.ts",
+     "packages/features/bookings/lib/service/RecurringBookingService.ts",
+     "packages/features/bookings/lib/service/RegularBookingService.ts",
+     "packages/features/ee/round-robin/roundRobinManualReassignment.ts",
+     "packages/features/ee/round-robin/roundRobinReassignment.ts",
+     "packages/features/handleMarkNoShow.ts",
+     "packages/features/tasker/tasks/triggerNoShow/common.ts"
+    ]
+   },
+   {
+    "sha": "ed750c8df19e94dedc1ebdd43be9583d722e1b75",
+    "date": "2023-03-13",
+    "subject": "Seated booking rescheduling. (#5427)",
+    "files": [
+     "apps/web/components/booking/AvailableTimes.tsx",
+     "apps/web/components/booking/BookingListItem.tsx",
+     "apps/web/components/booking/CancelBooking.tsx",
+     "apps/web/components/booking/SlotPicker.tsx",
+     "apps/web/components/booking/pages/AvailabilityPage.tsx",
+     "apps/web/components/booking/pages/BookingPage.tsx",
+     "apps/web/components/eventtype/EventAdvancedTab.tsx",
+     "apps/web/lib/getBooking.tsx",
+     "apps/web/lib/types/booking.ts",
+     "apps/web/pages/[user]/book.tsx",
+     "apps/web/pages/booking/[uid].tsx",
+     "apps/web/pages/reschedule/[uid].tsx",
+     "apps/web/pages/team/[slug]/book.tsx",
+     "apps/web/playwright/booking-seats.e2e.ts",
+     "apps/web/playwright/event-types.e2e.ts",
+     "apps/web/playwright/lib/testUtils.ts",
+     "apps/web/playwright/reschedule.e2e.ts",
+     "packages/app-store/googlecalendar/lib/CalendarService.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleNewBooking.ts"
+    ]
+   },
+   {
+    "sha": "599388961642e857c3cf4139e349d057517b5328",
+    "date": "2026-03-09",
+    "subject": "feat: make impersonatedByUserUuid required across booking audit flows (#26546)",
+    "files": [
+     "apps/web/app/api/cancel/route.ts",
+     "apps/web/app/api/link/route.ts",
+     "apps/web/app/api/verify-booking-token/route.ts",
+     "apps/web/pages/api/book/event.ts",
+     "apps/web/pages/api/book/recurring-event.ts",
+     "packages/app-store/_utils/payments/handlePaymentSuccess.ts",
+     "packages/features/booking-audit/lib/service/BookingAuditProducerService.interface.ts",
+     "packages/features/booking-audit/lib/service/BookingAuditTaskerProducerService.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleConfirmation.ts",
+     "packages/features/bookings/lib/handleSeats/handleSeats.ts",
+     "packages/features/bookings/lib/onBookingEvents/BookingEventHandlerService.ts",
+     "packages/features/bookings/lib/service/RecurringBookingService.ts",
+     "packages/features/bookings/lib/service/RegularBookingService.ts",
+     "packages/features/calendar-subscription/lib/sync/CalendarSyncService.ts",
+     "packages/features/ee/payments/api/webhook.ts",
+     "packages/features/handleMarkNoShow.ts"
+    ]
+   },
+   {
+    "sha": "e29b42a02b5aa065648633367386d926e6736d76",
+    "date": "2025-02-11",
+    "subject": "fix: bookings for guests added by organizer get cancelled when rescheduled (#17820)",
+    "files": [
+     "packages/features/bookings/lib/handleNewBooking.ts"
+    ]
+   },
+   {
+    "sha": "539214b164449af3c438d6e0a3c8f67b35d8baeb",
+    "date": "2026-01-11",
+    "subject": "fix: improve BookingReferenceRepository integration test isolation (#26707)",
+    "files": [
+     "packages/features/bookingReference/repositories/BookingReferenceRepository.integration-test.ts"
+    ]
+   },
+   {
+    "sha": "b3d64104b0ca4638a34504fb205a8887df326be8",
+    "date": "2023-06-25",
+    "subject": "fix: Removing 2fa text that appears twice (#9762)",
+    "files": [
+     "apps/web/components/security/DisableTwoFactorModal.tsx",
+     "apps/web/components/settings/DisableTwoFactorModal.tsx"
+    ]
+   },
+   {
+    "sha": "1e0f7f433f523d67a63864a43954512e72592b6e",
+    "date": "2024-06-13",
+    "subject": "chore: Upgrade Sentry in v1, v2 & web (#15396)",
+    "files": [
+     "apps/web/instrumentation.ts",
+     "apps/web/next.config.js",
+     "apps/web/sentry.edge.config.ts",
+     "apps/web/sentry.server.config.ts"
+    ]
+   },
+   {
+    "sha": "6c936472d24c2e0894037c6a00f4c64ada41979f",
+    "date": "2025-07-28",
+    "subject": "feat: add cancelledBy and rescheduledBy parameters to workflow links (#22438)",
+    "files": [
+     "packages/features/ee/workflows/api/scheduleEmailReminders.ts",
+     "packages/features/ee/workflows/api/scheduleSMSReminders.ts",
+     "packages/features/ee/workflows/lib/getWorkflowReminders.ts",
+     "packages/features/ee/workflows/lib/reminders/emailReminderManager.ts",
+     "packages/features/ee/workflows/lib/reminders/utils.ts"
+    ]
+   },
+   {
+    "sha": "4b6c701c4854289b846ad3e88dc719160451d16c",
+    "date": "2022-05-18",
+    "subject": "save additional inputs as json + view details of booking (#2796)",
+    "files": [
+     "apps/web/components/booking/BookingListItem.tsx",
+     "apps/web/components/booking/CancelBooking.tsx",
+     "apps/web/components/booking/DatePicker.tsx",
+     "apps/web/components/booking/pages/BookingPage.tsx",
+     "apps/web/components/ui/TableActions.tsx",
+     "apps/web/ee/pages/api/integrations/stripepayment/webhook.ts",
+     "apps/web/lib/emails/templates/attendee-awaiting-payment-email.ts",
+     "apps/web/lib/emails/templates/attendee-cancelled-email.ts",
+     "apps/web/lib/emails/templates/attendee-declined-email.ts",
+     "apps/web/lib/emails/templates/attendee-request-email.ts",
+     "apps/web/lib/emails/templates/attendee-request-reschedule-email.ts",
+     "apps/web/lib/emails/templates/attendee-rescheduled-email.ts",
+     "apps/web/lib/emails/templates/attendee-scheduled-email.ts",
+     "apps/web/lib/emails/templates/organizer-cancelled-email.ts",
+     "apps/web/lib/emails/templates/organizer-payment-refund-failed-email.ts",
+     "apps/web/lib/emails/templates/organizer-request-email.ts",
+     "apps/web/lib/emails/templates/organizer-request-reminder-email.ts",
+     "apps/web/lib/emails/templates/organizer-request-reschedule-email.ts",
+     "apps/web/lib/emails/templates/organizer-rescheduled-email.ts",
+     "apps/web/lib/emails/templates/organizer-scheduled-email.ts",
+     "apps/web/lib/getBooking.tsx",
+     "apps/web/lib/isOutOfBounds.tsx",
+     "apps/web/lib/types/booking.ts",
+     "apps/web/pages/api/book/confirm.ts",
+     "apps/web/pages/api/book/event.ts",
+     "apps/web/pages/api/cancel.ts",
+     "apps/web/pages/api/cron/bookingReminder.ts",
+     "apps/web/pages/cancel/[uid].tsx",
+     "apps/web/pages/reschedule/[uid].tsx",
+     "apps/web/pages/success.tsx",
+     "apps/web/pages/video/[uid].tsx",
+     "apps/web/pages/video/meeting-ended/[uid].tsx",
+     "apps/web/pages/video/meeting-not-started/[uid].tsx",
+     "apps/web/server/routers/viewer.tsx",
+     "packages/app-store/zapier/api/subscriptions/listBookings.ts"
+    ]
+   },
+   {
+    "sha": "d9cddd85ffaf410c48c273fec15cc226c3bb6792",
+    "date": "2025-11-27",
+    "subject": "fix: break circular dependency by passing creditCheckFn in messageDispatcher (#25343)",
+    "files": [
+     "packages/app-store/routing-forms/lib/formSubmissionUtils.ts",
+     "packages/features/bookings/lib/handleBookingRequested.ts",
+     "packages/features/bookings/lib/handleCancelBooking.ts",
+     "packages/features/bookings/lib/handleConfirmation.ts",
+     "packages/features/bookings/lib/handleSeats/handleSeats.ts",
+     "packages/features/bookings/lib/service/RegularBookingService.ts",
+     "packages/features/ee/billing/credit-service.ts",
+     "packages/features/ee/round-robin/roundRobinManualReassignment.ts",
+     "packages/features/ee/workflows/api/scheduleSMSReminders.ts",
+     "packages/features/ee/workflows/api/scheduleWhatsappReminders.ts",
+     "packages/features/ee/workflows/lib/reminders/messageDispatcher.ts",
+     "packages/features/ee/workflows/lib/reminders/reminderScheduler.ts",
+     "packages/features/ee/workflows/lib/reminders/smsReminderManager.ts",
+     "packages/features/ee/workflows/lib/reminders/whatsappReminderManager.ts",
+     "packages/features/ee/workflows/lib/service/WorkflowService.ts",
+     "packages/features/handleMarkNoShow.ts",
+     "packages/features/tasker/tasks/triggerFormSubmittedNoEvent/triggerFormSubmittedNoEventWorkflow.ts"
+    ]
+   },
+   {
+    "sha": "8725034b6c10cd3c3909a67aa819cd507381160f",
+    "date": "2022-10-20",
+    "subject": "Wrong css on event-types dropdown button (#4934)",
+    "files": [
+     "apps/web/components/team/TeamListItem.tsx",
+     "apps/web/components/v2/eventtype/EventTypeSingleLayout.tsx",
+     "apps/web/pages/event-types/index.tsx",
+     "packages/app-store/ee/routing-forms/components/FormActions.tsx",
+     "packages/ui/v2/core/Dropdown.tsx"
+    ]
+   },
+   {
+    "sha": "5360cb511d819d49d90b905b6eae82564ece8ce7",
+    "date": "2025-07-31",
+    "subject": "fix: Errors in org onboarding in some edge cases (#22711)",
+    "files": [
+     "apps/web/modules/settings/organizations/new/_components/AddNewTeamsForm.tsx",
+     "packages/features/ee/organizations/lib/server/createOrganizationFromOnboarding.ts"
+    ]
+   },
+   {
+    "sha": "4d9e726fef2ac223512eb451418dd56a0f00ffa9",
+    "date": "2026-01-16",
+    "subject": "fix: make SSR-safe and fix ESLint warning for Beacon in UserDropdown (#24275)",
+    "files": [
+     "apps/web/modules/shell/user-dropdown/UserDropdown.tsx"
+    ]
+   },
+   {
+    "sha": "6f0c09d2be5ba2cedcded486cbdb07eb7620af80",
+    "date": "2025-12-11",
+    "subject": "feat: add booker lifecycle SDK events for embed tracking (#25569)",
+    "files": [
+     "packages/features/bookings/Booker/utils/event.ts"
+    ]
+   },
+   {
+    "sha": "f3a37886e37d1c37c72dd31566ba23736185d83a",
+    "date": "2026-01-09",
+    "subject": "chore: Integrate reschedule request booking audit (#26527)",
+    "files": [
+     "packages/features/booking-audit/lib/actions/RescheduleRequestedAuditActionService.ts"
+    ]
+   },
+   {
+    "sha": "eae60043bb326881c47de197dd7e468ef94cf4c3",
+    "date": "2022-10-27",
+    "subject": "[CAL-183] email and calendar still use old “cancel/reschedule” screens (#5149)",
+    "files": [
+     "apps/web/pages/cancel/[uid].tsx"
+    ]
+   },
+   {
+    "sha": "dac336894cbc920a38914da7438387caf03057c3",
+    "date": "2025-02-19",
+    "subject": "feat: Add 'Monobot CX' web application into cal.com app-store (#18505)",
+    "files": [
+     "packages/app-store/apps.metadata.generated.ts",
+     "packages/app-store/apps.server.generated.ts",
+     "packages/app-store/monobot/api/add.ts",
+     "packages/app-store/monobot/api/index.ts",
+     "packages/app-store/monobot/index.ts"
+    ]
+   },
+   {
+    "sha": "c1b41d825156ddbc6e25e677a8f2a4237f9c8c21",
+    "date": "2022-10-17",
+    "subject": "Wrong focus ring on Help Dropdown (#5049)",
+    "files": [
+     "packages/ui/v2/core/Shell.tsx"
+    ]
+   },
+   {
+    "sha": "e4eeb11a61f0460928b2cf7cfd403798d30d664a",
+    "date": "2025-06-30",
+    "subject": "fix: fix request reschedule - not allowing reschedule of cancelled booking (#22115)",
+    "files": [
+     "apps/web/lib/reschedule/[uid]/getServerSideProps.ts"
+    ]
+   },
+   {
+    "sha": "d9aef5b6a6c971f89ef4cf360f05257297a37417",
+    "date": "2026-01-08",
+    "subject": "fix: add URL validation for logo fields (#26522)",
+    "files": [
+     "apps/web/app/api/logo/route.ts"
+    ]
+   },
+   {
+    "sha": "54343aa685ae8f33159d2f485ec4a57bad5c574a",
+    "date": "2026-09-20",
+    "subject": "fix: restore @ts-expect-error for CacheProvider type mismatch (#30171)",
+    "files": [
+     "apps/web/app/providers.tsx",
+     "apps/web/pages/_app.tsx"
+    ]
+   },
+   {
+    "sha": "9e08cf88f4241feda31e676ab6eb5c498d4d099e",
+    "date": "2023-02-24",
+    "subject": "removed SSR trpc calls instead SPA for logged in pages (#6936)",
+    "files": [
+     "apps/web/pages/availability/index.tsx",
+     "apps/web/pages/event-types/index.tsx",
+     "apps/web/pages/settings/admin/apps/[category].tsx",
+     "apps/web/pages/settings/admin/apps/index.tsx",
+     "apps/web/pages/settings/admin/impersonation.tsx",
+     "apps/web/pages/settings/admin/index.tsx",
+     "apps/web/pages/settings/billing/index.tsx",
+     "apps/web/pages/settings/developer/api-keys.tsx",
+     "apps/web/pages/settings/my-account/appearance.tsx",
+     "apps/web/pages/settings/my-account/calendars.tsx",
+     "apps/web/pages/settings/my-account/general.tsx",
+     "apps/web/pages/settings/my-account/profile.tsx",
+     "apps/web/pages/settings/security/password.tsx",
+     "apps/web/pages/settings/security/sso.tsx",
+     "apps/web/pages/settings/security/two-factor-auth.tsx",
+     "apps/web/pages/settings/teams/[id]/appearance.tsx",
+     "apps/web/pages/settings/teams/[id]/billing.tsx",
+     "apps/web/pages/settings/teams/[id]/members.tsx",
+     "apps/web/pages/settings/teams/[id]/profile.tsx",
+     "apps/web/pages/settings/teams/[id]/sso.tsx",
+     "apps/web/pages/settings/teams/new/index.tsx",
+     "apps/web/pages/teams/index.tsx",
+     "apps/web/pages/workflows/index.tsx"
+    ]
+   },
+   {
+    "sha": "558140fdd649e3ec19c9e7bac5743d51e1e204bd",
+    "date": "2025-05-09",
+    "subject": "fix: sentry builds (#20310)",
+    "files": [
+     "apps/web/app/global-error.tsx",
+     "apps/web/instrumentation-client.ts",
+     "apps/web/next.config.js",
+     "apps/web/sentry.edge.config.ts",
+     "apps/web/sentry.server.config.ts"
+    ]
+   }
+  ]
+ },
+ "shape": {
+  "commits": 3566,
+  "filesChecked": 27079,
+  "unparsed": 0,
+  "confirmed": 140,
+  "kept": 140,
+  "candidates": [
+   {
+    "sha": "f3e07c5223d5f1efe9f483c3ec9d76c0648ae967",
+    "date": "2026-04-08",
+    "subject": "chore(member-invite): early return for pending mutations while copying invite link (#28753)",
+    "file": "apps/web/modules/ee/teams/components/MemberInvitationModal.tsx",
+    "rule": "double-submit",
+    "fn": "MemberInvitationModal",
+    "construct": "jsx:disabled={isCopying || createInviteMutation.isPending}"
+   },
+   {
+    "sha": "e2add3f2c921e61b1b08021cb336d84313f20dbb",
+    "date": "2026-03-05",
+    "subject": "feat: enable microsoft sign ups (#28080)",
+    "file": "apps/web/modules/signup-view.tsx",
+    "rule": "double-submit",
+    "fn": "Signup",
+    "construct": "jsx:disabled={isGoogleLoading}"
+   },
+   {
+    "sha": "9a5323bbb681e1ff488a4042ed9d83cfc0a9c732",
+    "date": "2026-02-05",
+    "subject": "feat: add delete confirmation dialog to webhook list items (#26305)",
+    "file": "apps/web/modules/webhooks/components/EventTypeWebhookListItem.tsx",
+    "rule": "double-submit",
+    "fn": "EventTypeWebhookListItem",
+    "construct": "jsx:disabled={deleteWebhook.isPending}"
+   },
+   {
+    "sha": "9a5323bbb681e1ff488a4042ed9d83cfc0a9c732",
+    "date": "2026-02-05",
+    "subject": "feat: add delete confirmation dialog to webhook list items (#26305)",
+    "file": "apps/web/modules/webhooks/components/WebhookListItem.tsx",
+    "rule": "double-submit",
+    "fn": "WebhookListItem",
+    "construct": "jsx:disabled={deleteWebhook.isPending}"
+   },
+   {
+    "sha": "4228f576b11fa0423194ff1650ee6ee853657a34",
+    "date": "2026-01-27",
+    "subject": "Revert \"fix: cancel download fetch when progress toast is closed (#27151)\"",
+    "file": "apps/web/modules/bookings/components/BookingsCsvDownload.tsx",
+    "rule": "double-submit",
+    "fn": "BookingsCsvDownload",
+    "construct": "guard:isUserPending || !isOrgUser"
+   },
+   {
+    "sha": "8c39210a1215d71243bcb3f9eea7778e65b93990",
+    "date": "2026-01-22",
+    "subject": "fix: scroll issues in Embed (#26583)",
+    "file": "apps/web/modules/bookings/components/Booker.tsx",
+    "rule": "double-submit",
+    "fn": "BookerComponent",
+    "construct": "jsx:isLoading={schedule.isPending}"
+   },
+   {
+    "sha": "4d9e726fef2ac223512eb451418dd56a0f00ffa9",
+    "date": "2026-01-16",
+    "subject": "fix: make SSR-safe and fix ESLint warning for Beacon in UserDropdown (#24275)",
+    "file": "apps/web/modules/shell/user-dropdown/UserDropdown.tsx",
+    "rule": "timer-overlap",
+    "fn": "UserDropdown",
+    "construct": "clearInterval(intervalId)"
+   },
+   {
+    "sha": "383314d3e26d0608eaf6a6bc1cc9a4061cac1c9b",
+    "date": "2026-01-13",
+    "subject": "feat: add skip trial feature for teams/orgs billing page (#26584)",
+    "file": "apps/web/modules/settings/billing/billing-view.tsx",
+    "rule": "double-submit",
+    "fn": "BillingView",
+    "construct": "jsx:loading={isLoadingStatus}"
+   },
+   {
+    "sha": "45712157946a93067b21c8ca25206d9d71204807",
+    "date": "2026-01-07",
+    "subject": "feat(calendar-subscription): add telemetry metrics for cache performance and webhook calls (#26501)",
+    "file": "packages/features/calendar-subscription/lib/CalendarSubscriptionService.ts",
+    "rule": "stuck-wait",
+    "fn": "CalendarSubscriptionService.processEvents",
+    "construct": "catch:span.setAttribute(\"errorMessage\", err instanceof Error ? err.message : \"Unknown error\");span.setAttribute(\"success\", false)"
+   },
+   {
+    "sha": "056922b6ee44c01a0cdf018fd7eecd537dd7a4d8",
+    "date": "2025-12-18",
+    "subject": "feat: add webhook versioning (#23861)",
+    "file": "packages/features/webhooks/pages/webhook-edit-view.tsx",
+    "rule": "double-submit",
+    "fn": "EditWebhookView",
+    "construct": "guard:isPending || !webhook"
+   },
+   {
+    "sha": "d03f45dd0f1b710132aeb6bf01a3a1d3eff046fc",
+    "date": "2025-11-25",
+    "subject": "fix: Onboarding v3 - create team then invite. (#25364)",
+    "file": "apps/web/modules/onboarding/teams/details/team-details-view.tsx",
+    "rule": "double-submit",
+    "fn": "TeamDetailsView",
+    "construct": "jsx:disabled={!isSlugValid || !teamName || !teamSlug || isSubmitting}"
+   },
+   {
+    "sha": "956f81fab3f969040ecbed4e27b0246d857eb37c",
+    "date": "2025-11-20",
+    "subject": "chore: tidy up onboarding with new animations and illustrations (#25124)",
+    "file": "apps/web/modules/onboarding/getting-started/onboarding-view.tsx",
+    "rule": "double-submit",
+    "fn": "OnboardingView",
+    "construct": "jsx:disabled={isPending}"
+   },
+   {
+    "sha": "956f81fab3f969040ecbed4e27b0246d857eb37c",
+    "date": "2025-11-20",
+    "subject": "chore: tidy up onboarding with new animations and illustrations (#25124)",
+    "file": "apps/web/modules/onboarding/organization/invite/email/organization-invite-email-view.tsx",
+    "rule": "double-submit",
+    "fn": "OrganizationInviteEmailView",
+    "construct": "jsx:loading={isSubmitting}"
+   },
+   {
+    "sha": "956f81fab3f969040ecbed4e27b0246d857eb37c",
+    "date": "2025-11-20",
+    "subject": "chore: tidy up onboarding with new animations and illustrations (#25124)",
+    "file": "apps/web/modules/onboarding/personal/calendar/personal-calendar-view.tsx",
+    "rule": "timer-overlap",
+    "fn": "PersonalCalendarView",
+    "construct": "clearTimeout(timeoutId)"
+   },
+   {
+    "sha": "956f81fab3f969040ecbed4e27b0246d857eb37c",
+    "date": "2025-11-20",
+    "subject": "chore: tidy up onboarding with new animations and illustrations (#25124)",
+    "file": "apps/web/modules/onboarding/personal/calendar/personal-calendar-view.tsx",
+    "rule": "double-submit",
+    "fn": "PersonalCalendarView",
+    "construct": "jsx:disabled={queryIntegrations.isPending || isSubmitting}"
+   },
+   {
+    "sha": "956f81fab3f969040ecbed4e27b0246d857eb37c",
+    "date": "2025-11-20",
+    "subject": "chore: tidy up onboarding with new animations and illustrations (#25124)",
+    "file": "apps/web/modules/onboarding/teams/invite/email/team-invite-email-view.tsx",
+    "rule": "double-submit",
+    "fn": "TeamInviteEmailView",
+    "construct": "jsx:loading={isSubmitting}"
+   },
+   {
+    "sha": "02b1393ff428cfbc7b8a9f7ebac3a74ab5f9e70c",
+    "date": "2025-11-07",
+    "subject": "chore: Update personal and team onboarding flows (remove profile/video steps, add settings, improve team invites) (#24947)",
+    "file": "apps/web/modules/onboarding/personal/calendar/personal-calendar-view.tsx",
+    "rule": "double-submit",
+    "fn": "PersonalCalendarView",
+    "construct": "jsx:disabled={queryIntegrations.isPending || isSubmitting}"
+   },
+   {
+    "sha": "02b1393ff428cfbc7b8a9f7ebac3a74ab5f9e70c",
+    "date": "2025-11-07",
+    "subject": "chore: Update personal and team onboarding flows (remove profile/video steps, add settings, improve team invites) (#24947)",
+    "file": "apps/web/modules/onboarding/teams/invite/team-invite-view.tsx",
+    "rule": "double-submit",
+    "fn": "TeamInviteView",
+    "construct": "jsx:loading={isSubmitting}"
+   },
+   {
+    "sha": "c196ff1095ae43aa62cc7ebbe993523303796315",
+    "date": "2025-11-05",
+    "subject": "feat: link email to participant (requireEmailForGuests) (#24661)",
+    "file": "apps/web/modules/videos/views/videos-single-view.tsx",
+    "rule": "stuck-wait",
+    "fn": "LogInOverlay.handleContinueAsGuest",
+    "construct": "catch:setError(errorMessage);setIsLoading(false)"
+   },
+   {
+    "sha": "c196ff1095ae43aa62cc7ebbe993523303796315",
+    "date": "2025-11-05",
+    "subject": "feat: link email to participant (requireEmailForGuests) (#24661)",
+    "file": "apps/web/modules/videos/views/videos-single-view.tsx",
+    "rule": "double-submit",
+    "fn": "LogInOverlay",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "a8154f94051cc9c8345ebd66df2023586aa859e0",
+    "date": "2025-10-01",
+    "subject": "feat(ui/api-keys): add confirmation dialog for API key deletion (#24118)",
+    "file": "packages/features/ee/api-keys/components/ApiKeyListItem.tsx",
+    "rule": "double-submit",
+    "fn": "ApiKeyListItem",
+    "construct": "jsx:isPending={deleteApiKey.isPending}"
+   },
+   {
+    "sha": "cfadd2e8929970a3283e0a776bf837e662f39754",
+    "date": "2025-09-14",
+    "subject": "feat: cal ai promo design (#23651)",
+    "file": "packages/features/ee/workflows/components/WorkflowStepContainer.tsx",
+    "rule": "double-submit",
+    "fn": "WorkflowStepContainer",
+    "construct": "jsx:loading={unsubscribePhoneNumberMutation.isPending}"
+   },
+   {
+    "sha": "1d25265c56e3292d32bdc3331f15333e18cbc118",
+    "date": "2025-09-11",
+    "subject": "feat: workflows v3 UI (#22772)",
+    "file": "packages/features/ee/workflows/pages/workflow.tsx",
+    "rule": "double-submit",
+    "fn": "WorkflowPage",
+    "construct": "jsx:loading={updateMutation.isPending}"
+   },
+   {
+    "sha": "ba50268634c8e8d8912037d5fb5fbe63d6369e45",
+    "date": "2025-09-10",
+    "subject": "feat: support auto create agent (#23493)",
+    "file": "packages/features/ee/workflows/components/WorkflowStepContainer.tsx",
+    "rule": "effect-race",
+    "fn": "WorkflowStepContainer",
+    "construct": "flag:currentStepIndex"
+   },
+   {
+    "sha": "a7889984a0bf714fb100a4c751ad52ac06047c8d",
+    "date": "2025-09-09",
+    "subject": "fix: design improvements for log in screen for cal video (#22359)",
+    "file": "apps/web/modules/videos/views/videos-single-view.tsx",
+    "rule": "double-submit",
+    "fn": "LogInOverlay",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "6c069a4afe112ad34f6085a1945d2954d21dca38",
+    "date": "2025-09-02",
+    "subject": "feat: skip onboarding and fix UI for redirect apps (#23115)",
+    "file": "apps/web/components/apps/AppPage.tsx",
+    "rule": "double-submit",
+    "fn": "AppPage.installOrDisconnectAppButton",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "d4bff9d6b14aa9965bb108c0f956768fb969a972",
+    "date": "2025-08-29",
+    "subject": "feat: Cal.ai Self Serve #2  (#22995)",
+    "file": "packages/features/ee/workflows/components/WorkflowStepContainer.tsx",
+    "rule": "double-submit",
+    "fn": "WorkflowStepContainer",
+    "construct": "jsx:disabled={verifyEmailCodeMutation.isPending || props.readOnly}"
+   },
+   {
+    "sha": "19563aa697c16cd42f762de202e353a5e585e55e",
+    "date": "2025-07-09",
+    "subject": "feat: Self hosted onboarding (#22102)",
+    "file": "apps/web/components/setup/AdminUser.tsx",
+    "rule": "double-submit",
+    "fn": "AdminUser",
+    "construct": "jsx:loading={formMethods.formState.isSubmitting}"
+   },
+   {
+    "sha": "4edb39616d8c822c99931716d4724617f05749de",
+    "date": "2025-06-23",
+    "subject": "feat: download credit expense log button (#21771)",
+    "file": "apps/web/modules/settings/billing/components/BillingCredits.tsx",
+    "rule": "double-submit",
+    "fn": "BillingCredits",
+    "construct": "guard:isLoading && teamId"
+   },
+   {
+    "sha": "d1f7b043e87eedd271137a831fb13708cedd897e",
+    "date": "2025-05-23",
+    "subject": "chore: Improve error handling for avatar API, shouldn't result in timeouts (#21493)",
+    "file": "packages/features/auth/signup/utils/prefillAvatar.ts",
+    "rule": "timer-overlap",
+    "fn": "getImageUrlAvatarAPI",
+    "construct": "clearTimeout(timeout)"
+   },
+   {
+    "sha": "d51e03b14baf747d476d45695ec38eb2d601ec73",
+    "date": "2025-05-01",
+    "subject": "feat: routing v3 design (#20607)",
+    "file": "packages/app-store/routing-forms/components/InfoLostWarningDialog.tsx",
+    "rule": "double-submit",
+    "fn": "InfoLostWarningDialog",
+    "construct": "jsx:disabled={isSubmitting}"
+   },
+   {
+    "sha": "77b656024a7b37bb05883c40cd432f929f55f6d5",
+    "date": "2025-04-15",
+    "subject": "feat: placeholder component for user dropdown to remove layout shift (#20696)",
+    "file": "packages/features/shell/user-dropdown/UserDropdown.tsx",
+    "rule": "double-submit",
+    "fn": "UserDropdown",
+    "construct": "jsx:disabled={isPending}"
+   },
+   {
+    "sha": "f039e116d7c8be12a8a31533ae2be6c86658cd7f",
+    "date": "2025-04-01",
+    "subject": "fix: eventTypeId filter on Download at /insights (#20463)",
+    "file": "packages/features/insights/filters/Download/Download.tsx",
+    "rule": "stuck-wait",
+    "fn": "Download.handleDownloadClick",
+    "construct": "finally:setIsDownloading(false)"
+   },
+   {
+    "sha": "ecd85cd15a4aaf4fb024be96ecccc18f850af324",
+    "date": "2025-03-25",
+    "subject": "feat: enhance onboarding steps with loading state and button component (#20350)",
+    "file": "apps/web/components/getting-started/steps-views/ConnectCalendars.tsx",
+    "rule": "double-submit",
+    "fn": "ConnectedCalendars",
+    "construct": "jsx:loading={isPageLoading}"
+   },
+   {
+    "sha": "ecd85cd15a4aaf4fb024be96ecccc18f850af324",
+    "date": "2025-03-25",
+    "subject": "feat: enhance onboarding steps with loading state and button component (#20350)",
+    "file": "apps/web/components/getting-started/steps-views/ConnectedVideoStep.tsx",
+    "rule": "double-submit",
+    "fn": "ConnectedVideoStep",
+    "construct": "jsx:loading={isPageLoading}"
+   },
+   {
+    "sha": "be77ac133c1fec0d9ca6e20164667e0eeaea492d",
+    "date": "2025-03-03",
+    "subject": "feat: Domain-wide delegation for Google Calendar and Google Meet (#16622)",
+    "file": "apps/web/components/apps/AppPage.tsx",
+    "rule": "double-submit",
+    "fn": "AppPage.onSuccess",
+    "construct": "guard:data?.setupPending"
+   },
+   {
+    "sha": "be77ac133c1fec0d9ca6e20164667e0eeaea492d",
+    "date": "2025-03-03",
+    "subject": "feat: Domain-wide delegation for Google Calendar and Google Meet (#16622)",
+    "file": "apps/web/components/getting-started/components/AppConnectionItem.tsx",
+    "rule": "double-submit",
+    "fn": "AppConnectionItem",
+    "construct": "jsx:loading={setDefaultConferencingApp.isPending}"
+   },
+   {
+    "sha": "8612fa71c77564a27d1af31d14096959e01c5300",
+    "date": "2025-02-26",
+    "subject": "feat: Manage Team ooo or crud (#16456)",
+    "file": "packages/features/settings/outOfOffice/CreateOrEditOutOfOfficeModal.tsx",
+    "rule": "double-submit",
+    "fn": "CreateOrEditOutOfOfficeEntryModal",
+    "construct": "jsx:disabled={isSubmitting || isReasonListPending}"
+   },
+   {
+    "sha": "bf9e9b4ae1975a7f0b9647f8d46049eb1f5e1c7b",
+    "date": "2025-02-19",
+    "subject": "fix: Show loading indicator when delete account API is in progress (#19361)",
+    "file": "apps/web/modules/settings/my-account/profile-view.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileView",
+    "construct": "jsx:loading={confirmPasswordMutation.isPending}"
+   },
+   {
+    "sha": "be1b9d1a79c5ee49ada82dc2a7d63fe94e05dbf3",
+    "date": "2025-01-29",
+    "subject": "feat: skip confirm step in booker (#18773)",
+    "file": "packages/features/bookings/Booker/Booker.tsx",
+    "rule": "double-submit",
+    "fn": "BookerComponent",
+    "construct": "jsx:isLoading={schedule.isPending}"
+   },
+   {
+    "sha": "be1b9d1a79c5ee49ada82dc2a7d63fe94e05dbf3",
+    "date": "2025-01-29",
+    "subject": "feat: skip confirm step in booker (#18773)",
+    "file": "packages/features/bookings/components/AvailableTimes.tsx",
+    "rule": "double-submit",
+    "fn": "SlotItem",
+    "construct": "jsx:disabled={ bookingFull || !!(slot.bookingUid && slot.bookingUid === bookingData?.uid) || loadingStates?.creatingBooking || loadingStates?.creatingRecurringBooking || isV"
+   },
+   {
+    "sha": "b48d0e1f48a3c331053178351f2b8a908c2c57db",
+    "date": "2024-12-27",
+    "subject": "remove yarnlock (#18377)",
+    "file": "apps/web/lib/plain/plainChat.tsx",
+    "rule": "effect-race",
+    "fn": "PlainChat",
+    "construct": "cleanup:() => window.removeEventListener(\"resize\", checkScreenSize)"
+   },
+   {
+    "sha": "49070b96aea5e8a7dce0549c245a50cc91106388",
+    "date": "2024-12-12",
+    "subject": "Revert \"feat: add text & numeric filters to insights routing responses (#18016)\"",
+    "file": "packages/features/users/components/UserTable/UserListTable.tsx",
+    "rule": "double-submit",
+    "fn": "UserListTable",
+    "construct": "jsx:loading={isDownloading}"
+   },
+   {
+    "sha": "803fc488c5e499ab02dec090147dc4e1ecb3c6e8",
+    "date": "2024-11-05",
+    "subject": "feat: Add feature to download routing form reports (#17400)",
+    "file": "packages/app-store/routing-forms/pages/reporting/[...appPages].tsx",
+    "rule": "double-submit",
+    "fn": "Result",
+    "construct": "jsx:loading={isFetchingNextPage}"
+   },
+   {
+    "sha": "e74718ac66f7f4d557c30c9b7d8d03506112187d",
+    "date": "2024-11-04",
+    "subject": "fix: ensure fetching all members before exporting csv (#17461)",
+    "file": "packages/features/users/components/UserTable/UserListTable.tsx",
+    "rule": "stuck-wait",
+    "fn": "UserListTable.handleDownload",
+    "construct": "finally:setIsDownloading(false)"
+   },
+   {
+    "sha": "e74718ac66f7f4d557c30c9b7d8d03506112187d",
+    "date": "2024-11-04",
+    "subject": "fix: ensure fetching all members before exporting csv (#17461)",
+    "file": "packages/features/users/components/UserTable/UserListTable.tsx",
+    "rule": "double-submit",
+    "fn": "UserListTable",
+    "construct": "jsx:loading={isDownloading}"
+   },
+   {
+    "sha": "ebd5ca6cebefdd90baae7b0ce2a398978beb639a",
+    "date": "2024-10-31",
+    "subject": "fix: people filter in /bookings and create OOO modal (#17396)",
+    "file": "packages/features/bookings/components/PeopleFilter.tsx",
+    "rule": "double-submit",
+    "fn": "PeopleFilter",
+    "construct": "jsx:loading={queryMembers.isFetchingNextPage}"
+   },
+   {
+    "sha": "ebd5ca6cebefdd90baae7b0ce2a398978beb639a",
+    "date": "2024-10-31",
+    "subject": "fix: people filter in /bookings and create OOO modal (#17396)",
+    "file": "packages/features/settings/outOfOffice/CreateOrEditOutOfOfficeModal.tsx",
+    "rule": "double-submit",
+    "fn": "CreateOrEditOutOfOfficeEntryModal",
+    "construct": "jsx:disabled={isSubmitting}"
+   },
+   {
+    "sha": "55671db5fda73a4318637459b4132e3ce05fb88b",
+    "date": "2024-10-29",
+    "subject": "fix: virtualised member list for reassign (#17386)",
+    "file": "apps/web/components/dialog/ReassignDialog.tsx",
+    "rule": "double-submit",
+    "fn": "ReassignDialog",
+    "construct": "jsx:loading={roundRobinReassignMutation.isPending || roundRobinManualReassignMutation.isPending}"
+   },
+   {
+    "sha": "f0cfbede7ee1e03e3c75b891b306927c53359a16",
+    "date": "2024-10-15",
+    "subject": "fix: Fix TS error + set isPending on Button (#17118)",
+    "file": "apps/web/modules/settings/my-account/appearance-view.tsx",
+    "rule": "double-submit",
+    "fn": "AppearanceView",
+    "construct": "jsx:disabled={isBrandColorsFormSubmitting || !isBrandColorsFormDirty}"
+   },
+   {
+    "sha": "90f6c7e239982dc1d0b4a8fce0381688cb2bfbd4",
+    "date": "2024-09-26",
+    "subject": "feat: New UI for SignUp / Login (#16802)",
+    "file": "apps/web/modules/signup-view.tsx",
+    "rule": "double-submit",
+    "fn": "Signup",
+    "construct": "jsx:disabled={isGoogleLoading}"
+   },
+   {
+    "sha": "b879aeef0983585d2aa00c5b2e42a87dbdc7fbb4",
+    "date": "2024-09-23",
+    "subject": "feat: Update UI of signup / login pages (#16710)",
+    "file": "apps/web/modules/signup-view.tsx",
+    "rule": "double-submit",
+    "fn": "Signup",
+    "construct": "jsx:disabled={ !!formMethods.formState.errors.username || !!formMethods.formState.errors.email || premiumUsername || isSubmitting || isGoogleLoading }"
+   },
+   {
+    "sha": "860d173f0ad45d342b5dffced540ffac4db50bde",
+    "date": "2024-09-11",
+    "subject": "feat: instant meeting browser notifcations (#16480)",
+    "file": "packages/features/shell/Shell.tsx",
+    "rule": "double-submit",
+    "fn": "ShellMain",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "e362c37ff37a1704d532410c0aaa3716f8d1759a",
+    "date": "2024-09-11",
+    "subject": "fix: Location Change to Organizer Default Conferencing App (#16379)",
+    "file": "apps/web/components/dialog/EditLocationDialog.tsx",
+    "rule": "stuck-wait",
+    "fn": "EditLocationDialog",
+    "construct": "catch:setIsLocationUpdating(false)"
+   },
+   {
+    "sha": "e362c37ff37a1704d532410c0aaa3716f8d1759a",
+    "date": "2024-09-11",
+    "subject": "fix: Location Change to Organizer Default Conferencing App (#16379)",
+    "file": "apps/web/components/dialog/EditLocationDialog.tsx",
+    "rule": "double-submit",
+    "fn": "EditLocationDialog",
+    "construct": "jsx:disabled={isLocationUpdating}"
+   },
+   {
+    "sha": "7269b3ea6050482bd85ff4d2257bd2c68d57951b",
+    "date": "2024-09-11",
+    "subject": "revert: booking rejection reason from booking success page (#16584)",
+    "file": "apps/web/components/booking/BookingListItem.tsx",
+    "rule": "double-submit",
+    "fn": "BookingListItem",
+    "construct": "jsx:disabled={mutation.isPending}"
+   },
+   {
+    "sha": "779eb19e7a729a53e9949e02191eca8ebb6c3cdc",
+    "date": "2024-09-02",
+    "subject": "feat: browser push notifications (#14888)",
+    "file": "apps/web/modules/bookings/views/bookings-listing-view.tsx",
+    "rule": "double-submit",
+    "fn": "Bookings",
+    "construct": "jsx:loading={query.isFetchingNextPage}"
+   },
+   {
+    "sha": "19634073e9c964b1be4cb660817b33fa6eaea8ba",
+    "date": "2024-08-29",
+    "subject": "refactor: improve team members page performance (#16155)",
+    "file": "packages/features/ee/teams/pages/team-members-view.tsx",
+    "rule": "double-submit",
+    "fn": "MembersList",
+    "construct": "jsx:loading={isFetchingNextPage}"
+   },
+   {
+    "sha": "680e748b7a6cd619bfe2902f472385653d297cf3",
+    "date": "2024-08-19",
+    "subject": "feat: make the meeting duration time more visually toggleable (#15422)",
+    "file": "packages/features/bookings/components/event-meta/Duration.tsx",
+    "rule": "timer-overlap",
+    "fn": "EventDuration",
+    "construct": "clearTimeout(timeout)"
+   },
+   {
+    "sha": "dda4b17a7c81899bf5bce4cda5c7d72e6f2cd670",
+    "date": "2024-08-09",
+    "subject": "feat: Platform OAuthClient Webhooks (#16134)",
+    "file": "apps/web/components/settings/platform/oauth-clients/OAuthClientCard.tsx",
+    "rule": "double-submit",
+    "fn": "OAuthClientCard",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "3ab735ba9c265826c65b3030450f839ba97b9c3f",
+    "date": "2024-08-07",
+    "subject": "fix: display skeleton loader (#16114)",
+    "file": "apps/web/modules/event-types/views/event-types-listing-view.tsx",
+    "rule": "double-submit",
+    "fn": "InfiniteEventTypeList",
+    "construct": "jsx:isPending={deleteMutation.isPending}"
+   },
+   {
+    "sha": "c4104af8a211f9cba3cd461422614b799a90829e",
+    "date": "2024-07-08",
+    "subject": "feat: org-wide workflows (#15083)",
+    "file": "packages/features/ee/workflows/lib/reminders/providers/twilioProvider.ts",
+    "rule": "double-submit",
+    "fn": "scheduleSMS",
+    "construct": "guard:isSMSSendingLocked"
+   },
+   {
+    "sha": "bd6c471652dbab6895a0bcfb0fc068b36d321119",
+    "date": "2024-05-21",
+    "subject": "feat: Workflow — Send Email to Specific Email (#14815)",
+    "file": "packages/features/ee/workflows/components/WorkflowStepContainer.tsx",
+    "rule": "double-submit",
+    "fn": "WorkflowStepContainer",
+    "construct": "jsx:disabled={verifyEmailCodeMutation.isPending || props.readOnly}"
+   },
+   {
+    "sha": "bc42c272305b5a622b48388e1ff0a49079639e32",
+    "date": "2024-05-10",
+    "subject": "chore: dashboard fixes (#14968)",
+    "file": "apps/web/pages/settings/platform/index.tsx",
+    "rule": "double-submit",
+    "fn": "Platform",
+    "construct": "guard:isUserBillingDataLoading && !userBillingData"
+   },
+   {
+    "sha": "8e883a6b10011dc4d6c486d25b56b8e330ccfa5b",
+    "date": "2024-04-16",
+    "subject": "feat: update platform oauth client form (#14542)",
+    "file": "apps/web/components/settings/organizations/platform/oauth-clients/OAuthClientCard.tsx",
+    "rule": "double-submit",
+    "fn": "OAuthClientCard",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "4565c3311c83cc8d31cf0752af55a147653fd46a",
+    "date": "2024-04-11",
+    "subject": "feat: Implement the ability to login via multiple means when signed up via google/non-cal providers (#14082)",
+    "file": "apps/web/pages/settings/security/password.tsx",
+    "rule": "double-submit",
+    "fn": "PasswordView",
+    "construct": "jsx:disabled={ initialSessionTimeout === sessionTimeout || passwordMutation.isPending || sessionMutation.isPending }"
+   },
+   {
+    "sha": "9bd3a362a21c671a67b1ce51e6b8d87f050aa6fc",
+    "date": "2024-04-04",
+    "subject": "feat: added Rating Template to Workflows (#14215)",
+    "file": "apps/web/modules/bookings/views/bookings-single-view.tsx",
+    "rule": "double-submit",
+    "fn": "Success",
+    "construct": "jsx:loading={mutation.isPending}"
+   },
+   {
+    "sha": "b39cbea82b5a41ed49528c5cb72d7509d7d46303",
+    "date": "2024-03-19",
+    "subject": "chore: improve apple calendar message (#14139)",
+    "file": "packages/app-store/applecalendar/pages/setup/index.tsx",
+    "rule": "stuck-wait",
+    "fn": "AppleCalendarSetup",
+    "construct": "catch:setErrorMessage(t(\"unable_to_add_apple_calendar\"))"
+   },
+   {
+    "sha": "b1d31613d9d335253e6dc0e7767450568bc4701c",
+    "date": "2024-03-19",
+    "subject": "style: Provide Visual Feedback to Users Upon Button Click to Indicate Processing Time #13553 (#14137)",
+    "file": "apps/web/components/getting-started/steps-views/SetupAvailability.tsx",
+    "rule": "double-submit",
+    "fn": "SetupAvailability",
+    "construct": "jsx:disabled={availabilityForm.formState.isSubmitting}"
+   },
+   {
+    "sha": "b1d31613d9d335253e6dc0e7767450568bc4701c",
+    "date": "2024-03-19",
+    "subject": "style: Provide Visual Feedback to Users Upon Button Click to Indicate Processing Time #13553 (#14137)",
+    "file": "apps/web/components/getting-started/steps-views/UserProfile.tsx",
+    "rule": "double-submit",
+    "fn": "UserProfile",
+    "construct": "jsx:loading={mutation.isPending}"
+   },
+   {
+    "sha": "b1d31613d9d335253e6dc0e7767450568bc4701c",
+    "date": "2024-03-19",
+    "subject": "style: Provide Visual Feedback to Users Upon Button Click to Indicate Processing Time #13553 (#14137)",
+    "file": "apps/web/components/getting-started/steps-views/UserSettings.tsx",
+    "rule": "double-submit",
+    "fn": "UserSettings",
+    "construct": "jsx:disabled={mutation.isPending}"
+   },
+   {
+    "sha": "aeb54e64012b9778008f4a990cad2f878d1dab36",
+    "date": "2024-03-11",
+    "subject": "fix: Dsync bugs (#14027)",
+    "file": "packages/features/ee/dsync/components/ConfigureDirectorySync.tsx",
+    "rule": "double-submit",
+    "fn": "ConfigureDirectorySync",
+    "construct": "jsx:loading={deleteMutation.isPending}"
+   },
+   {
+    "sha": "51b2a15cb05daa76b69f45c254f284b4c31b4c1a",
+    "date": "2024-02-21",
+    "subject": "feat: Settings for dashboard theme that is separate from system  (#13779)",
+    "file": "apps/web/pages/settings/my-account/appearance.tsx",
+    "rule": "double-submit",
+    "fn": "AppearanceView",
+    "construct": "jsx:disabled={isBrandColorsFormSubmitting || !isBrandColorsFormDirty}"
+   },
+   {
+    "sha": "74eafa59e130fe7776570d13e73db91d070694c1",
+    "date": "2024-02-13",
+    "subject": "fix: loading animation of update buttons (#13131)",
+    "file": "apps/web/pages/settings/my-account/appearance.tsx",
+    "rule": "double-submit",
+    "fn": "AppearanceView",
+    "construct": "jsx:loading={mutation.isPending}"
+   },
+   {
+    "sha": "74eafa59e130fe7776570d13e73db91d070694c1",
+    "date": "2024-02-13",
+    "subject": "fix: loading animation of update buttons (#13131)",
+    "file": "packages/features/settings/BookerLayoutSelector.tsx",
+    "rule": "double-submit",
+    "fn": "BookerLayoutSelector",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "850e222f0ec2ff3f9a4f100da12277b3fca0b3a0",
+    "date": "2024-01-23",
+    "subject": "feat: instant meeting improvements (#13258)",
+    "file": "packages/features/bookings/Booker/components/RedirectToInstantMeetingModal.tsx",
+    "rule": "timer-overlap",
+    "fn": "RedirectToInstantMeetingModal",
+    "construct": "clearInterval(timer)"
+   },
+   {
+    "sha": "313bb8978976af0c60b8c8851f5e54a1562d2399",
+    "date": "2024-01-22",
+    "subject": "refactor: Booker Component (#13176)",
+    "file": "packages/features/bookings/Booker/components/BookEventForm/BookEventForm.tsx",
+    "rule": "double-submit",
+    "fn": "BookEventForm",
+    "construct": "jsx:loading={loadingStates.creatingInstantBooking}"
+   },
+   {
+    "sha": "b99ccb1a5a81f0a8370df7d6793bdf9858a1f497",
+    "date": "2024-01-05",
+    "subject": "fix: Can't resubmit otp while verifying email (#13034)",
+    "file": "packages/features/bookings/components/VerifyCodeDialog.tsx",
+    "rule": "double-submit",
+    "fn": "VerifyCodeDialog",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "7015c8909fc253c74fad1d0887455991fe2d94fe",
+    "date": "2024-01-02",
+    "subject": "fix: fix-animations on event-types/[type] page (#12900)",
+    "file": "apps/web/pages/event-types/[type]/index.tsx",
+    "rule": "timer-overlap",
+    "fn": "EventTypePage",
+    "construct": "clearTimeout(timeout)"
+   },
+   {
+    "sha": "200ce6932d7b154b3b1cb3fb1feac19e94f0195a",
+    "date": "2023-12-19",
+    "subject": "feat: Instant Meeting (#12345)",
+    "file": "packages/features/bookings/Booker/components/BookEventForm/BookEventForm.tsx",
+    "rule": "double-submit",
+    "fn": "BookEventFormChild",
+    "construct": "jsx:loading={createBookingMutation.isLoading || createRecurringBookingMutation.isLoading}"
+   },
+   {
+    "sha": "e9ea0fcc206d181b8b57a031004d74d7c0f49ba9",
+    "date": "2023-12-09",
+    "subject": "feat: add cal video logo whitelabel for organization (#12616)",
+    "file": "packages/features/ee/organizations/pages/settings/appearance.tsx",
+    "rule": "double-submit",
+    "fn": "OrgAppearanceView",
+    "construct": "jsx:disabled={isOrgThemeSubmitting || !isOrgThemeDirty}"
+   },
+   {
+    "sha": "75eaed1c4d069db25017de7781eb11ccc28c8153",
+    "date": "2023-12-07",
+    "subject": "fix: adding team members from organization tab that alredy exist (#11689)",
+    "file": "packages/features/ee/organizations/pages/settings/other-team-members-view.tsx",
+    "rule": "double-submit",
+    "fn": "MembersList",
+    "construct": "jsx:loading={isFetchingNextPage}"
+   },
+   {
+    "sha": "3d89809e67ccf0523372c0b6e36fd37c64990ede",
+    "date": "2023-12-01",
+    "subject": "fix: Signup options are not disabled (#12610)",
+    "file": "apps/web/pages/auth/login.tsx",
+    "rule": "double-submit",
+    "fn": "Login",
+    "construct": "jsx:disabled={formState.isSubmitting}"
+   },
+   {
+    "sha": "3d89809e67ccf0523372c0b6e36fd37c64990ede",
+    "date": "2023-12-01",
+    "subject": "fix: Signup options are not disabled (#12610)",
+    "file": "apps/web/pages/signup.tsx",
+    "rule": "double-submit",
+    "fn": "Signup",
+    "construct": "jsx:disabled={ !!formMethods.formState.errors.username || !!formMethods.formState.errors.email || premiumUsername || isSubmitting || isGoogleLoading }"
+   },
+   {
+    "sha": "a75ef8870bc688ae56bba45b4f9148d5e8244b91",
+    "date": "2023-12-01",
+    "subject": "fix: signup nit (#12585)",
+    "file": "apps/web/pages/signup.tsx",
+    "rule": "double-submit",
+    "fn": "Signup",
+    "construct": "jsx:loading={isGoogleLoading}"
+   },
+   {
+    "sha": "a4c1df365819d859e136b2267ffbfd93a4d2d17a",
+    "date": "2023-11-16",
+    "subject": "refactor: team settings redesign (#12230)",
+    "file": "packages/features/ee/teams/components/DisableTeamImpersonation.tsx",
+    "rule": "double-submit",
+    "fn": "DisableTeamImpersonation",
+    "construct": "guard:query.isLoading"
+   },
+   {
+    "sha": "9b348adb6a7d2eb422c98e96ca0ec9ff7547d9a8",
+    "date": "2023-10-19",
+    "subject": "fix: added loading state to button (#11624)",
+    "file": "apps/web/pages/auth/logout.tsx",
+    "rule": "double-submit",
+    "fn": "Logout",
+    "construct": "jsx:loading={btnLoading}"
+   },
+   {
+    "sha": "685be1663ef4704230142464e03ba8a2ab647857",
+    "date": "2023-09-28",
+    "subject": "refactor: Setting redesign (#11124)",
+    "file": "apps/web/pages/settings/my-account/calendars.tsx",
+    "rule": "double-submit",
+    "fn": "CalendarsView",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "685be1663ef4704230142464e03ba8a2ab647857",
+    "date": "2023-09-28",
+    "subject": "refactor: Setting redesign (#11124)",
+    "file": "apps/web/pages/settings/security/password.tsx",
+    "rule": "double-submit",
+    "fn": "PasswordView",
+    "construct": "jsx:loading={sessionMutation.isLoading}"
+   },
+   {
+    "sha": "685be1663ef4704230142464e03ba8a2ab647857",
+    "date": "2023-09-28",
+    "subject": "refactor: Setting redesign (#11124)",
+    "file": "packages/features/ee/api-keys/components/ApiKeyListItem.tsx",
+    "rule": "double-submit",
+    "fn": "ApiKeyListItem",
+    "construct": "jsx:disabled={deleteApiKey.isLoading}"
+   },
+   {
+    "sha": "85a1713897a07264a73551675c5434a9a37ce1f4",
+    "date": "2023-09-29",
+    "subject": "Revert \"refactor: Setting redesign (#11124)\"",
+    "file": "apps/web/pages/settings/security/impersonation.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileImpersonationView",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "4f3cf4f94863a248ec58641a73aeed61309bf75a",
+    "date": "2023-09-28",
+    "subject": "refactor: Setting redesign (#11124)",
+    "file": "apps/web/pages/settings/my-account/calendars.tsx",
+    "rule": "double-submit",
+    "fn": "CalendarsView",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "4f3cf4f94863a248ec58641a73aeed61309bf75a",
+    "date": "2023-09-28",
+    "subject": "refactor: Setting redesign (#11124)",
+    "file": "apps/web/pages/settings/security/password.tsx",
+    "rule": "double-submit",
+    "fn": "PasswordView",
+    "construct": "jsx:loading={sessionMutation.isLoading}"
+   },
+   {
+    "sha": "4f3cf4f94863a248ec58641a73aeed61309bf75a",
+    "date": "2023-09-28",
+    "subject": "refactor: Setting redesign (#11124)",
+    "file": "packages/features/ee/api-keys/components/ApiKeyListItem.tsx",
+    "rule": "double-submit",
+    "fn": "ApiKeyListItem",
+    "construct": "jsx:disabled={deleteApiKey.isLoading}"
+   },
+   {
+    "sha": "2648e2770fdf6f32c8d42ad6dc7e907bd5a40649",
+    "date": "2023-09-22",
+    "subject": "Update workflow.tsx to  add Loading/Progress indicator while saving the workflow (#11484)",
+    "file": "packages/features/ee/workflows/pages/workflow.tsx",
+    "rule": "double-submit",
+    "fn": "WorkflowPage",
+    "construct": "jsx:loading={updateMutation.isLoading}"
+   },
+   {
+    "sha": "1c1625d3fc475755ca0f4c23a832192b8b25afaa",
+    "date": "2023-09-12",
+    "subject": "fix: org admin delete other teams (#11247)",
+    "file": "packages/features/ee/organizations/pages/components/OtherTeamListItem.tsx",
+    "rule": "double-submit",
+    "fn": "OtherTeamListItem",
+    "construct": "jsx:isLoading={props.isLoading}"
+   },
+   {
+    "sha": "a7d8f0c84eabf21d1f9b6f9331e18201e6a6f047",
+    "date": "2023-09-04",
+    "subject": "fix: add loading to delete event dialog (#11102)",
+    "file": "apps/web/pages/event-types/index.tsx",
+    "rule": "double-submit",
+    "fn": "EventTypeList",
+    "construct": "jsx:isLoading={deleteMutation.isLoading}"
+   },
+   {
+    "sha": "5d491e0a126ee7e618c0cda64ae22ba1ad440874",
+    "date": "2023-08-25",
+    "subject": "fix: unauthorized after email change (#10821)",
+    "file": "apps/web/pages/settings/my-account/profile.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileView",
+    "construct": "jsx:loading={updateProfileMutation.isLoading}"
+   },
+   {
+    "sha": "59ea4d624ba684b286de312632abd2f1ec0b7543",
+    "date": "2023-08-08",
+    "subject": "feat: add loading state for buttons on settings page (#10643)",
+    "file": "apps/web/components/settings/EnableTwoFactorModal.tsx",
+    "rule": "double-submit",
+    "fn": "EnableTwoFactorModal",
+    "construct": "jsx:loading={isSubmitting}"
+   },
+   {
+    "sha": "59ea4d624ba684b286de312632abd2f1ec0b7543",
+    "date": "2023-08-08",
+    "subject": "feat: add loading state for buttons on settings page (#10643)",
+    "file": "apps/web/pages/settings/security/impersonation.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileImpersonationView",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "59ea4d624ba684b286de312632abd2f1ec0b7543",
+    "date": "2023-08-08",
+    "subject": "feat: add loading state for buttons on settings page (#10643)",
+    "file": "apps/web/pages/settings/security/password.tsx",
+    "rule": "double-submit",
+    "fn": "PasswordView",
+    "construct": "jsx:disabled={isDisabled || passwordMutation.isLoading || sessionMutation.isLoading}"
+   },
+   {
+    "sha": "4d9a7c1b69ec5166c1e721e62d2d57742f7ad517",
+    "date": "2023-08-09",
+    "subject": "feat: Added loading animation in button while performing update mutation (#10622)",
+    "file": "apps/web/pages/settings/my-account/general.tsx",
+    "rule": "double-submit",
+    "fn": "GeneralView",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "123ecf370033d58b0433614d6bc16d38ef7aefdc",
+    "date": "2023-08-04",
+    "subject": "feat: show dialog when changing email after using Google Login (#9611)",
+    "file": "apps/web/pages/settings/my-account/profile.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileView",
+    "construct": "jsx:disabled={updateProfileMutation.isLoading}"
+   },
+   {
+    "sha": "1ec9a6924cc276f7bb294aad39b7764637c932b1",
+    "date": "2023-07-19",
+    "subject": "feddback added (#10221)",
+    "file": "apps/web/pages/availability/[schedule].tsx",
+    "rule": "double-submit",
+    "fn": "Availability",
+    "construct": "jsx:loading={updateMutation.isLoading}"
+   },
+   {
+    "sha": "dad4fd17fb62d84d103804684c2e5889570dabaf",
+    "date": "2023-07-17",
+    "subject": "fix: Improve continue button on org-add-team and validations [CAL-2015] (#10122)",
+    "file": "packages/features/ee/organizations/components/AddNewTeamsForm.tsx",
+    "rule": "late-answer",
+    "fn": "AddNewTeamsForm",
+    "construct": "counter === 5"
+   },
+   {
+    "sha": "4aaf5da36dad6b64ddc536bfa115bcaedb45ba69",
+    "date": "2023-07-14",
+    "subject": "fix: no feedback on buttons on /getting-started page. (#10152)",
+    "file": "apps/web/components/getting-started/components/AppConnectionItem.tsx",
+    "rule": "double-submit",
+    "fn": "AppConnectionItem",
+    "construct": "jsx:loading={buttonProps?.isLoading}"
+   },
+   {
+    "sha": "6d19cc22a5f20efb2c70ce23a2dfaf9dd0d6521c",
+    "date": "2023-07-10",
+    "subject": "fix: cancel button not working on payment page (#10006)",
+    "file": "packages/features/ee/payments/components/Payment.tsx",
+    "rule": "double-submit",
+    "fn": "PaymentForm",
+    "construct": "jsx:loading={state.status === \"processing\"}"
+   },
+   {
+    "sha": "c8f7b363076f98462b7a34263b391223515c0d7f",
+    "date": "2023-07-06",
+    "subject": "feat: Fix invite bug - added tests (#9945)",
+    "file": "packages/features/ee/organizations/pages/settings/members.tsx",
+    "rule": "double-submit",
+    "fn": "MembersView",
+    "construct": "jsx:isLoading={inviteMemberMutation.isLoading}"
+   },
+   {
+    "sha": "c8f7b363076f98462b7a34263b391223515c0d7f",
+    "date": "2023-07-06",
+    "subject": "feat: Fix invite bug - added tests (#9945)",
+    "file": "packages/features/ee/teams/components/AddNewTeamMembers.tsx",
+    "rule": "double-submit",
+    "fn": "AddNewTeamMembersForm",
+    "construct": "jsx:disabled={publishTeamMutation.isLoading}"
+   },
+   {
+    "sha": "c8f7b363076f98462b7a34263b391223515c0d7f",
+    "date": "2023-07-06",
+    "subject": "feat: Fix invite bug - added tests (#9945)",
+    "file": "packages/features/ee/teams/components/MemberInvitationModal.tsx",
+    "rule": "double-submit",
+    "fn": "MemberInvitationModal",
+    "construct": "jsx:loading={props.isLoading || createInviteMutation.isLoading}"
+   },
+   {
+    "sha": "c8f7b363076f98462b7a34263b391223515c0d7f",
+    "date": "2023-07-06",
+    "subject": "feat: Fix invite bug - added tests (#9945)",
+    "file": "packages/features/ee/teams/components/TeamListItem.tsx",
+    "rule": "double-submit",
+    "fn": "TeamListItem",
+    "construct": "jsx:isLoading={props.isLoading}"
+   },
+   {
+    "sha": "c8f7b363076f98462b7a34263b391223515c0d7f",
+    "date": "2023-07-06",
+    "subject": "feat: Fix invite bug - added tests (#9945)",
+    "file": "packages/features/ee/teams/pages/team-members-view.tsx",
+    "rule": "double-submit",
+    "fn": "MembersView",
+    "construct": "jsx:isLoading={inviteMemberMutation.isLoading}"
+   },
+   {
+    "sha": "04ed36cfcf266a701815d25c81b4f48dedcc51a7",
+    "date": "2023-06-27",
+    "subject": "fix: Slot reservation in new booker (#9769)",
+    "file": "packages/features/bookings/Booker/components/BookEventForm/BookEventForm.tsx",
+    "rule": "timer-overlap",
+    "fn": "BookEventForm",
+    "construct": "clearInterval(interval)"
+   },
+   {
+    "sha": "6daa69cff9bdab2b2cb5dc2a597c7dafe353e98b",
+    "date": "2023-05-30",
+    "subject": "fix: loader animation in profile update button (#9162)",
+    "file": "apps/web/pages/settings/my-account/profile.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileView",
+    "construct": "jsx:isLoading={mutation.isLoading}"
+   },
+   {
+    "sha": "6daa69cff9bdab2b2cb5dc2a597c7dafe353e98b",
+    "date": "2023-05-30",
+    "subject": "fix: loader animation in profile update button (#9162)",
+    "file": "apps/web/pages/settings/my-account/profile.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileForm",
+    "construct": "jsx:loading={isLoading}"
+   },
+   {
+    "sha": "877220caa06bb21089020bb969c4c6bf9d408a9c",
+    "date": "2023-04-19",
+    "subject": "Event Type: Title not displayed in the mobile view (#7451)",
+    "file": "apps/web/pages/availability/[schedule].tsx",
+    "rule": "double-submit",
+    "fn": "Availability",
+    "construct": "jsx:isLoading={deleteMutation.isLoading}"
+   },
+   {
+    "sha": "e478a4635824f8a6c8e84c14ebdcda3bdf426344",
+    "date": "2023-04-13",
+    "subject": "Feature: Reserve slots currently being booked (#6909)",
+    "file": "apps/web/components/booking/pages/BookingPage.tsx",
+    "rule": "timer-overlap",
+    "fn": "BookingPage",
+    "construct": "clearInterval(interval)"
+   },
+   {
+    "sha": "5170fc242435eb058fef21c2f74f20176dc8598a",
+    "date": "2023-04-12",
+    "subject": "Managed event-types (#6876)",
+    "file": "apps/web/pages/event-types/[type]/index.tsx",
+    "rule": "double-submit",
+    "fn": "EventTypePage",
+    "construct": "jsx:isLoading={formMethods.formState.isSubmitting}"
+   },
+   {
+    "sha": "4f03f8e66d20e4295bbbfe62a22effbfb564023f",
+    "date": "2023-04-09",
+    "subject": "feat: dynamically elapse time left timer (#7938)",
+    "file": "apps/web/pages/video/[uid].tsx",
+    "rule": "timer-overlap",
+    "fn": "ProgressBar",
+    "construct": "clearTimeout(timeoutRef.current)"
+   },
+   {
+    "sha": "f4c3ab64310fc2b774e4bba8634794869908362f",
+    "date": "2023-03-03",
+    "subject": "Availability uiux improvements (#7466)",
+    "file": "apps/web/pages/availability/[schedule].tsx",
+    "rule": "double-submit",
+    "fn": "Availability",
+    "construct": "jsx:isLoading={deleteMutation.isLoading}"
+   },
+   {
+    "sha": "7ee59670755ffa47621f416205ec71776b15ab88",
+    "date": "2023-02-01",
+    "subject": "feat: add theming options to teams (#6807)",
+    "file": "packages/features/ee/teams/pages/team-appearance-view.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileView",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "e121615d3637776dd787be3abcb0c60b8e7e7ce2",
+    "date": "2023-02-01",
+    "subject": "fix: installed apps and admin apps layout spacing issues. (#6753)",
+    "file": "apps/web/components/AppListCard.tsx",
+    "rule": "timer-overlap",
+    "fn": "AppListCard",
+    "construct": "clearTimeout(timeoutRef.current)"
+   },
+   {
+    "sha": "c2f150dbab12e4a1bf4a258e023503a806fa95a0",
+    "date": "2022-12-15",
+    "subject": "Feat/verify phone number (#6035)",
+    "file": "packages/features/ee/workflows/components/WorkflowStepContainer.tsx",
+    "rule": "double-submit",
+    "fn": "WorkflowStepContainer",
+    "construct": "jsx:disabled={verifyPhoneNumberMutation.isLoading}"
+   },
+   {
+    "sha": "d9a8ab3864c7d3d96638b897515ca0ffd3734f30",
+    "date": "2022-11-24",
+    "subject": "fix: disable update button when nothing changed (#5592)",
+    "file": "apps/web/pages/settings/my-account/appearance.tsx",
+    "rule": "double-submit",
+    "fn": "AppearanceView",
+    "construct": "guard:isLoading"
+   },
+   {
+    "sha": "ccc2bdd25e7a8172f13911dcf255361f247d65fa",
+    "date": "2022-11-23",
+    "subject": "🧹 One `calcom/ui` import to rule them all (#5561)",
+    "file": "packages/features/ee/workflows/pages/index.tsx",
+    "rule": "double-submit",
+    "fn": "WorkflowsPage",
+    "construct": "jsx:loading={createMutation.isLoading}"
+   },
+   {
+    "sha": "d7226fc3d4b29eb5c0dbd462073c3606fc586008",
+    "date": "2022-11-12",
+    "subject": "fix: disable button and handle submit when loading (#5496)",
+    "file": "packages/features/ee/teams/components/CreateANewTeamForm.tsx",
+    "rule": "double-submit",
+    "fn": "CreateANewTeamForm",
+    "construct": "jsx:disabled={createTeamMutation.isLoading}"
+   },
+   {
+    "sha": "b3d74e575a3def29ef2480f61194dd397eca613e",
+    "date": "2022-11-01",
+    "subject": "Provide update feedback (#5319)",
+    "file": "apps/web/components/v2/eventtype/EventTypeSingleLayout.tsx",
+    "rule": "double-submit",
+    "fn": "EventTypeSingleLayout",
+    "construct": "jsx:isLoading={deleteMutation.isLoading}"
+   },
+   {
+    "sha": "58453d0f2f6bc95b937e8ee5066c8b2f66c3bb74",
+    "date": "2022-10-07",
+    "subject": "/event-types/detail wrong empty screen for workflows (#4757)",
+    "file": "packages/features/ee/workflows/components/v2/EventWorkflowsTab.tsx",
+    "rule": "double-submit",
+    "fn": "EventWorkflowsTab",
+    "construct": "jsx:loading={createMutation.isLoading}"
+   },
+   {
+    "sha": "fc74b686b6ee80adb5ddf35c6995e0074fb8d79d",
+    "date": "2022-09-15",
+    "subject": "Hotfix/fix tests (#4494)",
+    "file": "apps/web/pages/v2/settings/security/password.tsx",
+    "rule": "double-submit",
+    "fn": "PasswordView",
+    "construct": "jsx:disabled={isSubmitting || mutation.isLoading}"
+   },
+   {
+    "sha": "0d9d182b564517641ad8b354ae21828b5b74db5e",
+    "date": "2022-09-15",
+    "subject": "Settings Improvements - tRPC, Skeletons & Screen Width Issues (#4484)",
+    "file": "apps/web/pages/v2/settings/my-account/general.tsx",
+    "rule": "double-submit",
+    "fn": "GeneralView",
+    "construct": "guard:isLoading"
+   },
+   {
+    "sha": "0d9d182b564517641ad8b354ae21828b5b74db5e",
+    "date": "2022-09-15",
+    "subject": "Settings Improvements - tRPC, Skeletons & Screen Width Issues (#4484)",
+    "file": "apps/web/pages/v2/settings/my-account/profile.tsx",
+    "rule": "double-submit",
+    "fn": "ProfileView",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "20fd45a3fdacf788e25b80b6c721619be44d7a0f",
+    "date": "2022-09-12",
+    "subject": "V2 password reset design (#4327)",
+    "file": "apps/web/pages/auth/forgot-password/[id].tsx",
+    "rule": "double-submit",
+    "fn": "Page",
+    "construct": "jsx:disabled={loading}"
+   },
+   {
+    "sha": "eeabb53c826413aca41a1cd9f4f6abb299957389",
+    "date": "2022-08-31",
+    "subject": "V2 Workflows (#4047)",
+    "file": "apps/web/pages/v2/event-types/[type]/index.tsx",
+    "rule": "double-submit",
+    "fn": "EventTypePage",
+    "construct": "jsx:disabled={updateMutation.isLoading}"
+   },
+   {
+    "sha": "c3fbf8224b483c9ba34a422998adb3e634df6c0a",
+    "date": "2022-08-13",
+    "subject": "Feature: Routing Forms Typeform App and other improvements (#3625)",
+    "file": "packages/app-store/ee/routing_forms/pages/forms/[...appPages].tsx",
+    "rule": "double-submit",
+    "fn": "RoutingForms",
+    "construct": "jsx:isLoading={deleteMutation.isLoading}"
+   },
+   {
+    "sha": "2a73fd818874d1838fcd6a85f24c61c931b04d74",
+    "date": "2022-08-03",
+    "subject": "Variables for custom templates in workflows (#3602)",
+    "file": "packages/features/ee/workflows/components/NewWorkflowButton.tsx",
+    "rule": "double-submit",
+    "fn": "NewWorkflowButton",
+    "construct": "jsx:disabled={createMutation.isLoading}"
+   },
+   {
+    "sha": "7151c65f1a9e10a32848943a0fe7c98fa1bf7314",
+    "date": "2022-06-08",
+    "subject": "[CAL-1277]: When clicking a deleted type event while it's \"deleting\", it sends you to 500 error (#2968)",
+    "file": "apps/web/pages/event-types/[type].tsx",
+    "rule": "double-submit",
+    "fn": "EventTypePage",
+    "construct": "jsx:isLoading={deleteMutation.isLoading}"
+   },
+   {
+    "sha": "323524b77c4a8a26e20508251225506b88aca043",
+    "date": "2022-05-24",
+    "subject": "Redesign help menu item (#2710)",
+    "file": "apps/web/ee/components/support/HelpMenuItem.tsx",
+    "rule": "double-submit",
+    "fn": "HelpMenuItem",
+    "construct": "jsx:loading={mutation.isLoading}"
+   },
+   {
+    "sha": "27422c351c5d080f893e041afda37296e4801149",
+    "date": "2022-05-23",
+    "subject": "Fix UI of dialog (#2788)",
+    "file": "apps/web/pages/event-types/index.tsx",
+    "rule": "double-submit",
+    "fn": "EventTypeList",
+    "construct": "jsx:isLoading={deleteMutation.isLoading}"
+   },
+   {
+    "sha": "2a5361472363006cdfbf038ccd7a35922f081d39",
+    "date": "2022-05-14",
+    "subject": "Fix/avoid multiple schedule deletions (#2602)",
+    "file": "apps/web/components/dialog/ConfirmationDialogContent.tsx",
+    "rule": "double-submit",
+    "fn": "ConfirmationDialogContent",
+    "construct": "jsx:disabled={isLoading}"
+   },
+   {
+    "sha": "2a5361472363006cdfbf038ccd7a35922f081d39",
+    "date": "2022-05-14",
+    "subject": "Fix/avoid multiple schedule deletions (#2602)",
+    "file": "apps/web/components/team/TeamListItem.tsx",
+    "rule": "double-submit",
+    "fn": "TeamListItem",
+    "construct": "jsx:isLoading={props.isLoading}"
+   }
+  ]
+ }
+}

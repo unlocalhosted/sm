@@ -1,0 +1,162 @@
+{
+ "repo": "repos/calcom",
+ "labels": "labels/calcom.fixes.json",
+ "results": [
+  {
+   "sha": "75b93cebdb22e727bc8241bf25cd19301d587425",
+   "file": "packages/features/troubleshooter/components/EventTypeSelect.tsx",
+   "fn": "EventTypeSelect",
+   "class": "order-race",
+   "where": "zustand",
+   "sample": "words",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "52959fe257808b4868a7d6ed5b7275a724831bab",
+   "file": "apps/web/pages/v2/settings/my-account/profile.tsx",
+   "fn": "ProfileView",
+   "class": "order-race",
+   "where": "other",
+   "sample": "words",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "bf9e9b4ae1975a7f0b9647f8d46049eb1f5e1c7b",
+   "file": "apps/web/modules/settings/my-account/profile-view.tsx",
+   "fn": "ProfileView",
+   "class": "double-submit",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "3d89809e67ccf0523372c0b6e36fd37c64990ede",
+   "file": "apps/web/pages/auth/login.tsx",
+   "fn": "Login",
+   "class": "double-submit",
+   "where": "useState",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "3d89809e67ccf0523372c0b6e36fd37c64990ede",
+   "file": "apps/web/pages/signup.tsx",
+   "fn": "Signup",
+   "class": "double-submit",
+   "where": "useState",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "a7d8f0c84eabf21d1f9b6f9331e18201e6a6f047",
+   "file": "apps/web/pages/event-types/index.tsx",
+   "fn": "EventTypeList",
+   "class": "double-submit",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "d7226fc3d4b29eb5c0dbd462073c3606fc586008",
+   "file": "packages/features/ee/teams/components/CreateANewTeamForm.tsx",
+   "fn": "CreateANewTeamForm",
+   "class": "double-submit",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "7151c65f1a9e10a32848943a0fe7c98fa1bf7314",
+   "file": "apps/web/pages/event-types/[type].tsx",
+   "fn": "EventTypePage",
+   "class": "double-submit",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "2a5361472363006cdfbf038ccd7a35922f081d39",
+   "file": "apps/web/components/dialog/ConfirmationDialogContent.tsx",
+   "fn": "ConfirmationDialogContent",
+   "class": "double-submit",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  },
+  {
+   "sha": "2a5361472363006cdfbf038ccd7a35922f081d39",
+   "file": "apps/web/components/team/TeamListItem.tsx",
+   "fn": "TeamListItem",
+   "class": "double-submit",
+   "where": "store",
+   "sample": "shape",
+   "checked": true,
+   "flaggedBefore": false,
+   "flaggedAfter": false,
+   "otherBefore": [],
+   "keysBefore": []
+  }
+ ],
+ "table": [
+  {
+   "sample": "shape",
+   "class": "double-submit",
+   "rule": true,
+   "fixes": 8,
+   "checked": 8,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  },
+  {
+   "sample": "words",
+   "class": "order-race",
+   "rule": false,
+   "fixes": 2,
+   "checked": 2,
+   "flaggedBefore": 0,
+   "share": null,
+   "cleanAfter": 0,
+   "stillAfter": 0,
+   "otherRuleBefore": 0
+  }
+ ]
+}
