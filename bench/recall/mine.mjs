@@ -26,7 +26,7 @@ const SKIP = /(^|\/)(node_modules|dist|build|vendor|__tests__|__mocks__|e2e|test
 const PICKAXE = 'finally|catch|AbortController|cancel|ignore|[mM]ounted|isActive|return \\(\\) =>|return function|clearTimeout|clearInterval|disabled|[lL]oading|[sS]ubmitting|[pP]ending|[sS]aving|aborted|[rR]equestId|latest|[vV]ersion|[sS]eq\\b';
 
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 1 << 30 });
-const show = (rev, file) => { try { return git('show', `${rev}:${file}`); } catch { return null; } };
+const show = (rev, file) => { try { return execFileSync('git', ['-C', repo, 'show', `${rev}:${file}`], { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
 const pathspec = [...(paths.length ? paths : ['.']), ':(exclude)**/node_modules/**'];
 
 function sourceFiles(sha) {
@@ -66,6 +66,7 @@ export async function constructs(file, text) {
   const txt = n => src.slice(n.start, n.end).replace(/\s+/g, ' ').slice(0, 160);
   /** @type {{ rule: string, fn: string, sig: string }[]} */
   const out = [];
+  out.fns = new Set();
   const facts = new Map();   // function node -> { firstAwait, setters: [offsets] }
 
   const factsOf = fn => {
@@ -84,6 +85,7 @@ export async function constructs(file, text) {
   const setsAndWaits = fn => { const f = factsOf(fn); return f.waits && f.setters.length > 0; };
 
   walk(parsed.program, (n, parents) => {
+    if (isFunction(n)) { const nm = nameOf([...parents, n]); if (nm) out.fns.add(nm); }
     const fnNode = [...parents].reverse().find(isFunction);
     const name = () => nameOf(parents);
     // stuck-wait: a catch or finally that puts state back
@@ -211,13 +213,14 @@ async function byShape() {
       checked++;
       const a = await constructs(file, after), b = before ? await constructs(file, before) : [];
       if (!a || !b) { unparsed++; continue; }
+      // new: the function had fewer constructs of the rule before (the text inside may have changed for other
+      // reasons), and the function itself is older than the commit (a new component is a feature, not a fix)
       const count = new Map();
-      for (const x of b) { const k = `${x.rule}|${x.fn}|${x.sig}`; count.set(k, (count.get(k) ?? 0) + 1); }
+      for (const x of b) { const k = `${x.rule}|${x.fn}`; count.set(k, (count.get(k) ?? 0) + 1); }
       for (const x of a) {
-        const k = `${x.rule}|${x.fn}|${x.sig}`;
+        const k = `${x.rule}|${x.fn}`;
         if ((count.get(k) ?? 0) > 0) { count.set(k, count.get(k) - 1); continue; }
-        // a new construct in a function the old file already had: a file that is new as a whole is not a fix
-        if (!before) continue;
+        if (!before || !b.fns.has(x.fn)) continue;
         const key = `${c.sha}|${file}|${x.rule}|${x.fn}`;
         if (seen.has(key)) continue;
         seen.add(key);
