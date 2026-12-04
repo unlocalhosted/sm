@@ -134,7 +134,13 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
           if (s.alias[id]) return locate(from, withPath(s.alias[id], rest), hops, budget);
           if (s.fns[id]) return rest.length ? null : { file: from, id, hops };
         }
-        return s.classes.includes(ref.id) && !ref.path.length ? { file: from, id: ref.id, hops, cls: true } : null;
+        if (!s.classes.includes(ref.id)) return null;
+        if (!ref.path.length) return { file: from, id: ref.id, hops, cls: true };
+        // a field that holds another object (`this.library.open`), then what the class extends
+        const field = s.fields?.[`${ref.id}.${ref.path[0]}`];
+        if (field) return ref.path.length > 1 ? locate(from, withPath(field, ref.path.slice(1)), hops, budget) : null;
+        const sup = s.supers?.[ref.id];
+        return sup ? locate(from, withPath(sup, ref.path), hops, budget) : null;
       }
       if (ref.k === 'import') {
         const target = resolveImport(io, memo, from, ref.from);
@@ -160,7 +166,10 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
       if ('trail' in inner) return { ...inner, trail: [...inner.trail, '()', ...ref.path] };
       // an instance's method is its class's
       if (inner.cls) return locate(inner.file, { k: 'fn', id: inner.id, path: ref.path }, inner.hops, budget);
-      const back = summary(inner.file)?.fns[inner.id]?.returns;
+      const made = summary(inner.file)?.fns[inner.id];
+      // what its return type names: `getCollection(…): Collection | undefined`
+      if (made?.rtype && ref.path.length) { const hit = locate(inner.file, withPath(made.rtype, ref.path), inner.hops, budget); if (hit) return hit; }
+      const back = made?.returns;
       if (!back) return null;
       const [first, ...rest] = ref.path;
       if (first != null && back[first]) return locate(inner.file, withPath(back[first], rest), inner.hops, budget);
@@ -239,7 +248,27 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
       } catch (error) { if (process.env.SM_DEBUG) throw error; return UNKNOWN; } finally { recorders.pop(); }
     };
 
-    return { at, deps: () => [...deps].filter(d => d !== file).sort() };
+    /**
+     * The async step a call of this file starts, when it is a function or a method the summaries can find (another
+     * object's, another file's, a class this one extends) that sets fields of its own object only after its first
+     * await (spec 21.3.3). @param {Node} call @param {Node[]} parents of the call, outermost first
+     * @returns {{ file: string, id: string, name: string, line: number, late: string[] } | null}
+     */
+    const step = (call, parents) => {
+      recorders.push(deps);
+      try {
+        own ??= scan(file, parsed);
+        const loc = locate(file, own.ref(call.callee, parents), 0, { n: 24 });
+        if (!loc || 'trail' in loc || loc.cls) return null;
+        const fn = summary(loc.file)?.fns[loc.id];
+        if (!fn?.async || !fn.late?.length) return null;
+        return { file: loc.file, id: loc.id, name: fn.name, line: fn.line, late: fn.late };
+      } catch (error) { if (process.env.SM_DEBUG) throw error; return null; } finally { recorders.pop(); }
+    };
+    // `analyze.mjs` hands the checks `at`; the second question rides on it
+    at.step = step;
+
+    return { at, step, deps: () => [...deps].filter(d => d !== file).sort() };
   };
 
   return { open };

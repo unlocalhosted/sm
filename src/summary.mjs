@@ -21,18 +21,63 @@ import { walk, unwrap, isFunction, keyName, position } from './parse.mjs';
  */
 /**
  * @typedef {{ name: string, line: number, points: Point[], throws: number | null, verdict: boolean,
- *   returns: Record<string, Ref> | null }} FnFact `throws`: the line of a `throw` nothing in the function catches.
- *   `verdict`: a `catch` hands the failure back as a value (`return { error }`).
+ *   returns: Record<string, Ref> | null, async?: true, late?: string[], rtype?: Ref }} FnFact `throws`: the line of a
+ *   `throw` nothing in the function catches. `verdict`: a `catch` hands the failure back as a value
+ *   (`return { error }`). `async`: calling it starts a step somebody could wait for. `late`: the fields of `this` it
+ *   sets only after its own first await (or in a `.then`), and never before: not set when the call returns (spec
+ *   21.3.3). `rtype`: the class its return type names.
  */
 /**
  * @typedef {{ schema: 1, file: string, exports: Record<string, Ref>, stars: string[], fns: Record<string, FnFact>,
- *   alias: Record<string, Ref>, classes: string[] }} Summary `alias`: an object's member that is another name
- *   (`{ save }`, `{ send: http.post }`). `classes`: their methods are in `fns` as `Name.method`.
+ *   alias: Record<string, Ref>, classes: string[], fields?: Record<string, Ref>, supers?: Record<string, Ref> }} Summary
+ *   `alias`: an object's member that is another name (`{ save }`, `{ send: http.post }`). `classes`: their methods are
+ *   in `fns` as `Name.method`. `fields`: the class a field holds an instance of, as `Name.field` (its type, or the
+ *   `new X()` it is given). `supers`: the class a class extends.
  */
 
 export const VERDICT = new Set(['status', 'success', 'ok', 'error', 'errors', 'failed', 'isSuccess', 'isError']);
 /** How deep a named function may sit and still be summarised: a handler inside a callback inside a component. */
 const DEPTH = 3;
+
+/** A method call that changes what it is called on. */
+export const MUTATES = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'set', 'add', 'delete', 'clear', 'replace', 'merge', 'sort', 'reverse', 'fill']);
+
+/**
+ * The fields of `this` a function sets only after its own first await, or in a `.then`, and never before: what is not
+ * yet set when a call to it returns. `this.items[id] = x` and `this.items.push(x)` set `items`.
+ * @param {Node} fn @returns {string[]}
+ */
+export function lateFields(fn) {
+  /** @type {Node | null} */
+  let first = null;
+  walk(fn.body, (n) => {
+    if (n !== fn.body && isFunction(n)) return false;
+    if (!first && (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await))) first = n;
+  });
+  const early = new Set(), late = new Set();
+  walk(fn.body, (n, parents) => {
+    // another function's `this` is not ours
+    if (n !== fn.body && (n.type === 'FunctionExpression' || n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration' || n.type === 'ClassExpression')) return false;
+    let t = null;
+    if (n.type === 'AssignmentExpression') t = unwrap(n.left);
+    else if (n.type === 'UpdateExpression') t = unwrap(n.argument);
+    else if (n.type === 'CallExpression') { const c = unwrap(n.callee); if (c?.type === 'MemberExpression' && !c.computed && MUTATES.has(keyName(c.property) ?? '')) t = unwrap(c.object); }
+    while (t?.type === 'MemberExpression' && unwrap(t.object)?.type !== 'ThisExpression') t = unwrap(t.object);
+    if (t?.type !== 'MemberExpression' || t.computed) return;
+    const k = keyName(t.property);
+    if (!k || k === 'props' || k === 'state') return;
+    const later = parents.some((cb, i) => {
+      if (!isFunction(cb)) return false;
+      const call = parents[i - 1];
+      if (call?.type !== 'CallExpression' || !call.arguments.includes(cb)) return false;
+      const c = unwrap(call.callee);
+      const name = c?.type === 'MemberExpression' ? keyName(c.property) : null;
+      return name === 'then' || name === 'finally';
+    });
+    (later || (first != null && n.start > first.end) ? late : early).add(k);
+  });
+  return [...late].filter(k => !early.has(k)).sort();
+}
 
 /** @param {Ref} ref @param {string[]} extra @returns {Ref} */
 export function withPath(ref, extra) {
@@ -103,6 +148,25 @@ export function scan(file, parsed) {
   const classes = [];
   /** @type {Map<string, Ref | null>} */
   const top = new Map();
+  /** @type {Map<string, Ref>} names imported as types only: they say what class a field or a parameter holds */
+  const types = new Map();
+  /** @type {Record<string, Ref>} */
+  const fields = {};
+  /** @type {Record<string, Ref>} */
+  const supers = {};
+  /**
+   * The class a type names: `Library`, `Library | undefined`, `Promise<Library>`. Null for anything that is not a class
+   * of this file or a name it imports. @param {Node | null | undefined} t @returns {Ref | null}
+   */
+  const typeRef = (t) => {
+    let n = t?.type === 'TSTypeAnnotation' ? t.typeAnnotation : t;
+    if (n?.type === 'TSUnionType') n = n.types.find((/** @type {Node} */ x) => x.type === 'TSTypeReference');
+    if (n?.type !== 'TSTypeReference' || n.typeName?.type !== 'Identifier') return null;
+    const name = n.typeName.name;
+    if (name === 'Promise') return typeRef((n.typeArguments ?? n.typeParameters)?.params?.[0]);
+    const r = types.get(name) ?? top.get(name);
+    return r && !r.path.length && (r.k === 'import' || (r.k === 'fn' && classes.includes(r.id))) ? r : null;
+  };
   /** @type {Map<Node, { id: string, depth: number, bindings: Map<string, Ref | null> | null, cls: string | null }>} */
   const info = new Map();
   /** @type {{ id: string, node: Node, chain: Map<string, Ref | null>[], cls: string | null }[]} functions waiting for their facts */
@@ -148,6 +212,8 @@ export function scan(file, parsed) {
       const name = d.id.name;
       const fn = heldFunction(init);
       if (fn) { into.set(name, depth <= DEPTH ? register(prefix + name, fn, chain, depth, cls) : null); return; }
+      const typed = typeRef(d.id.typeAnnotation);
+      if (typed) { into.set(name, typed); return; }
       if (init?.type === 'ObjectExpression' && depth === 1) { into.set(name, { k: 'fn', id: name, path: [] }); members(init, name, chain); return; }
       if (init?.type === 'CallExpression' || init?.type === 'NewExpression') { const of = refOf(init.callee, chain, cls); into.set(name, of ? { k: 'ret', of, path: [], src: dottedOf(init.callee) ?? undefined } : null); return; }
       if (init?.type === 'Identifier' || init?.type === 'MemberExpression') { into.set(name, refOf(init, chain, cls)); return; }
@@ -195,7 +261,12 @@ export function scan(file, parsed) {
     /** @type {Map<string, Ref | null>} */
     const own = new Map();
     me.bindings = own;
-    for (const p of fn.params ?? []) patternNames(p, name => own.set(name, null));
+    for (const p of fn.params ?? []) {
+      const q = p.type === 'TSParameterProperty' ? p.parameter : p;
+      const id = q?.type === 'AssignmentPattern' ? q.left : q;
+      if (id?.type === 'Identifier' && typeRef(id.typeAnnotation)) own.set(id.name, typeRef(id.typeAnnotation));
+      else patternNames(p, name => own.set(name, null));
+    }
     const chain = [...outer, own];
     /** @type {Node[]} */
     const decls = [];
@@ -307,7 +378,14 @@ export function scan(file, parsed) {
       if (n.type === 'ThrowStatement' && throws == null && !caughtHere(parents)) throws = lineOf(n);
     });
     if (!points.length) points.push(...held);
-    return { name: id.replace(/^.*>/, '').replace('#', '.'), line: lineOf(fn), points, throws, verdict, returns: Object.keys(returns).length ? returns : null };
+    /** @type {FnFact} */
+    const fact = { name: id.replace(/^.*>/, '').replace('#', '.'), line: lineOf(fn), points, throws, verdict, returns: Object.keys(returns).length ? returns : null };
+    if (fn.async) fact.async = true;
+    const late = fn.async || points.length ? lateFields(fn) : [];
+    if (late.length) fact.late = late;
+    const rtype = typeRef(fn.returnType);
+    if (rtype) fact.rtype = rtype;
+    return fact;
   };
 
   // ── the module's own names
@@ -323,10 +401,13 @@ export function scan(file, parsed) {
       else later.push(d);
     }
   };
+  /** @type {{ name: string, cls: Node }[]} */
+  const classNodes = [];
   /** A class's methods, as `Name#method`; `this` inside them is the class. @param {string} name @param {Node} cls */
   const classOf = (name, cls) => {
     top.set(name, { k: 'fn', id: name, path: [] });
     classes.push(name);
+    classNodes.push({ name, cls });
     for (const m of cls.body?.body ?? []) {
       if (m.type !== 'MethodDefinition' && m.type !== 'PropertyDefinition') continue;
       const k = keyName(m.key, m.computed);
@@ -336,11 +417,14 @@ export function scan(file, parsed) {
   };
   for (const s of parsed.program.body) {
     if (s.type === 'ImportDeclaration') {
-      if (s.importKind === 'type') continue;
       const from = String(s.source.value);
+      if (s.importKind === 'type') {
+        for (const sp of s.specifiers) { const name = sp.type === 'ImportDefaultSpecifier' ? 'default' : sp.type === 'ImportNamespaceSpecifier' ? null : keyName(sp.imported) ?? sp.imported?.value; if (name) types.set(sp.local.name, { k: 'import', from, name, path: [] }); }
+        continue;
+      }
       for (const sp of s.specifiers) {
-        if (sp.importKind === 'type') continue;
         const name = sp.type === 'ImportDefaultSpecifier' ? 'default' : sp.type === 'ImportNamespaceSpecifier' ? '*' : keyName(sp.imported) ?? sp.imported?.value;
+        if (sp.importKind === 'type') { if (name && name !== '*') types.set(sp.local.name, { k: 'import', from, name, path: [] }); continue; }
         if (name) top.set(sp.local.name, { k: 'import', from, name, path: [] });
       }
     } else if (s.type === 'ExportNamedDeclaration' && s.declaration) declare(s.declaration);
@@ -354,6 +438,38 @@ export function scan(file, parsed) {
     if (req && d.id?.type === 'Identifier') top.set(d.id.name, { k: 'import', from: req, name: '*', path: [] });
     else if (req && d.id?.type === 'ObjectPattern') { for (const p of d.id.properties) if (p.type === 'Property' && p.value?.type === 'Identifier') { const k = keyName(p.key, p.computed); if (k) top.set(p.value.name, { k: 'import', from: req, name: k, path: [] }); } }
     else bind(d, top, [], '', 1, null);
+  }
+
+  // ── what each class's fields hold, and what it extends: `library: Library`, `library = new Library(this)`,
+  //    `constructor(private root: RootStore)`, `this.auth = new AuthStore(this)` in the constructor
+  for (const { name, cls } of classNodes) {
+    const sup = cls.superClass ? refOf(cls.superClass, [], null) : null;
+    if (sup && sup.k !== 'global') supers[name] = sup;
+    const put = (/** @type {string | null} */ k, /** @type {Ref | null} */ r) => { if (k && r && !(`${name}.${k}` in fields)) fields[`${name}.${k}`] = r; };
+    const made = (/** @type {Node | null} */ v, /** @type {Map<string, Ref>} */ params) => {
+      const u = v && unwrap(v);
+      if (u?.type === 'NewExpression') { const r = refOf(u.callee, [], null); return r && r.k !== 'global' ? r : null; }
+      return u?.type === 'Identifier' ? params.get(u.name) ?? null : null;
+    };
+    for (const m of cls.body?.body ?? []) {
+      if (m.type === 'PropertyDefinition' && !m.computed && !m.static) put(keyName(m.key), typeRef(m.typeAnnotation) ?? made(m.value, new Map()));
+      if (m.type !== 'MethodDefinition' || m.kind !== 'constructor') continue;
+      /** @type {Map<string, Ref>} */
+      const params = new Map();
+      for (const p of m.value?.params ?? []) {
+        const q = p.type === 'TSParameterProperty' ? p.parameter : p;
+        const id = q?.type === 'AssignmentPattern' ? q.left : q;
+        const r = id?.type === 'Identifier' ? typeRef(id.typeAnnotation) : null;
+        if (!r) continue;
+        params.set(id.name, r);
+        if (p.type === 'TSParameterProperty') put(id.name, r);
+      }
+      for (const st of m.value?.body?.body ?? []) {
+        const e = st.type === 'ExpressionStatement' ? st.expression : null;
+        const left = e?.type === 'AssignmentExpression' && e.operator === '=' ? unwrap(e.left) : null;
+        if (left?.type === 'MemberExpression' && !left.computed && unwrap(left.object)?.type === 'ThisExpression') put(keyName(left.property), made(e.right, params));
+      }
+    }
   }
 
   // ── what the module hands out
@@ -401,6 +517,19 @@ export function scan(file, parsed) {
   // ── every summarised function's facts; reading one may add the functions it declares
   for (let i = 0; i < queue.length; i++) if (!(queue[i].id in fns)) fns[queue[i].id] = factOf(queue[i]);
 
+  /** The names in reach inside these nodes, and whose `this` it is. @param {Node[]} parents outermost first */
+  const reach = (parents) => {
+    /** @type {Map<string, Ref | null>[]} */
+    const chain = [];
+    let cls = null, around = null;
+    for (const p of parents) {
+      if (!isFunction(p)) continue;
+      chain.push(bindingsOf(p, [...chain], around));
+      around = info.get(p) ?? null;
+      cls = around?.cls ?? cls;
+    }
+    return { chain, cls };
+  };
   /** @type {WeakMap<Node, Node[]> | null} */
   let chains = null;
   /**
@@ -415,22 +544,24 @@ export function scan(file, parsed) {
     }
     const parents = chains.get(wait);
     if (!parents) return [];
-    /** @type {Map<string, Ref | null>[]} */
-    const chain = [];
-    let cls = null, around = null;
-    for (const p of parents) {
-      if (!isFunction(p)) continue;
-      chain.push(bindingsOf(p, [...chain], around));
-      around = info.get(p) ?? null;
-      cls = around?.cls ?? cls;
-    }
+    const { chain, cls } = reach(parents);
     const before = queue.length;
     const points = pointsOf(wait.argument, chain, cls, true, false);
     for (let i = before; i < queue.length; i++) if (!(queue[i].id in fns)) fns[queue[i].id] = factOf(queue[i]);
     return points;
   };
 
-  return { summary: /** @type {Summary} */ ({ schema: 1, file, exports, stars, fns, alias, classes }), at };
+  /**
+   * What a callee of this file stands for, with the names in reach where it is written.
+   * @param {Node} callee @param {Node[]} parents of the call, outermost first @returns {Ref | null}
+   */
+  const ref = (callee, parents) => { const { chain, cls } = reach(parents); return refOf(callee, chain, cls); };
+
+  /** @type {Summary} */
+  const summary = { schema: 1, file, exports, stars, fns, alias, classes };
+  if (Object.keys(fields).length) summary.fields = fields;
+  if (Object.keys(supers).length) summary.supers = supers;
+  return { summary, at, ref };
 }
 
 /** A `catch` that throws again, at any depth of its own body. @param {Node} handler */
