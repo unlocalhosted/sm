@@ -50,7 +50,8 @@ only new ones fail from here on. The flags connect it to the three places it run
 
 - `--claude`: after every edit an agent makes, sm checks that file and tells the agent what its edit broke.
 - `--git`: before every commit, sm updates the tables for the staged files and adds them to the commit.
-- `--ci`: on every pull request, sm fails if the tables are out of date or if there are new findings.
+- `--ci`: on every pull request, sm fails if the tables are out of date or if there are new findings, and puts
+  each new finding on its line in the pull request.
 
 None of these overwrite a file that's already there. If your repo uses husky or lefthook, `init` prints the line to
 add instead.
@@ -117,8 +118,13 @@ Tested on twelve codebases, including VS Code, Twenty, cal.com, Next.js, Node an
 are real, and of the bugs it reports, 25 of the 32 that could be checked by hand are real. On VS Code (8,485 files) the edit hook takes
 1.3 seconds; on most codebases it takes under half a second.
 
-It works best on React and TypeScript classes. It can't follow a request or an error handler into another file, and it
-judges whether a call can fail by its name.
+It works best on React and TypeScript classes. To decide whether a call can fail, it reads the called function, up to
+three files away, and knows common clients such as fetch, axios and Supabase. For a client it can't read, list it under
+`calls` in `.state/config.json`.
+
+It misses most state bugs today. Of 25 real stuck-spinner and double-submit fixes mined from six open-source apps, it
+flagged 2 before the fix. Most state bugs in those apps live in stores and classes, or are kinds sm has no check for yet
+(order races, missing resets, stale closures).
 
 The full numbers and every rule are in
 [`docs/details.md`](docs/details.md) and [`docs/spec.md`](docs/spec.md).

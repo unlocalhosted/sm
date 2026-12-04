@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.14.0)
+## 0.14.0 (2026-12-04)
 
 Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
 not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
