@@ -27,6 +27,14 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
   what a change did to each table, for a job summary. `sm init` names the source folders it left out and writes a
   workflow that uses all three.
 - The cache reads a file again when a helper, tsconfig or package.json its findings stood on changed.
+- **Three new bug checks**, built from real fixes mined from open-source apps:
+  - `sm/stale-closure` (error): after an await or in a timer, a setter rebuilds a list or object from the value
+    captured before the wait (`setTodos(todos.filter(…))`), so a change made meanwhile is lost. 10 of 12 findings on
+    seven public apps were real. A plain read of state after a wait is advice.
+  - `sm/copied-once` (advice): a request's data is copied into state or form defaults before it has loaded, and nothing
+    puts it back when it arrives.
+  - `sm/not-ready` (advice): an async step is started without waiting, and the same function then reads what it
+    sets. It finds nothing on the public apps yet; the real races of this kind read the result from another file.
 
 ## 0.13.1 (2026-12-04)
 
