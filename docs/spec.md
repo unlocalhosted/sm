@@ -2635,12 +2635,11 @@ found twice, both in cal.diy: one real (the onboarding availability form shows t
 has not answered at mount), one patched by a child that sets the value while rendering when it is empty. Two findings
 cannot hold the 0.75 bar of this section, so the rule does not fail a check.
 
-**Followed but not reported.** A prop (`useState(props.row.value)`), a store's value (`useSelector`, an atom, a
-context) and a URL's value are traced the same way, and a first run reported them: 296 findings on the seven apps, 2
-real of 20 read. The rest were dialogs and menus mounted when opened, parents that pass a `key`, a parent that waits
-for the data, and values meant as a start (`autoOpen`, a snapshot). Telling those apart needs the call site (is the
-component mounted under a condition, does it get a `key`), which is the next step for this rule. Props named
-`initial…`, `default…`, `start…`, `seed…` are never a source.
+**Followed but not reported.** A store's value (`useSelector`, an atom, a context) and a URL's value are traced the
+same way, and a first run that reported them and props together gave 296 findings on the seven apps, 2 real of 20
+read. The rest were dialogs and menus mounted when opened, parents that pass a `key`, a parent that waits for the
+data, and values meant as a start (`autoOpen`, a snapshot). A prop is now judged by the files that render the
+component (21.4). Props named `initial…`, `default…`, `start…`, `seed…` or `…Snapshot` are never a source.
 
 #### 21.3.2 `sm/stale-closure`: a wait, then the state of an old render (2026-12-04)
 
@@ -2683,7 +2682,8 @@ handler) is overwritten.`` Fix: the functional form. Read: ``\`snippetId\` is re
 wait is out, the code after the wait still acts on the old \`snippetId\`, not the one on screen.`` Fix: a ref kept
 current, or the value taken before the wait and passed on as an argument.
 
-Not read yet: props and values from hooks that are not state (`useParams`, a selector); a listener's callback; a state
+A prop read after a wait is reported when a parent passes its own state for it (21.4). Not read yet: values from
+hooks that are not state (`useParams`, a selector); a listener's callback; a state
 set and then read in the same tick (`setTool(next); cursorFor(tool)`, Excalidraw f2d2f97); a handler called by a child
 right after the child set the state (Outline dd2e8f2). Of the six mined `stale-closure` fixes, the rule reports one
 before its fix and none after; the other five are these shapes.
@@ -2729,6 +2729,87 @@ the store (Outline `AuthStore.fetch`, `DocumentsStore.update`), a step of anothe
 another file (Mattermost `WorkTemplateModal`). Reaching them needs two things this version does not have: what a
 function writes kept in the file summaries (21.2 keeps only what it awaits), and a reader found across files (a
 component that reads a store field with no "is it loaded" guard).
+
+### 21.4 How a component is used by the files that render it (2026-12-04)
+
+Whether a prop can change while a component stays mounted is decided where the component is rendered. `src/usages.mjs`
+reads that. For a top-level component of the file being checked it finds every JSX element of the project that renders
+it, and for each element it records:
+
+- **what each prop is given**: a literal, the parent's own state (`useState`, `useReducer`, a pair from a store hook,
+  `this.state`), data from a hook (`const { data } = useQuery()`, a selector, a context), a prop of the parent (with
+  its name), or something else. A plain `const`, a `useMemo` and the names of a `.map` callback carry what they were
+  worked out from. A function is never a value;
+- **its `key`**, when it has one;
+- **the tests it is rendered under**: `cond && <X />`, either arm of `?:` or `if`, a `switch` case, an earlier
+  `if (…) return` of any function around it, and being handed to a call as a value
+  (`dialogs.openModal({ content: <X /> })`). A test is `loading` when its text names a loading flag (`isLoading`,
+  `ready`, `status`, …) or reads a name the element's props read (`user && <Form user={user} />`), `open` when it names
+  showing (`open`, `visible`, `editing`, `tab`, `mode`, …), else `other`;
+- **the parent**: the function or class the element is written in.
+
+An element is matched to a component by following its tag through the file's imports with `resolve.mjs`, as 21.2
+does: relative paths, `tsconfig` paths, workspace packages, `export … from`, `export *`, default exports, `lazy(() =>
+import(…))`, and wrappers (`memo(X)`, `forwardRef`, `connect(…)(X)`, `const A = B`), through at most five files. A tag
+whose import cannot be followed is not a site.
+
+**Built on the first question.** One pass over the project's `.tsx`, `.jsx` and `.js` texts lists which files write
+which tag names (tests, stories, `node_modules` and build folders are left out). A question parses only the files that
+write the component's name, an export's name or its file's name. Each file's reading is kept in the cache folder by
+the file's text (`use-<hash>.json`), like a summary of 21.2. Every file a question read goes into the `deps` of the
+cache entry of the file that asked (7.3), so a parent that gains a `key` clears the child's finding on the next cached
+run. A run where every file is a cache hit never opens the index.
+
+**`sm/copied-once` for a prop** (advice). `useState(props.x)` with a used setter and no reset is reported when at
+least one site shows the prop can change while the component stays mounted:
+
+1. the prop is given the parent's state or a hook's data, or a prop of the parent that is in turn given one of those
+   (followed two levels up);
+2. the element has no `key`;
+3. the element is not rendered under an `open` or `loading` test, and neither is every use of its parent (a dialog's
+   body is as fresh as the dialog; looked up two levels).
+
+Also silent: a prop that is called (`getAppData('currency')` is the parent's function, not a value), and a copy that
+any effect writes (a dialog that stays mounted and puts the value in again when shown, often through a ref). No site
+found (a page, a library's export, a tag that cannot be followed): nothing is said. The message names the parent and
+its line, and `evidence` (5.2) has one line per site on the way: `` `Settings` renders `<NameField name={user.name} />` ``.
+
+**`sm/stale-closure` for a prop** (advice, `detail` `prop:<name>`). A destructured prop first read after a wait is
+reported when a site gives it the parent's state, directly or through a parent's prop. Props named like a callback
+(`on…`, `handle…`, `set…`) and props that are called are not read. The effect and current-run exemptions of 21.3.2 hold.
+
+**Measured** (vm-agent, 2026-12-04, the seven apps of 21.3.1 at their shallow clones):
+
+- Copied props: 296 findings before any call site was read. 32 with the index as first built. 20 of those were read
+  against the code and none was a bug: cell editors and dialog bodies mounted when shown by a parent further up or by a
+  route, modal content handed to an open call, a wizard step that is the only writer of the parent's state, flags
+  worked out from a function prop, a dialog that resets through a ref, and one unsure (Supabase's
+  `UserImpersonationSelector` starts its level from the store and never follows it). The rules above for calls, early
+  returns, called props and effects came from that reading and leave 10. They stay advice: 0 real of 20 is far from
+  the 0.75 bar.
+- Props read after a wait: 17 findings, 7 read, none a bug and one unsure. Six use the value from the press on
+  purpose (a sheet that saves the job it was opened for). This matches the state `read` shape, which is advice for the
+  same reason.
+- The mined `missing-reset` fixes of `bench/recall` (three in Outline, five in Supabase, each checked at the commit
+  before the fix and at the fix, on the files the fix changed): nothing reported before or after for any of them. None
+  is a `useState(prop)` that a parent leaves mounted. `RenameQueryModal` already reset its form in an effect, guarded
+  by `isDirty`; `StorageSettings` copies a request's data; the side-panel commit changes an `<input defaultValue>`;
+  the rest are stores, a file input and a comment mark.
+- Time on twenty (6,661 `.tsx`), two rounds, same machine: first check 24.7 s and 23.9 s before, 24.6 s and 24.9 s
+  after; cached 1.74 to 1.83 s before, 1.70 to 1.76 s after.
+
+**Not done.** A file that starts rendering a component it never rendered before does not make the component's cached
+entry miss (only files read for the last answer are in `deps`); `--no-cache` and any edit of the component do. A
+component wrapped by anything but `memo` or `forwardRef` (`observer(…)` in Plane) is not a top-level component to the
+rules, so Plane has no finding of either kind. A parent that mounts a child through a route (`<Route render>`), a
+registry or a portal manager is not seen as mounting it when shown. A `key` in a list counts as tied to every prop,
+which hides a row that copies `item.name` under `key={item.id}`. The edit hook pays for the pass over the project's
+texts when the edited file asks a question; that cost was not timed.
+
+Tests (`test/usages.test.mjs`, fixtures in `test/fixtures/usages/`): a parent passing its state with no key (reported,
+parent named, through a barrel), with a key, mounted while open (a default export under `memo`), handed to a call, a
+parent that waits, a literal, a page nothing renders, a value handed down from a grandparent; a prop read after a wait
+with a parent's state and with a literal; the cache after the parent gains and loses a key.
 
 ## 22. Onboarding a codebase that may not be edited (2026-12-03)
 
