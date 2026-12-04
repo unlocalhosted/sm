@@ -20,7 +20,7 @@ const STABLE = /^use(State|Reducer|Ref|Id|Callback|Transition|DeferredValue|Impe
 /** A hook that makes a request, by its name: its whole answer read as `.data` is the request's data. */
 const REQUEST = /(Query|Queries|SWR|Fetch|Request)$|^use(SWR|Fetch|Get|Load)/;
 /** A prop the parent hands over as a starting value on purpose, or one that is not data. */
-const ONE_TIME = /^(initial|default|start|seed|children$|className$|style$|key$|ref$|id$|on[A-Z])/;
+const ONE_TIME = /^(initial|default|start|seed|children$|className$|style$|key$|ref$|id$|on[A-Z])|Snapshot$/;
 /** Calls on a form that put values into it. */
 const FORM_WRITES = new Set(['reset', 'setValue', 'resetField', 'setValues', 'resetForm', 'setFieldValue', 'setFieldsValue', 'resetFields', 'replace']);
 
@@ -68,6 +68,8 @@ function component(file, parsed, name, fn, out, usages) {
       if (n.type === 'Identifier' && sources.has(n.name) && isReference(n, parents[parents.length - 1] ?? { type: 'ExpressionStatement' })) {
         const s = /** @type {Source} */ (sources.get(n.name));
         const up = parents[parents.length - 1];
+        // a prop that is called is a function of the parent, not a value to copy (`getAppData('currency')`)
+        if (s.prop && up?.type === 'CallExpression' && unwrap(up.callee) === n) return;
         const data = s.answer === 'whole' && up?.type === 'MemberExpression' && up.object === n && !up.computed && up.property?.name === 'data';
         found.set(n.name, s.answer === 'whole' ? { ...s, answer: data } : s);
       }
@@ -165,13 +167,13 @@ function component(file, parsed, name, fn, out, usages) {
     return !!eff && (!eff.deps || eff.deps.type !== 'ArrayExpression' || readsRoot(eff.deps, roots) || readsRoot(eff.cb, roots));
   });
 
-  const report = (/** @type {Node} */ node, /** @type {Node} */ init, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
+  const report = (/** @type {Node} */ node, /** @type {Node} */ init, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset, /** @type {(call: Node) => boolean} */ isWrite) => {
     // reported only where the code itself says the value can be missing at mount: a request's data, read with `?.` or
     // a fallback. A prop, a store's value or a URL's is most often there from the start (a dialog mounted when opened,
     // a parent that waits, a `key`): on seven apps those were right 2 times in 20 read, so they are not reported.
     // Advice, not an error: the seven apps gave only two findings of this kind, too few to hold the 0.75 bar
     const loading = [...r.entries()].find(([, s]) => s.answer === true);
-    if (!loading || !allowsMissing(init)) return fromParent(node, detail, r, what, fixReset);
+    if (!loading || !allowsMissing(init)) return fromParent(node, detail, r, what, fixReset, isWrite);
     const [src, info] = loading;
     const level = 'advice';
     const isProp = info.from.startsWith('the prop') && (src.includes('.') || info.from.includes(`\`${src}\``));
@@ -189,8 +191,11 @@ function component(file, parsed, name, fn, out, usages) {
    * not mount it under an open, visible or loading test. No such site, or no site at all (a page, a library's export):
    * nothing is said.
    */
-  const fromParent = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
+  const fromParent = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset, /** @type {(call: Node) => boolean} */ isWrite) => {
     if (!usages) return;
+    // any write to the copy from an effect is taken as a reset: dialogs that stay mounted put the value in again when
+    // they are shown, often through a ref (Supabase's PolicyEditorModal)
+    if (calls.some(({ node: c, parents }) => isWrite(c) && effects.some(e => parents.includes(e.cb)))) return;
     for (const prop of new Set([...r.values()].map(s => s.prop).filter(Boolean))) {
       const hits = usages.live(name, prop, 'mounted');
       if (!hits.length) continue;
@@ -218,7 +223,7 @@ function component(file, parsed, name, fn, out, usages) {
     const roots = union(r);
     const isWrite = (/** @type {Node} */ c) => unwrap(c.callee)?.type === 'Identifier' && unwrap(c.callee).name === s.setter;
     if (resets(isWrite, roots)) continue;
-    report(s.decl, s.init, s.state, r, `\`${s.state}\``, `Reset it in an effect on the source (\`useEffect(() => ${s.setter}(…), [${[...r.keys()][0]}])\`)`);
+    report(s.decl, s.init, s.state, r, `\`${s.state}\``, `Reset it in an effect on the source (\`useEffect(() => ${s.setter}(…), [${[...r.keys()][0]}])\`)`, isWrite);
   }
   for (const f of forms) {
     const r = reads(f.init);
@@ -232,7 +237,7 @@ function component(file, parsed, name, fn, out, usages) {
       return obj?.type === 'Identifier' && (obj.name === f.form || f.names.has(obj.name));
     };
     if (resets(isWrite, roots)) continue;
-    report(f.decl, f.init, `form:${f.form ?? 'useForm'}`, r, `the form's default values`, `Reset the form in an effect on the source (\`useEffect(() => ${f.form ? `${f.form}.` : ''}reset(…), [${[...r.keys()][0]}])\`), or pass \`values\` instead of \`defaultValues\``);
+    report(f.decl, f.init, `form:${f.form ?? 'useForm'}`, r, `the form's default values`, `Reset the form in an effect on the source (\`useEffect(() => ${f.form ? `${f.form}.` : ''}reset(…), [${[...r.keys()][0]}])\`), or pass \`values\` instead of \`defaultValues\``, isWrite);
   }
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useUserQuery } from './api';
-import { PlainField, KeyedField, DialogField, WaitedField, FixedField } from './fields';
+import { openModal, useUserQuery } from './api';
+import { PlainField, KeyedField, DialogField, WaitedField, FixedField, ModalField } from './fields';
 import { Row } from './Row';
 import { SaveButton, QuietButton } from './SaveButton';
 
@@ -21,6 +21,7 @@ export function Settings() {
       <SaveButton draft={user.name} />
       <QuietButton draft="fixed" />
       <button onClick={() => setOpen(!open)}>Edit</button>
+      <button onClick={() => openModal({ content: <ModalField name={user.name} /> })}>Rename</button>
     </section>
   );
 }

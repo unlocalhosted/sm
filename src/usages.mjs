@@ -267,21 +267,28 @@ export function scanUsage(program, lines, text) {
       // `open` or `visible` is a parent that mounts it when shown
       site.conds.push({ kind: LOADING.test(t) || passes ? 'loading' : OPEN.test(t) ? 'open' : 'other', text: t.slice(0, 60), line: position(lines, test.start).line });
     };
-    for (let i = parents.length - 1; i > at && i >= 0; i--) {
+    let crossed = false;
+    for (let i = parents.length - 1; i >= at && i >= 0; i--) {
       const q = parents[i];
       if (q.type === 'LogicalExpression' && within(q.right, n)) cond(q.left);
       else if ((q.type === 'ConditionalExpression' || q.type === 'IfStatement') && !within(q.test, n)) cond(q.test);
       else if (q.type === 'SwitchCase' && q.test) cond(parents[i - 1].discriminant);
-      else if (isFunction(q)) {
+      else if (q.type === 'CallExpression' && !crossed && q.arguments.some((/** @type {Node} */ a) => within(a, n))) {
+        // the element is handed to a call as a value (`dialogs.openModal({ content: <Form /> })`): mounted when that shows it
+        const c = unwrap(q.callee);
+        const called = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' ? keyName(c.property) ?? '' : '';
+        if (!/^(createPortal|cloneElement|memo|forwardRef|observer)$/.test(called)) site.conds.push({ kind: 'open', text: `${called}(…)`, line: position(lines, q.start).line });
+      } else if (isFunction(q)) {
+        crossed = true;
         const up = parents[i - 1];
         const callee = up?.type === 'CallExpression' && up.arguments.includes(q) ? unwrap(up.callee) : null;
         if (callee?.type === 'MemberExpression' && /^(map|flatMap|forEach|reduce)$/.test(keyName(callee.property) ?? '')) site.map = true;
+        // an earlier `if (…) return …` of the function it is rendered in
+        if (q.body?.type === 'BlockStatement') for (const s of q.body.body) {
+          if (s.end > n.start) break;
+          if (s.type === 'IfStatement' && returns(s.consequent)) cond(s.test);
+        }
       }
-    }
-    // an earlier `if (…) return …` of the parent
-    if (outer?.body?.type === 'BlockStatement') for (const s of outer.body.body) {
-      if (s.end > n.start) break;
-      if (s.type === 'IfStatement' && returns(s.consequent)) cond(s.test);
     }
     u.sites.push(site);
   });

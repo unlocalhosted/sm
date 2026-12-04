@@ -22,7 +22,7 @@ function project() {
 /** The findings of one rule, as `Scope|detail`. @param {any} json @param {string} rule */
 const keys = (json, rule) => json.findings.filter((/** @type {any} */ f) => f.rule === rule).map((/** @type {any} */ f) => f.key.split('|').slice(2, 4).join('|')).sort();
 
-test('a copied prop is reported where a parent passes its own state with no key, and the parent is named; a key, a mount while open, a parent that waits, a literal and a page nothing renders are clean', () => {
+test('a copied prop is reported where a parent passes its own state with no key, and the parent is named; a key, a mount while open, a modal handed to a call, a parent that waits, a literal and a page nothing renders are clean', () => {
   const root = project();
   try {
     const r = sm(root, ['check', '--no-cache', '--no-log']);
