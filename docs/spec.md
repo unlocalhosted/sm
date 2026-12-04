@@ -2670,3 +2670,56 @@ unchanged.
 A baseline key names its file. When that file no longer exists, a finding with the same rule, owner and detail in any
 file is the same finding moved with its code, and is kept as known (once per key).
 
+
+### 22.5 Flights in generated tables: `sm prove` after `sm init` (2026-12-04)
+
+`sm prove` checks a machine that has a flight or a promise (15.1). A generated table had neither, so after `init`
+every table was `skipped`. And a table alone could not say what a team's code does with a late answer: for a sidecar
+with no token the model let the table decide whether an answer is taken, while the code (`setStatus('done')` after an
+await) writes whatever the state is.
+
+**The draft.** A state an awaited answer comes home to (18.5, `waits` of kind `answer`: the write stands after an await
+in its function, or in a `.then`/`.catch`/`.finally` callback) gets `"flight": "<function>"`, and the table gets
+`"flights": { "<function>": { "ifLeft": "drop" } }`. `drop` is the expectation that an answer whose state was left does
+nothing; `prove` says whether the code keeps to it. A second state the same function waits in is `<function>2` in a
+phase table (its second await); in a flag table it is the same flight, met in each combination the wait can begin in.
+A timer's, a frame's or a listener's callback is a wait of kind `timer` and gets no flight: the code holds a handle it
+can clear, and `sm/timer-overlap` (21) reads that.
+
+**What the model reads from the code**, for a sidecar-bound machine with no `binding.token` (every generated table; a
+hand-written sidecar without a token too). In-file machines and sidecars with a token get the model of 16.4 unchanged.
+
+- `pushes`: every event the code is not known to send only as an answer can be sent at any moment, also out of a
+  state with a flight (a Cancel button drawn while loading). Before, only the events of states with no flight and the
+  `cancel` events could.
+- `unguarded`: an answer event whose write runs with nothing that says its wait is still wanted. Field form: the
+  write is `sm/source-unknown` with a home (13.4), it is an answer's step, and no test between the wait and the write
+  asks whether this run is the current one (a run number, a ref's `.current`, an abort or cancel flag: the test
+  `sm/late-answer` uses, spec 21). Flag form: the same for a flag step (18.5) whose own flags are known only by their
+  home; a step is the events between the states it joins.
+- `forced`: what such a write makes of each state it can land in: the state it names (field form), or the
+  combination its flags make of the one that holds (flag form).
+
+**The model.** An unguarded answer that lands in a state other than its home, and that the state does not take by the
+table, moves the machine to what its write makes of that state; `last.kind` is `"stale"`, so `noLateMove` breaks and
+the story's last line is "the late `<flight>` answer `<event>` lands in `<state>`, which it does not belong to, and
+moves it to `<state>`". A write that leaves the state as it is, is no move. In the flag form an answer is at home in
+every state that runs its flight: another flag moving meanwhile does not end the wait.
+
+**The finding.** `sm check` reports a broken `noLateMove` as `sm/stale-answer` (15). For a machine with `unguardedAt`
+the finding's file and line are the code's write, the line a person can fix; its key stays
+`sm/stale-answer|<sidecar>|machine:<id>|<id>|1`, so a baseline matches whatever line the write moves to. The fix for a
+sidecar with no token is in the code: `` Ignore an answer that is no longer current: keep a run number in a ref, take
+one before the await (`const mine = ++run.current`), and set `<field>` only when it is still the latest (`if
+(run.current !== mine) return`); or abort the request when the state is left. `` (a class or module: a run number on
+the owner). It never says to add a token to the table. In the flag form the finding is advice, as every flag rule is
+(13.5: the flags are a projection).
+
+`sm/late-answer` (21) for the same owner and field steps aside when the model reported the stale answer, so one bug
+is one finding, with its steps. It is not switched off: with `--no-prove`, or for a field with no flight, the pattern
+still reports. A baseline that holds the late-answer's key, and a committed file the edit hook compares with, count
+the stale-answer that stands for it as known.
+
+**Stated limits.** The model has no "the request fails" step, so "every wait ends" stays `sm/stuck-wait`'s to report.
+Leaving a wait and starting it again while the first answer is out is not reported (the answer lands in a state of the
+same name); `oneAtATime` is not a default. `ifLeft: "drop"` is intent written by a tool: the `open` list says so.

@@ -135,7 +135,10 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
     const answers = [...new Set(c.states.filter(s => s.flight).flatMap(s => (s.on ?? []).map(o => o.event)))].sort(cmp);
     for (const e of answers) {
       const a = `Land_${f}_${e}`;
-      const taken = move(m.id, e, `IF st.${f} = p[4] THEN "landed" ELSE "stale"`, 'p[2]', '(air \\ {p})');
+      // In the flag form one wait is met in several combinations (`seeking`, `readySeeking`): another flag moving
+      // meanwhile does not end it. The answer is at home in any state that runs its flight.
+      const home = c.flags.length && !c.field ? `(st.${f} = p[4] \\/ (IsFlight_${f}(st.${f}) /\\ FlightAt_${f}(st.${f}) = p[2]))` : `st.${f} = p[4]`;
+      const taken = move(m.id, e, `IF ${home} THEN "landed" ELSE "stale"`, 'p[2]', '(air \\ {p})');
       // the code checks the phase: an answer whose state was left goes where ifLeft says, and moves nothing
       const handed = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> "orphaned", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);
       const left = and([`air' = air \\ {p}`, 'UNCHANGED <<st, run>>', `last' = [m |-> ${q(f)}, kind |-> IF p[3] # run.${f} THEN "dropped" ELSE IF <<st.${f}, ${q(e)}>> \\in Declines_${f} THEN "declined" ELSE "ignored", from |-> st.${f}, event |-> ${q(e)}, to |-> st.${f}, flight |-> p[2]]`]);
@@ -144,7 +147,7 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
       const makes = Object.entries(m.facts.forced?.[e] ?? {}).sort(([a], [b]) => cmp(a, b)).flatMap(([home, by]) => Object.entries(by).sort(([a], [b]) => cmp(a, b)).map(([s, to]) => [home, s, to]));
       const made = `(CASE ${makes.map(([home, s, to]) => `p[4] = ${q(home)} /\\ st.${f} = ${q(s)} -> ${q(to)}`).join(' [] ')} [] OTHER -> st.${f})`;
       const forced = (m.facts.unguarded ?? []).includes(e) && makes.length
-        ? `IF st.${f} # p[4] /\\ ${made} # st.${f}\n    THEN (${move(m.id, e, '"stale"', 'p[2]', '(air \\ {p})', made)})\n    ELSE (${left})` : left;
+        ? `IF ~${home} /\\ ${made} # st.${f}\n    THEN (${move(m.id, e, '"stale"', 'p[2]', '(air \\ {p})', made)})\n    ELSE (${left})` : left;
       L.push(`${a} == \\E p \\in air : ${and([`p[1] = ${q(f)}`, `${q(e)} \\in Answers_${f}(p[4])`, `IF p[2] \\in PhaseChecked_${f} /\\ st.${f} # p[4]\n    THEN (${handed})\n    ELSE IF p[3] = run.${f} /\\ Handles_${f}(st.${f}, ${q(e)})\n    THEN (${taken})\n    ELSE (${forced})`])}`);
       actions.push(a); fair.push(a);
     }

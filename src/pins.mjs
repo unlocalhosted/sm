@@ -181,8 +181,9 @@ export function guardedByRun(w, fn) {
  * @param {Node[]} chain from the root to the write, the write last @returns {Node | null}
  */
 export function waiterOf(chain) {
+  // the write's own function, past any callback that runs where it is written (`flushSync(() => { … })`)
   let i = chain.length - 2;
-  while (i >= 0 && !isFunction(chain[i])) i--;
+  while (i >= 0 && !(isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i)))) i--;
   if (i < 0) return null;
   const settles = (/** @type {number} */ j) => {
     const call = chain[j - 1], c = unwrap(call?.type === 'CallExpression' ? call.callee : null);

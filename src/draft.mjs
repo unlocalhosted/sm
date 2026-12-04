@@ -413,8 +413,10 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
     /** @type {Record<string, { ifLeft: string }>} */
     const flights = {};
     for (const w of waits.filter(x => x.kind === 'answer' && table.states[x.state] && !table.states[x.state].flight)) {
+      // a phase: a second state the same function waits in is its second await (`go`, `go2`); flags: the one wait, met
+      // in each combination it can begin in
       let name = w.by, n = 2;
-      while (name in flights) name = `${w.by}${n++}`;
+      if (!table.binding.flags) while (name in flights) name = `${w.by}${n++}`;
       flights[name] = { ifLeft: 'drop' };
       table.states[w.state] = { ...table.states[w.state], flight: name };
     }
