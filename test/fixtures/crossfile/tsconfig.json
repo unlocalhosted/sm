@@ -1,0 +1,7 @@
+{
+  // the alias the fixtures import through
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": { "@/*": ["src/*"], },
+  },
+}

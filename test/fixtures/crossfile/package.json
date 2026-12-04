@@ -1,0 +1,14 @@
+{
+  "name": "crossfile-fixture",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "@apollo/client": "^4.0.0",
+    "@supabase/supabase-js": "^2.0.0",
+    "@tanstack/react-query": "^5.0.0",
+    "axios": "^1.0.0",
+    "got": "^14.0.0",
+    "graphql-request": "^7.0.0",
+    "ky": "^1.0.0"
+  }
+}

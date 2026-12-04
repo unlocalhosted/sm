@@ -55,7 +55,28 @@ export function loadConfig(root) {
   // Spec 13.1: where tables may live. Absent means `both`; anything else is a config error for every command.
   const mode = raw.mode === undefined ? 'both' : raw.mode;
   if (!MODES.includes(mode)) throw new UsageError('bad-config', `\`mode\` is ${JSON.stringify(mode)}; it is one of \`in-file\`, \`config\`, \`both\`.`);
-  return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode) };
+  return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode), calls: readCalls(raw.calls) };
+}
+
+/** The lists `calls` may hold (spec 21.2). */
+export const CALLS = ['request', 'byValue', 'safe', 'change'];
+
+/**
+ * Spec 21.2: the project's own word on what its calls do, as lists of patterns over a callee's dotted name.
+ * @param {unknown} raw @returns {{ request?: string[], byValue?: string[], safe?: string[], change?: string[] }}
+ */
+function readCalls(raw) {
+  if (raw === undefined) return {};
+  const bad = (/** @type {string} */ what) => new UsageError('bad-config', `\`calls\` ${what}; it holds lists of patterns under \`request\`, \`byValue\`, \`safe\` and \`change\`.`);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('is not an object');
+  /** @type {Record<string, string[]>} */
+  const out = {};
+  for (const [key, list] of Object.entries(raw)) {
+    if (!CALLS.includes(key)) throw bad(`has the unknown list \`${key}\``);
+    if (!Array.isArray(list) || list.some(p => typeof p !== 'string' || !p)) throw bad(`has a \`${key}\` that is not a list of patterns`);
+    if (list.length) out[key] = list.map(String);
+  }
+  return out;
 }
 
 export const MODES = ['in-file', 'config', 'both'];
