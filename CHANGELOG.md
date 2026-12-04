@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased (0.14.0)
+
+Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
+not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
+
+- **Calls into other files.** `sm/stuck-wait` and `sm/double-submit` read what an awaited function does, through
+  imports, barrels, tsconfig paths, workspace packages, CommonJS and what a hook returns, up to three files away. A
+  helper that catches its own failure is no longer reported; one that fetches without a catch is, whatever its name.
+  When the reason is in another file the message says where, and the finding carries `evidence`.
+- **Known clients**, each from the library's own docs: fetch, axios, ky, got, graphql-request, Apollo's lazy query and
+  client, TanStack Query's `mutateAsync`, supabase-js and `node:fs/promises`. For anything else, list it under the new
+  `calls` key in `.state/config.json` (`request`, `byValue`, `safe`, `change`).
+- **Tables hold only the moves the code can make.** A handler drawn under a test of the state is a move from that
+  state only; a write after an await is a move from where the wait began (`lands-late` in `open`); a flag step only
+  from the combinations its guards allow. On 34 hand-read tables, 89% of drafted moves are real (was 73%), and 98% of
+  real moves are found (unchanged). The edit hook's "now lets" lines went from 7 true of 18 to 8 of 8 on five sample
+  edits.
+- **`sm prove` runs after `init`.** A state an awaited answer comes home to gets a flight, so generated tables are
+  checked instead of skipped. A late answer the code lets land is reported as `sm/stale-answer` at the line that
+  writes it, with the steps and a fix in the code (a run number, or abort). It replaces `sm/late-answer` for the same
+  field.
+- **Findings on the pull request.** `sm check --format github` writes annotations on the changed lines (10 errors per
+  step, then a note with the count); `--format sarif` writes SARIF 2.1.0 for code scanning. `--text` still works.
+- `sm sync --check` says what to do when it fails, also as `--format github`. `sm diff <ref> --text` describes in words
+  what a change did to each table, for a job summary. `sm init` names the source folders it left out and writes a
+  workflow that uses all three.
+- The cache reads a file again when a helper, tsconfig or package.json its findings stood on changed.
+
 ## 0.13.1 (2026-12-04)
 
 - **Fixed: `sm init` hid real bugs.** A generated table switched off `sm/stuck-wait` on a class's flags and
