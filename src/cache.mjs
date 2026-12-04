@@ -12,16 +12,42 @@ import { position } from './machine.mjs';
  * @typedef {{ id: string, file: string, line: number, code: string | null, form: 'file' | 'config', canonical: import('./machine.mjs').Canonical | null,
  *   hash: string | null, owner: string | null, promiseLines?: Record<string, number> }} Slim
  */
-/** @typedef {{ root: string, on: boolean, version: string, configHash: string, dir: string, mode: string }} Cache */
+/**
+ * @typedef {{ root: string, on: boolean, version: string, configHash: string, dir: string, mode: string,
+ *   calls: import('./facts.mjs').Calls, facts: Awaited<ReturnType<typeof import('./facts.mjs').openFacts>> | null,
+ *   hashes: Map<string, string | null> }} Cache `facts` answers what a call into another file does; `hashes` are the
+ *   files those answers stood on, read once a run
+ */
 /** @typedef {{ mode?: string, sidecars?: import('./machine.mjs').Machine[] }} Extra */
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-/** @param {string} root @param {{ include: string[], exclude: string[], mode?: string }} config @param {boolean} on */
+/** @param {string} root @param {{ include: string[], exclude: string[], mode?: string, calls?: import('./facts.mjs').Calls }} config @param {boolean} on */
 export function openCache(root, config, on) {
   const mode = config.mode ?? 'both';
-  const configHash = sha1(JSON.stringify([config.include, config.exclude, mode]));
-  return /** @type {Cache} */ ({ root, on, version: VERSION, configHash, dir: join(root, '.state', 'cache'), mode });
+  const calls = config.calls ?? {};
+  // `calls` joins the hash only when it says something, so a config without it keeps the entries it had
+  const configHash = sha1(JSON.stringify(Object.keys(calls).length ? [config.include, config.exclude, mode, calls] : [config.include, config.exclude, mode]));
+  return /** @type {Cache} */ ({ root, on, version: VERSION, configHash, dir: join(root, '.state', 'cache'), mode, calls, facts: null, hashes: new Map() });
+}
+
+/** The provider of facts about calls (spec 21.2), opened on first need. @param {Cache} cache */
+async function factsOf(cache) {
+  if (!cache.facts) {
+    const { openFacts } = await import('./facts.mjs');
+    cache.facts = await openFacts({ root: cache.root, dir: cache.dir, on: cache.on, version: cache.version, calls: cache.calls });
+  }
+  return cache.facts;
+}
+
+/** The hash of a file's text now, or null when it is not there. @param {Cache} cache @param {string} rel */
+function hashNow(cache, rel) {
+  if (!cache.hashes.has(rel)) {
+    let h = null;
+    try { h = sha1(readFileSync(join(cache.root, rel), 'utf8')); } catch { h = null; }
+    cache.hashes.set(rel, h);
+  }
+  return cache.hashes.get(rel) ?? null;
 }
 
 /** @param {string} text */
@@ -44,8 +70,10 @@ export function slim(m) {
  */
 export async function analyzeCached(cache, file, text, lint, extra = {}) {
   const { finish } = await import('./findings.mjs');
+  /** @type {{ lint: boolean, mode: string, sidecars: import('./machine.mjs').Machine[], facts?: any, deps?: string[] }} */
   const options = { lint, mode: extra.mode ?? cache.mode, sidecars: extra.sidecars ?? [] };
   if (!cache.on) {
+    if (lint) options.facts = await factsOf(cache);
     const r = await analyzeFile(file, text, options);
     return { machines: r.machines.map(slim), findings: finish(r.findings), entry: null };
   }
@@ -55,10 +83,15 @@ export async function analyzeCached(cache, file, text, lint, extra = {}) {
   if (existsSync(path)) {
     let hit = null;
     try { hit = JSON.parse(readFileSync(path, 'utf8')); } catch { hit = null; }
-    if (hit && hit.hash === key && (hit.lint || !lint)) return { machines: hit.machines, findings: hit.findings, entry: key };
+    // spec 21.2: a finding may stand on other files (an imported helper, a tsconfig); when one of them changed, read again
+    const fresh = !hit?.deps || Object.entries(hit.deps).every(([rel, h]) => hashNow(cache, rel) === h);
+    if (hit && hit.hash === key && (hit.lint || !lint) && fresh) return { machines: hit.machines, findings: hit.findings, entry: key };
   }
+  if (lint) options.facts = await factsOf(cache);
   const r = await analyzeFile(file, text, options);
+  /** @type {{ findings: any[], hash: string, lint: boolean, machines: Slim[], deps?: Record<string, string | null> }} */
   const value = { findings: finish(r.findings), hash: key, lint, machines: r.machines.map(slim) };
+  if (r.deps?.length) value.deps = Object.fromEntries(r.deps.map(rel => [rel, hashNow(cache, rel)]));
   writeJson(cache, path, value);
   return { machines: value.machines, findings: value.findings, entry: key };
 }

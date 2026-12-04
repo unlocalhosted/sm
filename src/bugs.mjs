@@ -27,11 +27,16 @@ const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
  * @param {string} file @param {{ program: Node, lines: number[] }} parsed
  * @param {import('./machine.mjs').Machine[]} [machines] a late answer on state a table binds is the table's
  *   flight-check (stronger, it knows the flight); the other checks hold with a table or without one
+ * @param {((wait: Node) => import('./facts.mjs').CallFact) | null} [facts] spec 21.2: what an awaited call does, read from
+ *   the function it names (in this file or another), the project's `calls` list and the known clients; where it
+ *   answers "unknown", the call's name decides as before
  */
-export function bugFindings(file, parsed, machines = []) {
+export function bugFindings(file, parsed, machines = [], facts = null) {
   const out = [];
   PROGRAM = parsed.program;
   LOCAL = new Map();
+  FACTS = facts;
+  FACT = new WeakMap();
   for (const [name, fnNode] of topLevelFunctions(parsed.program)) {
     if (!reactFields(fnNode)) {
       doubleSubmit(file, parsed, fnNode, { isClass: false, owner: { react: { setters: new Map() }, lets: new Set() }, shadowed: new Set() }, out);
@@ -54,8 +59,8 @@ export function bugFindings(file, parsed, machines = []) {
     });
     const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
     const label = owner.label;
-    const report = (/** @type {string} */ rule, /** @type {Write} */ w, /** @type {string} */ detail, /** @type {string} */ message, /** @type {string} */ fix) =>
-      out.push(finding({ rule, file, lines: parsed.lines, node: w.node, machine: null, scope: scopeOf(ctx, w.parents), detail, message, fix }));
+    const report = (/** @type {string} */ rule, /** @type {Write} */ w, /** @type {string} */ detail, /** @type {string} */ message, /** @type {string} */ fix, /** @type {import('./facts.mjs').Why[]} */ evidence = []) =>
+      out.push(withEvidence(finding({ rule, file, lines: parsed.lines, node: w.node, machine: null, scope: scopeOf(ctx, w.parents), detail, message, fix }), evidence));
 
     for (const w of writes) {
       if (!w.fn || !used.get(w.field)) continue;
@@ -68,7 +73,7 @@ export function bugFindings(file, parsed, machines = []) {
         // cannot fail; the request after it can)
         const fn = /** @type {Node} */ (w.fn);
         const firstRelease = Math.min(...releases.map(r => r.node.start));
-        const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => leavesPage(a.argument) && !caught(a.argument) && !byValue(fn, a) && !handlesOwn(owner.node, a));
+        const risky = releases.length ? awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, false, () => handlesOwn(owner.node, a))) : undefined;
         const anyWait = releases.length ? awaitsIn(fn, w.node.end, firstRelease)[0] : null;
         const holders = writes.filter(r => r.field === w.field && literal(r.value) && !same(r.value, w.value)).map(r => r.fn);
         const exit = anyWait ? earlyReturn(fn, anyWait, releases, holders) : null;
@@ -80,9 +85,10 @@ export function bugFindings(file, parsed, machines = []) {
         } else if (risky && releases.length) {
           if (!releasedOnFailure(fn, risky, releases)) {
             const v = show(w.value);
+            const reason = reasonOf(file, risky);
             report('sm/stuck-wait', w, w.field,
-              `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails, \`${w.field}\` stays ${v} until the component remounts.`,
-              `Put it back in a \`finally\`: \`try { await … } finally { ${setterOf(w.field)}(${show(releases[0].value, true)}) }\`, or in the \`catch\` as well.`);
+              `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails${reason.text}, \`${w.field}\` stays ${v} until the component remounts.`,
+              `Put it back in a \`finally\`: \`try { await … } finally { ${setterOf(w.field)}(${show(releases[0].value, true)}) }\`, or in the \`catch\` as well.`, reason.evidence);
           }
         }
         if (releases.length) {
@@ -169,7 +175,7 @@ export function bugFindings(file, parsed, machines = []) {
       if (!releases.length) continue;
       const fn = /** @type {Node} */ (w.fn);
       const firstRelease = Math.min(...releases.map(r => r.node.start));
-      const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => (leavesPage(a.argument) || leavesProcess(a.argument)) && !caught(a.argument) && !byValue(fn, a) && !handlesOwnMethod(cls.node, a));
+      const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, true, () => handlesOwnMethod(cls.node, a)));
       const anyWait = awaitsIn(fn, w.node.end, firstRelease)[0];
       const exit = anyWait ? earlyReturn(fn, anyWait, releases) : null;
       if (exit) {
@@ -181,12 +187,59 @@ export function bugFindings(file, parsed, machines = []) {
       }
       if (!risky || releasedOnFailure(fn, risky, releases)) continue;
       const v = show(w.value);
-      out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: method(w), detail: w.field,
-        message: `\`${cls.name}.${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails, \`${w.field}\` stays ${v} for the life of the object, and every test of it after that takes the wrong branch.`,
-        fix: `Put it back in a \`finally\`: \`try { await … } finally { this.${w.field} = ${show(releases[0].value, true)} }\`.` }));
+      const reason = reasonOf(file, risky);
+      out.push(withEvidence(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: method(w), detail: w.field,
+        message: `\`${cls.name}.${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails${reason.text}, \`${w.field}\` stays ${v} for the life of the object, and every test of it after that takes the wrong branch.`,
+        fix: `Put it back in a \`finally\`: \`try { await … } finally { this.${w.field} = ${show(releases[0].value, true)} }\`.` }), reason.evidence));
     }
   }
   return out;
+}
+
+/** Spec 21.2: what the calls of this file do, where it can be read. @type {((wait: Node) => import('./facts.mjs').CallFact) | null} */
+let FACTS = null;
+/** @type {WeakMap<Node, import('./facts.mjs').CallFact>} */
+let FACT = new WeakMap();
+/** @type {import('./facts.mjs').CallFact} */
+const NO_FACT = { leaves: null, fails: null, changes: null, why: [] };
+/** @param {Node} wait an AwaitExpression */
+function factOf(wait) {
+  if (!FACTS) return NO_FACT;
+  let f = FACT.get(wait);
+  if (!f) { f = FACTS(wait); FACT.set(wait, f); }
+  return f;
+}
+
+/**
+ * An await that leaves the page (or, for server code, the process) and can fail there. What the called function does
+ * decides where that can be read (spec 21.2); the call's name and how its answer is used decide the rest.
+ * @param {Node} fn @param {Node} wait @param {boolean} server @param {() => boolean} own the owner's function catches its own failures
+ */
+function canFail(fn, wait, server, own) {
+  if (caught(wait.argument)) return false;
+  const f = factOf(wait);
+  if (!(f.leaves ?? (leavesPage(wait.argument) || (server && leavesProcess(wait.argument))))) return false;
+  if (f.fails) return f.fails === 'throws';
+  return !byValue(fn, wait) && !own();
+}
+
+/**
+ * Why a call that lives in another file can fail, for the message and as `evidence` (spec 5.2): one line per function
+ * on the way to the request. @param {string} file @param {Node} wait
+ * @returns {{ text: string, evidence: import('./facts.mjs').Why[] }}
+ */
+function reasonOf(file, wait) {
+  const why = factOf(wait).why;
+  if (!why.some(w => w.file !== file)) return { text: '', evidence: [] };
+  const last = why[why.length - 1];
+  const m = /^`[^`]*` (awaits|returns) (`[^`]*`)(?: \([^)]*\))? and does not catch$/.exec(last.text);
+  const where = `${last.file}:${last.line}`;
+  const text = !m ? `it throws in ${where} after its request` : why.length === 1 ? `it ${m[1]} ${m[2]} in ${where} and does not catch` : `it reaches ${m[2]} in ${where}, and nothing on the way catches`;
+  return { text: ` (${text})`, evidence: why.map(w => ({ file: w.file, line: w.line, text: w.text })) };
+}
+/** @param {ReturnType<typeof finding>} f @param {import('./facts.mjs').Why[]} evidence */
+function withEvidence(f, evidence) {
+  return evidence.length ? { ...f, evidence } : f;
 }
 
 /**
@@ -265,10 +318,10 @@ const CHANGE = /^(create|submit|send|pay|charge|checkout|post|book|invite|regist
 // the same verbs after a handler's prefix (`handleCreate…`, `useAddItem`); a noun inside a name (`skipBookStep`) is not one
 const CHANGE_IN = /^(handle|on|do|use|run|trigger|perform)(Create|Add|Send|Invite|Pay|Book|Insert|Duplicate|Charge|Purchase|Order|Publish|Upload|Import)/;
 /** A call that changes something on the server: a mutation, a verb that names a change, or `fetch` with a method other than GET. @param {Node} arg @returns {boolean} */
-function changes(arg, depth = 0) {
+function changes(arg, depth = 0, leaves = false) {
   const u = unwrap(arg);
   const name = calleeName(u);
-  if (!name || !leavesPage(u)) return false;
+  if (!name || !(leaves || leavesPage(u))) return false;
   if (name === 'fetch') {
     const opts = unwrap(/** @type {Node} */ (u).arguments?.[1]);
     const method = opts?.type === 'ObjectExpression' ? opts.properties.find((/** @type {Node} */ p) => p.type === 'Property' && p.key?.name === 'method') : null;
@@ -330,7 +383,10 @@ function doubleSubmit(file, parsed, root, ctx, out) {
       if (h && isFunction(v) && v.body?.type === 'CallExpression' && unwrap(v.body.callee)?.type === 'Identifier') h = localIn(root, unwrap(v.body.callee).name) ?? h;
       if (!h) return;
       const first = awaitsIn(h, h.start, h.end)[0];
-      if (!first || seen.has(first) || !changes(first.argument)) return;
+      if (!first || seen.has(first)) return;
+      // spec 21.2: what the called function does decides where it can be read; else its name
+      const fact = factOf(first);
+      if (!(fact.changes ?? (fact.leaves !== false && changes(first.argument, 0, fact.leaves === true)))) return;
       seen.add(first);
       // anything before the request that a second press could see: a state or ref written, or an early return
       let held = false;
