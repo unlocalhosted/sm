@@ -10,5 +10,10 @@ const RULES = [copiedOnce, staleAfterAwait, notReady];
  * @param {any} [usages] how the files that render a component of this file use it (spec 21.4)
  */
 export function moreBugs(file, parsed, machines, facts, usages) {
-  return RULES.flatMap(rule => rule(file, parsed, machines, facts, usages));
+  const found = RULES.flatMap(rule => rule(file, parsed, machines, facts, usages));
+  // Findings on props read across files were right 0 times in 27 on seven public apps (spec 21.4), so they are off
+  // unless asked for while that work goes on: SM_EXPERIMENTAL=props.
+  return PROPS ? found : found.filter(f => !f._prop);
 }
+
+const PROPS = (process.env.SM_EXPERIMENTAL ?? '').split(',').includes('props');

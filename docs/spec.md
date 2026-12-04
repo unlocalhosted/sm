@@ -2732,6 +2732,10 @@ component that reads a store field with no "is it loaded" guard).
 
 ### 21.4 How a component is used by the files that render it (2026-12-04)
 
+**Off by default (2026-12-04).** Prop findings from this index were right 0 times in 27 read on seven public apps, and
+none of the mined fixes has this shape. They run only with `SM_EXPERIMENTAL=props`. The index stays, for the next rule
+that needs to know how a component is mounted.
+
 Whether a prop can change while a component stays mounted is decided where the component is rendered. `src/usages.mjs`
 reads that. For a top-level component of the file being checked it finds every JSX element of the project that renders
 it, and for each element it records:

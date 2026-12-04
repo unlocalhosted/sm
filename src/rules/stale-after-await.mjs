@@ -133,7 +133,7 @@ function staleProps(file, parsed, name, fnNode, usages, out) {
     const waitText = w.wait ? `the await on line ${at(w.wait)}` : w.by === 'setTimeout' || w.by === 'setInterval' || w.by === 'requestIdleCallback' ? `the \`${w.by}\`` : `the promise's \`.${w.by}\``;
     out.push({ ...finding({ rule: RULE, level: 'advice', file, lines: parsed.lines, node: r.node, machine: null, scope: name, detail: `prop:${r.field}`,
       message: `\`${r.field}\` is read on line ${at(r.node)}, after ${waitText}, but it is the prop from the render that made this function: ${topSite.parent ? `\`${topSite.parent}\` ` : ''}(${topSite.file}:${topSite.line}) passes its own state for it, so if that state changes while the wait is out, the code after the wait still acts on the old \`${r.field}\`, not the one on screen.`,
-      fix: `Read it from a ref that is kept current (\`${r.field}Ref.current\`), or take it before the wait and pass it on as an argument, so the old value is used on purpose.` }), evidence: chain.map(evidenceOf) });
+      fix: `Read it from a ref that is kept current (\`${r.field}Ref.current\`), or take it before the wait and pass it on as an argument, so the old value is used on purpose.` }), evidence: chain.map(evidenceOf), _prop: true });
   }
 }
 

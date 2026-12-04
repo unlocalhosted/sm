@@ -7,6 +7,9 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture, remove, repo, sm } from './helpers.mjs';
 
+// prop findings are off by default (spec 21.4); these tests exercise them
+const PROPS = { env: { ...process.env, SM_EXPERIMENTAL: 'props' } };
+
 function project() {
   /** @type {Record<string, string>} */
   const files = {};
@@ -25,7 +28,7 @@ const keys = (json, rule) => json.findings.filter((/** @type {any} */ f) => f.ru
 test('a copied prop is reported where a parent passes its own state with no key, and the parent is named; a key, a mount while open, a modal handed to a call, a parent that waits, a literal and a page nothing renders are clean', () => {
   const root = project();
   try {
-    const r = sm(root, ['check', '--no-cache', '--no-log']);
+    const r = sm(root, ['check', '--no-cache', '--no-log'], PROPS);
     assert.deepEqual(keys(r.json, 'sm/copied-once'), ['DeepField|value', 'PlainField|value']);
     const by = (/** @type {string} */ scope) => r.json.findings.find((/** @type {any} */ f) => f.rule === 'sm/copied-once' && f.key.includes(`|${scope}|`));
     const plain = by('PlainField');
@@ -40,14 +43,14 @@ test('a copied prop is reported where a parent passes its own state with no key,
     // a value handed down through a parent's own prop is followed to the grandparent's state
     assert.deepEqual(by('DeepField').evidence.map((/** @type {any} */ e) => `${e.file}:${e.line}`), ['src/Row.tsx:6', 'src/Settings.tsx:19']);
     // the terminal names the parent too
-    assert.match(sm(root, ['check', 'src/fields/PlainField.tsx', '--no-cache', '--no-log', '--text']).stdout + JSON.stringify(plain), /src\/Settings\.tsx/);
+    assert.match(sm(root, ['check', 'src/fields/PlainField.tsx', '--no-cache', '--no-log', '--text'], PROPS).stdout + JSON.stringify(plain), /src\/Settings\.tsx/);
   } finally { remove(root); }
 });
 
 test('a prop read after a wait is reported when a parent passes its own state for it, and not when every parent passes a literal', () => {
   const root = project();
   try {
-    const r = sm(root, ['check', 'src/SaveButton.tsx', '--no-cache', '--no-log']);
+    const r = sm(root, ['check', 'src/SaveButton.tsx', '--no-cache', '--no-log'], PROPS);
     assert.deepEqual(keys(r.json, 'sm/stale-closure'), ['SaveButton|prop:draft']);
     const f = r.json.findings.find((/** @type {any} */ x) => x.rule === 'sm/stale-closure');
     assert.equal(f.level, 'advice');
@@ -59,18 +62,18 @@ test('a prop read after a wait is reported when a parent passes its own state fo
 test('the cache: a key added in the parent clears the finding on the next cached run, and a key taken away brings it back', () => {
   const root = project();
   try {
-    const first = sm(root, ['check', '--no-log']);
+    const first = sm(root, ['check', '--no-log'], PROPS);
     assert.deepEqual(keys(first.json, 'sm/copied-once'), ['DeepField|value', 'PlainField|value']);
     // unchanged: the cached answer is the same
-    assert.deepEqual(keys(sm(root, ['check', '--no-log']).json, 'sm/copied-once'), ['DeepField|value', 'PlainField|value']);
+    assert.deepEqual(keys(sm(root, ['check', '--no-log'], PROPS).json, 'sm/copied-once'), ['DeepField|value', 'PlainField|value']);
     const parent = join(root, 'src/Settings.tsx');
     const before = readFileSync(parent, 'utf8');
     writeFileSync(parent, before.replace('<PlainField name=', '<PlainField key={user.id} name='));
-    const keyed = sm(root, ['check', '--no-log']);
+    const keyed = sm(root, ['check', '--no-log'], PROPS);
     assert.deepEqual(keys(keyed.json, 'sm/copied-once'), ['DeepField|value']);
-    assert.deepEqual(keys(keyed.json, 'sm/copied-once'), keys(sm(root, ['check', '--no-log', '--no-cache']).json, 'sm/copied-once'));
+    assert.deepEqual(keys(keyed.json, 'sm/copied-once'), keys(sm(root, ['check', '--no-log', '--no-cache'], PROPS).json, 'sm/copied-once'));
     // and the other way: the key on KeyedField goes
     writeFileSync(parent, before.replace('<KeyedField key={user.id} ', '<KeyedField '));
-    assert.deepEqual(keys(sm(root, ['check', '--no-log']).json, 'sm/copied-once'), ['DeepField|value', 'KeyedField|value', 'PlainField|value']);
+    assert.deepEqual(keys(sm(root, ['check', '--no-log'], PROPS).json, 'sm/copied-once'), ['DeepField|value', 'KeyedField|value', 'PlainField|value']);
   } finally { remove(root); }
 });

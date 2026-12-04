@@ -35,6 +35,10 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
     puts it back when it arrives.
   - `sm/not-ready` (advice): an async step is started without waiting, and the same function then reads what it
     sets. It finds nothing on the public apps yet; the real races of this kind read the result from another file.
+- **Following state across files.** sm now indexes where each component is rendered (props passed, `key`, the
+  condition it is mounted under) and records which fields a method sets after it waits, through imports, typed
+  fields and parent classes. `sm/not-ready` follows a step on another object in another file. Findings about props
+  that cross files are off by default (`SM_EXPERIMENTAL=props`): on seven public apps none of 27 read was a real bug.
 
 ## 0.13.1 (2026-12-04)
 

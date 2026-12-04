@@ -210,7 +210,7 @@ function component(file, parsed, name, fn, out, usages) {
         rule: 'sm/copied-once', level: 'advice', file, lines: parsed.lines, node, machine: null, scope: name, detail,
         message: `\`${name}()\` copies the prop \`${prop}\` into ${what} once, when it mounts, and nothing puts it in again. ${how}${more} and keeps \`<${name}>\` mounted with no \`key\`: when that value changes, ${what} still ${what.endsWith('values') ? 'hold' : 'holds'} the first value and the page shows the old one.`,
         fix: `${fixReset}, or give \`<${name}>\` a \`key\` that changes with it in ${site.file}:${site.line}, or work the value out while rendering instead of copying it.`,
-      }), evidence: chain.map(evidenceOf) });
+      }), evidence: chain.map(evidenceOf), _prop: true });
       return;
     }
   };
