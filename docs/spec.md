@@ -2598,7 +2598,12 @@ second file; a `tsconfig` path; a hook's function; two files that call each othe
 file and a workspace package; each `calls` list and a bad one;
 `sm/double-submit` through an import; the cache after the helper changes; every client row; the hook's text.
 
-### 21.3.1 `sm/copied-once`: a request's data copied into state before it has loaded (2026-12-04)
+### 21.3 Three more kinds of state bug, from mined fixes (2026-12-04)
+
+Each rule lives in its own file under `src/rules/` and runs after the pass of 21. They were built from the fixes in
+`bench/recall`, and each one is reported as an error only where it was right at least 3 times in 4 on seven public apps.
+
+#### 21.3.1 `sm/copied-once`: a request's data copied into state before it has loaded (2026-12-04)
 
 A component asks for data with a hook and, in the same render, copies that data into state of its own:
 `useState(data?.unit ?? 'MB')`, `useForm({ defaultValues: { name: user?.name || '' } })`. The copy is taken once, when
@@ -2636,6 +2641,53 @@ real of 20 read. The rest were dialogs and menus mounted when opened, parents th
 for the data, and values meant as a start (`autoOpen`, a snapshot). Telling those apart needs the call site (is the
 component mounted under a condition, does it get a `key`), which is the next step for this rule. Props named
 `initial…`, `default…`, `start…`, `seed…` are never a source.
+
+#### 21.3.2 `sm/stale-closure`: a wait, then the state of an old render (2026-12-04)
+
+A function made during a render keeps that render's state. When it waits and then uses the state, the state on screen
+may have moved on. `react-hooks/exhaustive-deps` does not see this: the dependency list can be complete and the function
+that is already waiting still holds the old value. The rule lives in `src/rules/stale-after-await.mjs` and reads React
+state only (`useState`, and the store hooks of 18.1), in a function inside the component or hook that owns it.
+
+A **wait** is an `await` earlier in the same function that control can pass on its way to the read (an await in the
+other arm of an `if` or `?:`, in a `return`, or in a block that ends by leaving, is not one), or being the callback of
+`setTimeout`, `setInterval`, `requestIdleCallback`, `.then`, `.catch` or `.finally`. A callback that runs where it is
+written (`items.map(…)`) belongs to the function around it.
+
+Three shapes, each with its `detail` in the key (`set:<state>`, `updater:<state>`, `read:<state>`):
+
+1. **set** (error). After a wait, the state's own setter is given a value worked out from the captured state, and the
+   old value is merged into the new one: it is spread (`setFiles([...files, url])`, `setUser({ ...user, name })`) or a
+   method is called on it (`items.concat(x)`, `items.filter(…)`). Whatever another run or handler added while this one
+   waited is overwritten. Under `setTimeout` or `setInterval` any use counts (`setCount(count + 1)` on an interval never
+   gets past one). Not reported: the functional form (`setFiles(prev => …)`); `setX(x)`; a setter inside a `catch` or a `.catch(…)` callback (it
+   puts back the value the function started from, on purpose); a number after an await (`setPage(page + 1)`: the request
+   was made with the same `page`, so the two agree).
+2. **updater** (error). A function calls one of its own parameters on the captured state and sets the state in the same
+   function: `const next = value instanceof Function ? value(stored) : value; setStored(next)`. This is a hook's own
+   setter that takes an updater like `useState` does; two calls before the next render both start from the same value
+   and the first change is lost (Outline `usePersistedState`, f27e668).
+3. **read** (advice). A state is first looked at after the wait, the function does not set it, and a setter for it is
+   named somewhere else in the component, so it can change while the wait is out. A function that already used the
+   value before the wait carries one snapshot through and is not reported. This shape is advice because on real apps
+   most hits use the value from the press on purpose (a form that submits what was typed); see the numbers below.
+
+All three are silent under an effect that names the state in its dependencies (it runs again with the new value), and
+under a test that asks whether this run is still current (`guardedByRun`, 21). A ref's `.current` is never state.
+One finding per state per handler.
+
+Messages: set, ``\`setFiles(…)\` on line 12 runs after the await on line 11 and works out the next value from the
+\`files\` of the render that made this function: a change to \`files\` made while it waited (a second click, another
+handler) is overwritten.`` Fix: the functional form. Read: ``\`snippetId\` is read on line 14, after the await on line
+13, but it is the value from the render that made this function: if \`setSnippetId\` (line 16) changes it while the
+wait is out, the code after the wait still acts on the old \`snippetId\`, not the one on screen.`` Fix: a ref kept
+current, or the value taken before the wait and passed on as an argument.
+
+Not read yet: props and values from hooks that are not state (`useParams`, a selector); a listener's callback; a state
+set and then read in the same tick (`setTool(next); cursorFor(tool)`, Excalidraw f2d2f97); a handler called by a child
+right after the child set the state (Outline dd2e8f2). Of the six mined `stale-closure` fixes, the rule reports one
+before its fix and none after; the other five are these shapes.
+
 
 ## 22. Onboarding a codebase that may not be edited (2026-12-03)
 
