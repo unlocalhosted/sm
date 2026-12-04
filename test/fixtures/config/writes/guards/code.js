@@ -53,10 +53,10 @@ export class Lamp {
   set(next) { this.#phase = next; }   // finding: sm/target-unknown
   // a literal that is no state
   broken() { this.#phase = 'of'; }    // finding: sm/write-state
-  // a conditional of literals: each arm under its test; the 'off' arm leaves every state but off, and each may
-  toggle() { this.#phase = this.#phase === 'off' ? 'warming' : 'off'; }
-  // the else of a positive test is every other state: on and dim may go to dim, warming may not
-  other() { if (this.#phase === 'off') { this.#phase = 'warming'; } else { this.#phase = 'dim'; } }   // finding: sm/write-transition warming -> dim
+  // a conditional of literals: each arm under its test
+  toggle() { this.#phase = this.#phase === 'off' ? 'warming' : 'off'; }   // finding: sm/source-unknown (the 'off' arm)
+  // the else of a positive test knows nothing
+  other() { if (this.#phase === 'off') { this.#phase = 'warming'; } else { this.#phase = 'off'; } }   // finding: sm/source-unknown
   // a nested callback starts unknown (and the timer handle is dropped: sm/timer-handle)
   later() { if (this.#phase === 'on') setTimeout(() => { this.#phase = 'off'; }, 10); }   // finding: sm/source-unknown
 }

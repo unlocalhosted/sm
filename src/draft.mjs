@@ -294,11 +294,14 @@ function flagTable(file, parsed, owner, flags, inits) {
   /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string, sets: string, late?: { by: string, line: number } }[]} */
   const edges = [];
   const queue = [nameOf(start)];
-  // a group applies from a combination that fits what was known before it: what each flag held, else its home
-  const known = (/** @type {{ before: Map<string, Set<string>> | null }} */ g) => flags.filter(f => g.before?.has(f) || g.before?.has(HOME + f));
-  const late = (/** @type {{ before: Map<string, Set<string>> | null }} */ g) => flags.some(f => !g.before?.has(f) && g.before?.has(HOME + f));
-  const fits = (/** @type {{ before: Map<string, Set<string>> | null }} */ g, /** @type {Record<string, boolean>} */ c) =>
-    known(g).every(f => /** @type {Set<string>} */ (g.before?.get(f) ?? g.before?.get(HOME + f)).has(String(c[f])));
+  // A group applies from a combination that fits what was known before it: what each flag held. After a wait only the
+  // flags the group itself writes count, at their home: another handler may have moved the others meanwhile (a child
+  // told to stop, then its exit lands), and that is the usual run, not a race.
+  /** @typedef {{ set: Map<string, boolean>, before: Map<string, Set<string>> | null }} Group */
+  const heldBy = (/** @type {Group} */ g, /** @type {string} */ f) => g.before?.get(f) ?? (g.set.has(f) ? g.before?.get(HOME + f) : undefined);
+  const known = (/** @type {Group} */ g) => flags.filter(f => heldBy(g, f));
+  const late = (/** @type {Group} */ g) => flags.some(f => !g.before?.has(f) && heldBy(g, f));
+  const fits = (/** @type {Group} */ g, /** @type {Record<string, boolean>} */ c) => known(g).every(f => /** @type {Set<string>} */ (heldBy(g, f)).has(String(c[f])));
   // what a group means: the values it sets; its suffix, when two groups share a name, the state those values make alone
   const meaning = (/** @type {{ set: Map<string, boolean> }} */ g) => [...g.set].sort((a, b) => cmp(a[0], b[0])).map(([f, v]) => `${f}=${v}`).join(',');
   const suffix = (/** @type {{ set: Map<string, boolean> }} */ g) => nameOf(Object.fromEntries(flags.map(f => [f, g.set.get(f) ?? false])));

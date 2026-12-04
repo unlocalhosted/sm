@@ -1,9 +1,10 @@
 // node score-tables.mjs [--bin <sm bin.mjs>] [--show] <root> <labels.edges.json>…
-// Edge precision and recall of `sm draft` against hand-read tables. For each labelled machine the file is drafted with
-// the real CLI in a temporary root, and the drafted `from → to` pairs are compared with the labelled ones. Event names
-// are ignored. `<root>` is the folder the labels' file paths start from.
+// Edge precision and recall of the tables sm writes against hand-read ones. The labelled files are copied to a temporary
+// root, and the real CLI makes their tables there: the ones `sm sync` generates (what `sm init` gives a team), and for a
+// labelled value `check` does not report, the one `sm draft` prints. The `from → to` pairs are compared with the
+// labelled ones; event names are ignored. `<root>` is the folder the labels' file paths start from.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,8 +29,12 @@ try {
   mkdirSync(join(tmp, '.state'));
   writeFileSync(join(tmp, '.state', 'config.json'), JSON.stringify({ schema: 1, mode: 'both', include: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'], exclude: [] }));
   for (const f of files) { mkdirSync(dirname(join(tmp, f)), { recursive: true }); copyFileSync(join(root, f), join(tmp, f)); }
-  const r = spawnSync(process.execPath, [bin, 'draft', ...files], { cwd: tmp, encoding: 'utf8', maxBuffer: 1 << 28 });
-  drafts = JSON.parse(r.stdout).drafts;
+  const run = (/** @type {string[]} */ a) => spawnSync(process.execPath, [bin, ...a], { cwd: tmp, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+  const printed = JSON.parse(run(['draft', ...files]).stdout).drafts;
+  run(['sync']);
+  const dir = join(tmp, '.state', 'machines');
+  const generated = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => ({ table: JSON.parse(readFileSync(join(dir, f), 'utf8')) })) : [];
+  drafts = [...generated, ...printed];
 } finally { rmSync(tmp, { recursive: true, force: true }); }
 
 const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());

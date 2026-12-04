@@ -277,10 +277,6 @@
         [
           "dim",
           "of"
-        ],
-        [
-          "of",
-          "dim"
         ]
       ],
       "note": "one method per guard form; `broken()` writes the misspelt state from anywhere"

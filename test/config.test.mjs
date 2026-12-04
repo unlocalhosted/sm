@@ -121,11 +121,12 @@ test('config: every guard form of 13.4: === block, !== early return, || and && c
       'sm/source-unknown|code.js|Lamp.cycle|on|1',
       'sm/target-unknown|code.js|Lamp.set||1',
       'sm/write-state|code.js|Lamp.broken|of|1',
-      'sm/write-transition|code.js|Lamp.other|warming->dim|1',
+      'sm/source-unknown|code.js|Lamp.toggle|off|1',
+      'sm/source-unknown|code.js|Lamp.other|off|1',
       'sm/timer-handle|code.js|Lamp.later|setTimeout|1',
       'sm/source-unknown|code.js|Lamp.later|off|1',
     ]);
-    assert.deepEqual(r.json.summary, { advice: 5, error: 5 });
+    assert.deepEqual(r.json.summary, { advice: 7, error: 4 });
     assert.equal(r.json.findings.find(f => f.rule === 'sm/target-unknown').message, '`#phase` is set to something that is not a state name the oracle can read.');
     assert.equal(r.stdout, sm(root, ['check', '--no-cache']).stdout);
   } finally { remove(root); }

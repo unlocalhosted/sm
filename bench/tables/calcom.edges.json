@@ -1,0 +1,90 @@
+{
+  "source": "cal.com at ae027bb (apps/web); root is the clone",
+  "tables": [
+    {
+      "file": "apps/web/modules/auth/forgot-password/forgot-password-view.tsx",
+      "owner": "ForgotPassword",
+      "flags": [
+        "loading",
+        "success"
+      ],
+      "edges": [
+        [
+          "idle",
+          "loading"
+        ],
+        [
+          "loading",
+          "success"
+        ],
+        [
+          "loading",
+          "idle"
+        ]
+      ],
+      "note": "the form is drawn only while not success, and submit returns while loading; the answer sets success and clears loading in one step"
+    },
+    {
+      "file": "apps/web/components/security/TwoFactorAuthSection.tsx",
+      "owner": "TwoFactorAuthSection",
+      "flags": [
+        "disableModalOpen",
+        "enableModalOpen",
+        "enabled"
+      ],
+      "edges": [
+        [
+          "idle",
+          "enableModalOpen"
+        ],
+        [
+          "enableModalOpen",
+          "enabled"
+        ],
+        [
+          "enableModalOpen",
+          "idle"
+        ],
+        [
+          "enabled",
+          "disableModalOpenEnabled"
+        ],
+        [
+          "disableModalOpenEnabled",
+          "idle"
+        ],
+        [
+          "disableModalOpenEnabled",
+          "enabled"
+        ]
+      ],
+      "note": "the button opens the modal that fits `enabled`; each modal closes itself"
+    },
+    {
+      "file": "apps/web/modules/settings/security/two-factor-auth-view.tsx",
+      "owner": "TwoFactorAuthView",
+      "flags": [
+        "disableModalOpen",
+        "enableModalOpen"
+      ],
+      "edges": [
+        [
+          "idle",
+          "disableModalOpen"
+        ],
+        [
+          "idle",
+          "enableModalOpen"
+        ],
+        [
+          "enableModalOpen",
+          "idle"
+        ],
+        [
+          "disableModalOpen",
+          "idle"
+        ]
+      ]
+    }
+  ]
+}

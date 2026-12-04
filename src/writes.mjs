@@ -22,7 +22,7 @@ export { deferred };
  *   writers: Set<string>, scope: string, shadowed: Set<Node>, out: any[], seen: Set<Node>, stale: boolean,
  *   prev: { name: string, v: string } | null, kept: boolean,
  *   aliases: Map<string, Node>, aliasing: boolean, refs: Map<string, Node[][]> | null, madeWith: Map<Node, { k: K, stale: boolean }>,
- *   collect: Map<number, K> | null, fn: Node | null, scans: Map<Node, Scan>
+ *   collect: Map<number, K> | null, fn: Node | null, scans: Map<Node, Scan>, closed: boolean | null
  * }} Ctx
  * @typedef {{ writes: { v: string, values: string[] | null, start: number, end: number, looped: boolean, top: Node | null }[], calls: { start: number, top: Node | null }[] }} Scan
  * `prev`: inside an updater (`setX(prev => …)`), its parameter reads the current value of `v` (18.1).
@@ -52,7 +52,7 @@ export function configFindings(file, parsed, m, shadowed, options = {}) {
   const ctx = {
     file, lines: parsed.lines, m, t, owner, isClass: owner.kind === 'class', field: t.field, flags: t.flags, vars: new Set(t.field ? [t.field] : t.flags),
     writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(), stale: false, prev: null, kept: false,
-    aliases: new Map(), aliasing: false, refs: null, madeWith: new Map(), collect: options.collect ?? null, fn: null, scans: new Map(),
+    aliases: new Map(), aliasing: false, refs: null, madeWith: new Map(), collect: options.collect ?? null, fn: null, scans: new Map(), closed: null,
   };
   ctx.writers = writers(ctx);
   ctx.aliases = aliases(ctx);
@@ -95,6 +95,26 @@ function join(a, b) {
   const out = new Map();
   for (const [v, s] of a) if (b.has(v)) out.set(v, new Set([...s, .../** @type {Set<string>} */ (b.get(v))]));
   return out;
+}
+
+/**
+ * True when the field can hold nothing but the table's states: it starts as one, and every write to it in the owner is a
+ * state name the syntax shows. Only then does "not `a`" mean "one of the others"; a field that starts as `null`, or is
+ * set from a variable (`this.#phase = next`), may hold something the table does not name.
+ * @param {Ctx} ctx
+ */
+function closed(ctx) {
+  if (ctx.closed !== null) return ctx.closed;
+  ctx.closed = false;
+  const v = ctx.field;
+  const decl = v ? ctx.owner.fields.get(v) : null;
+  if (!v || !decl) return false;
+  const react = ctx.owner.react;
+  const init = react?.state.get(v)?.init ?? react?.refs.get(v)?.init ?? unwrap(ctx.isClass ? decl.value : decl.init);
+  if (!isStringLiteral(init) || !(init.value in ctx.t.states)) return false;
+  const all = scan(ctx, ctx.owner.node);
+  ctx.closed = all.writes.every(w => w.v !== v || (!!w.values && w.values.every(x => x in ctx.t.states)));
+  return ctx.closed;
 }
 
 /** The owner variable a node names (`this.<x>` in a class; an unshadowed top-level `let` in a module; `r.current` for a ref, 18.1), or null. @param {Ctx} ctx @param {Node} node */
@@ -209,8 +229,8 @@ function truth(ctx, test, want) {
     if (ctx.field) {
       if (!strict || !isStringLiteral(lit)) return new Map();
       if (want === eq) return new Map([[v, new Set([lit.value])]]);
-      // not this state: every other state of the table (a value that is no state rules nothing out)
-      const others = lit.value in ctx.t.states ? Object.keys(ctx.t.states).filter(x => x !== lit.value) : [];
+      // not this state: every other state of the table, when the field holds nothing but the table's states
+      const others = lit.value in ctx.t.states && closed(ctx) ? Object.keys(ctx.t.states).filter(x => x !== lit.value) : [];
       return others.length ? new Map([[v, new Set(others)]]) : new Map();
     }
     const domain = ctx.t.domains[v];
@@ -593,7 +613,22 @@ function statement(ctx, s, k) {
 function expression(ctx, e, k) {
   let kk = k;
   walk(e, (node, parents) => {
-    if (node !== e && isFunction(node)) { ctx.madeWith.set(node, { k: kk, stale: ctx.stale }); return false; }
+    // a function is its own walk, also when it is the whole expression (`const go = () => { … }`, `return () => { … }`)
+    if (isFunction(node)) { ctx.madeWith.set(node, { k: kk, stale: ctx.stale }); return false; }
+    // an arm runs only when its test went its way: `enabled ? setOff(true) : setOn(true)`, `open && close()`. After
+    // it, either arm may have run. With nothing in it that changes what is known, it is read straight through.
+    if ((node.type === 'ConditionalExpression' || node.type === 'LogicalExpression') && effects(ctx, node)) {
+      if (node.type === 'ConditionalExpression') {
+        const k0 = expression(ctx, node.test, kk);
+        kk = join(expression(ctx, node.consequent, meet(k0, truth(ctx, node.test, true))), expression(ctx, node.alternate, meet(k0, truth(ctx, node.test, false))));
+      } else {
+        const k0 = expression(ctx, node.left, kk);
+        const ran = node.operator === '&&' ? truth(ctx, node.left, true) : node.operator === '||' ? truth(ctx, node.left, false) : new Map();
+        const skipped = node.operator === '&&' ? truth(ctx, node.left, false) : node.operator === '||' ? truth(ctx, node.left, true) : new Map();
+        kk = join(expression(ctx, node.right, meet(k0, ran)), meet(k0, skipped));
+      }
+      return false;
+    }
     if (node.type === 'AwaitExpression') { kk = homeAfter(ctx, kk, ctx.fn, null); ctx.stale = true; return; }
     const sw = setterWrite(ctx, node);
     if (sw) {
