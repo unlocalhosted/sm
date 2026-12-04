@@ -1,0 +1,608 @@
+{
+ "repo": "mattermost",
+ "head": "149cb00b8282fbf3c31a82ed31b1be4d0b660883",
+ "since": "2021-01-01",
+ "paths": [],
+ "words": {
+  "pattern": "race|stale|stuck|spinner|twice|double.?(click|submit)|loading forever|cancel|rollback|optimistic",
+  "matched": 28,
+  "sampled": 24,
+  "seed": 1,
+  "commits": [
+   {
+    "sha": "533795f2e037dfffaa07b32000e7ddd92aa6353d",
+    "date": "2021-06-17",
+    "subject": "MM-34437 Preventing infinite trial requests (#7944)",
+    "files": [
+     "components/admin_console/feature_discovery/feature_discovery.tsx",
+     "components/admin_console/feature_discovery/index.tsx",
+     "components/admin_console/license_settings/index.js",
+     "components/admin_console/license_settings/license_settings.jsx",
+     "components/admin_console/license_settings/trial_license_card/trial_license_card.tsx",
+     "components/announcement_bar/contact_sales/contact_us.tsx",
+     "components/announcement_bar/purchase_link/purchase_link.tsx",
+     "components/announcement_bar/renewal_link/renewal_link.tsx",
+     "packages/mattermost-redux/src/action_types/admin.ts",
+     "packages/mattermost-redux/src/actions/admin.ts",
+     "packages/mattermost-redux/src/client/client4.ts",
+     "packages/mattermost-redux/src/reducers/entities/admin.ts",
+     "packages/mattermost-redux/src/store/initial_state.ts",
+     "packages/mattermost-redux/src/types/admin.ts",
+     "utils/license_utils.jsx",
+     "utils/utils.jsx"
+    ]
+   },
+   {
+    "sha": "0d3427e325ed6a986baddd2c9014dd19c9dc42eb",
+    "date": "2022-01-06",
+    "subject": "Channel switcher flashes no results if search does not match the search term now it will show loading spinner instead (#9595)",
+    "files": [
+     "components/suggestion/switch_channel_provider.jsx"
+    ]
+   },
+   {
+    "sha": "acd31a30fc8c09f151e4531e4aa9fe8077ad7750",
+    "date": "2022-03-31",
+    "subject": "MM-38902 : Removed unused dependencies from Webapp (#10065)",
+    "files": [
+     ".storybook/webpack.config.js",
+     "dispatcher/app_dispatcher.jsx"
+    ]
+   },
+   {
+    "sha": "09757a327088f9ed2d2a5aae0082deb2c1efe81d",
+    "date": "2022-10-12",
+    "subject": "MM-45853 : Add a confirmation to the mark all as read button in Threads (#11260)",
+    "files": [
+     "components/threading/global_threads/mark_all_threads_as_read_modal/index.ts",
+     "components/threading/global_threads/mark_all_threads_as_read_modal/mark_all_threads_as_read_modal.tsx",
+     "components/threading/global_threads/thread_list/thread_list.tsx",
+     "utils/constants.tsx"
+    ]
+   },
+   {
+    "sha": "9e351b61d5194e2ec1ed87e6d73fe6189c566a43",
+    "date": "2022-05-31",
+    "subject": "fixes: Keyboard focus not put back to post textbox after hitting ctrl+shift+p twice (Advanced Text Editor) (#10415)",
+    "files": [
+     "components/advanced_create_post/advanced_create_post.tsx"
+    ]
+   },
+   {
+    "sha": "03560e95ba535ed76807b843102c8226dd314f76",
+    "date": "2022-03-03",
+    "subject": "MM-39537: fixes delay on bolding channel in LHS (#9857)",
+    "files": [
+     "packages/mattermost-redux/src/actions/posts.ts"
+    ]
+   },
+   {
+    "sha": "b83f65496eb995edcd77008eab6e3c9da9cf8621",
+    "date": "2023-02-17",
+    "subject": "Open self hosted purchase modal hook fixes (#12218)",
+    "files": [
+     "components/common/hooks/useControlSelfHostedPurchaseModal.ts"
+    ]
+   },
+   {
+    "sha": "69a2697935fb1c0320718bf6f516cfbbcca8a60d",
+    "date": "2021-04-08",
+    "subject": "MM-27380 Move collapsed categories to server and make sidebar more optimistic (#7771)",
+    "files": [
+     "actions/views/channel_sidebar.ts",
+     "components/sidebar/sidebar_category/index.ts",
+     "components/sidebar/sidebar_category/sidebar_category.tsx",
+     "components/sidebar/sidebar_channel_list/index.ts",
+     "components/sidebar/sidebar_channel_list/sidebar_channel_list.tsx",
+     "packages/mattermost-redux/src/actions/channel_categories.ts",
+     "packages/mattermost-redux/src/types/channel_categories.ts",
+     "selectors/views/channel_sidebar.ts",
+     "utils/test_helper.ts"
+    ]
+   },
+   {
+    "sha": "23fdf02dfb5960bf0dcd800ece4d455cecf6f11b",
+    "date": "2021-02-17",
+    "subject": "MM-27241 Private channel prompt for sysadmin (#7489)",
+    "files": [
+     "components/channel_layout/channel_identifier_router/actions.ts",
+     "components/join_private_channel_modal.tsx",
+     "components/needs_team/needs_team.tsx",
+     "components/permalink_view/actions.js",
+     "stores/local_storage_store.jsx",
+     "utils/channel_utils.jsx",
+     "utils/constants.jsx",
+     "utils/utils.jsx"
+    ]
+   },
+   {
+    "sha": "bddb37c906c545c041c1daf41ed871d06cdcb426",
+    "date": "2022-07-06",
+    "subject": "rely on webhooks and websocket messages to avoid receiving stale data (#10676)",
+    "files": [
+     "actions/cloud.tsx",
+     "components/cloud_start_trial/cloud_start_trial_btn.tsx"
+    ]
+   },
+   {
+    "sha": "82e1f7112f07240a0567400cf332fa0d5be90924",
+    "date": "2021-04-08",
+    "subject": "Feature - Cloud Apps rebase (#7773)",
+    "files": [
+     "actions/apps.ts",
+     "actions/command.js",
+     "actions/command.ts",
+     "actions/global_actions.tsx",
+     "actions/marketplace.ts",
+     "actions/post_actions.jsx",
+     "actions/websocket_actions.jsx",
+     "components/admin_console/custom_plugin_settings/index.js",
+     "components/admin_console/plugin_management/index.ts",
+     "components/admin_console/plugin_management/plugin_management.tsx",
+     "components/apps_form/apps_form.tsx",
+     "components/apps_form/apps_form_container.tsx",
+     "components/apps_form/apps_form_field/apps_form_field.tsx",
+     "components/apps_form/apps_form_field/apps_form_select_field.tsx",
+     "components/apps_form/apps_form_field/index.ts",
+     "components/apps_form/apps_form_header.tsx",
+     "components/apps_form/index.ts",
+     "components/button_selector.tsx",
+     "components/dot_menu/dot_menu.tsx",
+     "components/dot_menu/index.ts",
+     "components/main_menu/main_menu.jsx",
+     "components/plugin_marketplace/index.ts",
+     "components/plugin_marketplace/marketplace_item/index.ts",
+     "components/plugin_marketplace/marketplace_item/marketplace_item.tsx",
+     "components/plugin_marketplace/marketplace_item/marketplace_item_app/index.ts",
+     "components/plugin_marketplace/marketplace_item/marketplace_item_app/marketplace_item_app.tsx",
+     "components/plugin_marketplace/marketplace_item/marketplace_item_plugin/index.ts",
+     "components/plugin_marketplace/marketplace_item/marketplace_item_plugin/marketplace_item_plugin.tsx",
+     "components/plugin_marketplace/marketplace_list/marketplace_list.tsx",
+     "components/plugin_marketplace/marketplace_modal.tsx",
+     "components/post_view/embedded_bindings/button_binding/button_binding.tsx",
+     "components/post_view/embedded_bindings/button_binding/index.ts",
+     "components/post_view/embedded_bindings/embedded_binding/embedded_binding.tsx",
+     "components/post_view/embedded_bindings/embedded_binding/index.ts",
+     "components/post_view/embedded_bindings/embedded_bindings.tsx",
+     "components/post_view/embedded_bindings/select_binding/index.ts",
+     "components/post_view/embedded_bindings/select_binding/select_binding.tsx",
+     "components/post_view/post_body_additional_content/index.ts",
+     "components/post_view/post_body_additional_content/post_body_additional_content.tsx",
+     "components/suggestion/command_provider/app_command_parser/app_command_parser.ts",
+     "components/suggestion/command_provider/app_command_parser/app_command_parser_dependencies.ts",
+     "components/suggestion/command_provider/command_provider.tsx",
+     "components/suggestion/emoticon_provider.jsx",
+     "components/suggestion/suggestion_box.jsx",
+     "components/widgets/settings/bool_setting.tsx",
+     "packages/mattermost-redux/src/selectors/entities/apps.ts",
+     "plugins/channel_header_plug/channel_header_plug.tsx",
+     "plugins/channel_header_plug/index.ts",
+     "reducers/views/marketplace.js",
+     "reducers/views/marketplace.ts",
+     "selectors/views/marketplace.js",
+     "selectors/views/marketplace.ts",
+     "types/store/views.ts",
+     "utils/apps.ts",
+     "utils/constants.jsx",
+     "utils/markdown/renderer.tsx",
+     "utils/url.tsx",
+     "utils/utils.jsx"
+    ]
+   },
+   {
+    "sha": "6910947adb9fc45bbb8eeef37de15bb63b2c0d04",
+    "date": "2022-12-01",
+    "subject": "[MM-48747] Fix RHS loading spinner on Insights and Drafts (#11689)",
+    "files": [
+     "components/sidebar_right/sidebar_right.tsx"
+    ]
+   },
+   {
+    "sha": "d3744849c8b4cbfdb29f2a8d3510513fdabf7511",
+    "date": "2021-03-27",
+    "subject": "MM-18107: Precursory refactoring and supporting code (#7744)",
+    "files": [
+     "actions/views/profile_popover.js",
+     "components/async_load.jsx",
+     "components/at_mention/at_mention.jsx",
+     "components/channel_header/channel_header.js",
+     "components/channel_header/components/user_guide_dropdown/index.ts",
+     "components/channel_header/components/user_guide_dropdown/user_guide_dropdown.tsx",
+     "components/create_comment/create_comment.jsx",
+     "components/create_post/create_post.jsx",
+     "components/file_upload/file_upload.jsx",
+     "components/file_upload/index.js",
+     "components/markdown/index.ts",
+     "components/markdown/markdown.tsx",
+     "components/no_results_indicator/index.ts",
+     "components/no_results_indicator/no_results_indicator.tsx",
+     "components/post_profile_picture/post_profile_picture.jsx",
+     "components/post_view/post_add_channel_member/post_add_channel_member.tsx",
+     "components/profile_picture/profile_picture.tsx",
+     "components/profile_popover/index.js",
+     "components/profile_popover/profile_popover.jsx",
+     "components/rhs_comment/rhs_comment.jsx",
+     "components/rhs_root_post/rhs_root_post.jsx",
+     "components/rhs_search_nav/components/user_guide_dropdown/index.ts",
+     "components/rhs_search_nav/components/user_guide_dropdown/user_guide_dropdown.tsx",
+     "components/rhs_search_nav/index.ts",
+     "components/rhs_search_nav/rhs_search_nav.tsx",
+     "components/search/search.tsx",
+     "components/sidebar/sidebar_channel/channel_mention_badge.tsx",
+     "components/sidebar/sidebar_channel/sidebar_channel_link/sidebar_channel_link.tsx",
+     "components/user_profile/user_profile.tsx",
+     "utils/message_html_to_component.jsx"
+    ]
+   },
+   {
+    "sha": "4efa83a4ccefa9e25134ba7fc2df883b3ef7b5e4",
+    "date": "2023-02-02",
+    "subject": "[MM-50077] Race condition on work template execution (#12112)",
+    "files": [
+     "actions/views/channel.ts",
+     "components/work_templates/index.tsx"
+    ]
+   },
+   {
+    "sha": "941501d16c78a8e0bfd76e5b204cda23158169b5",
+    "date": "2021-01-13",
+    "subject": "MM-29636 - add the cancel subscription section in subscription screen (#7295)",
+    "files": [
+     "components/admin_console/billing/billing_subscriptions.tsx"
+    ]
+   },
+   {
+    "sha": "74cbcb7c3f0dff7e21ecb88776b8841dd1fa55e6",
+    "date": "2021-04-09",
+    "subject": "Handle modal double submit (#7791)",
+    "files": [
+     "components/apps_form/apps_form.tsx"
+    ]
+   },
+   {
+    "sha": "8eae7875378feb69bba0aa220c507f69fd4ce5db",
+    "date": "2021-04-09",
+    "subject": "[MM-32188] Fix Apps modal styling issues (#7748)",
+    "files": [
+     "components/apps_form/apps_form_field/apps_form_select_field.tsx"
+    ]
+   },
+   {
+    "sha": "7e81400b9b0241f0ac7a2673875d65ac231b2952",
+    "date": "2022-05-25",
+    "subject": "MM-43889 Reduce unnecessary calls to viewChannel API (#10290)",
+    "files": [
+     "actions/team_actions.jsx",
+     "components/post_view/post_list/index.js",
+     "components/post_view/post_list/post_list.jsx",
+     "packages/mattermost-redux/src/actions/teams.ts"
+    ]
+   },
+   {
+    "sha": "571322b7ff412b9148cbc15660a186a00c7e3780",
+    "date": "2021-09-20",
+    "subject": "MM-24370 Remove manual focus change from cancel button  (#8844)",
+    "files": [
+     "components/new_channel_modal/index.js",
+     "components/new_channel_modal/new_channel_modal.jsx"
+    ]
+   },
+   {
+    "sha": "b748a8279d60d7ee8eca2480e708cd10ee253928",
+    "date": "2021-02-21",
+    "subject": "Fix custom status possible race condition (#7554) (#7561)",
+    "files": [
+     "selectors/views/custom_status.ts"
+    ]
+   },
+   {
+    "sha": "8e46db7a762e066293973569a689e9cfb53c9564",
+    "date": "2022-06-24",
+    "subject": "MM-34361: Migrate 'components/claim/components' and associated tests to TypeScript (#10408)",
+    "files": [
+     "components/claim/claim_controller.tsx",
+     "components/claim/components/email_to_ldap.jsx",
+     "components/claim/components/email_to_ldap.tsx",
+     "components/claim/components/email_to_oauth.jsx",
+     "components/claim/components/email_to_oauth.tsx",
+     "components/claim/components/error_label.tsx",
+     "components/claim/components/ldap_to_email.jsx",
+     "components/claim/components/ldap_to_email.tsx",
+     "components/claim/components/oauth_to_email.jsx",
+     "components/claim/components/oauth_to_email.tsx",
+     "components/claim/index.ts",
+     "components/login/login.tsx",
+     "components/login/login_mfa.tsx",
+     "utils/constants.tsx"
+    ]
+   },
+   {
+    "sha": "0ff0cb17c3f3b249e09b7660ae223c7724e08492",
+    "date": "2021-10-13",
+    "subject": "MM-38893 CRT: Modify Channel label for DMs since name shows twice (#9104)",
+    "files": [
+     "components/threading/global_threads/thread_item/thread_item.tsx"
+    ]
+   },
+   {
+    "sha": "628deb6f2b3d6d91f6e2907ffdcf880abbaa75bd",
+    "date": "2023-03-01",
+    "subject": "MM 47849 - tourtip after template creation (#12219)",
+    "files": [
+     "components/global_header/left_controls/product_menu/product_menu.tsx",
+     "components/tours/channels_tour_tip.tsx",
+     "components/tours/constant.ts",
+     "components/tours/hooks.ts",
+     "components/tours/onboarding_explore_tools_tour/boards_tour_tip.tsx",
+     "components/tours/onboarding_explore_tools_tour/explore_tools_tour_manager.tsx",
+     "components/tours/tour_manager.tsx",
+     "components/tours/worktemplate_explore_tour/boards_tour_tip.tsx",
+     "components/tours/worktemplate_explore_tour/index.ts",
+     "components/tours/worktemplate_explore_tour/playbooks_tour_tip.tsx",
+     "components/tours/worktemplate_explore_tour/useShowTourTip.tsx",
+     "components/tours/worktemplate_explore_tour/worktemplate_explore_tour_tip.tsx",
+     "components/work_templates/hooks.ts",
+     "components/work_templates/index.tsx",
+     "components/work_templates/utils.ts",
+     "packages/components/src/tour_tip/tour_tip.tsx",
+     "packages/components/src/tour_tip/tour_tip_backdrop.tsx",
+     "packages/mattermost-redux/src/action_types/work_templates.ts",
+     "packages/mattermost-redux/src/actions/work_templates.ts",
+     "packages/mattermost-redux/src/reducers/entities/work_templates.ts",
+     "packages/mattermost-redux/src/selectors/entities/general.ts",
+     "packages/mattermost-redux/src/store/initial_state.ts",
+     "packages/types/src/work_templates.ts",
+     "plugins/rhs_plugin/auto_show_linked_board_tourtip.tsx",
+     "plugins/rhs_plugin/index.js",
+     "plugins/rhs_plugin/index.ts",
+     "plugins/rhs_plugin/rhs_plugin.jsx",
+     "plugins/rhs_plugin/rhs_plugin.tsx",
+     "plugins/useGetPluginsActivationState.ts",
+     "types/store/plugins.ts",
+     "utils/constants.tsx"
+    ]
+   },
+   {
+    "sha": "0bd84ae0d6948d28d77b30e5798cafbbb20f316c",
+    "date": "2021-04-13",
+    "subject": "MM-18107: Collapsed Reply Threads, Global Threads (#7175)",
+    "files": [
+     "actions/team_actions.jsx",
+     "actions/views/profile_popover.js",
+     "actions/views/threads.ts",
+     "actions/websocket_actions.jsx",
+     "components/admin_console/admin_definition.jsx",
+     "components/channel_header/channel_header.js",
+     "components/channel_header_mobile/channel_header_mobile.js",
+     "components/channel_header_mobile/index.js",
+     "components/channel_layout/center_channel/center_channel.tsx",
+     "components/channel_layout/center_channel/index.ts",
+     "components/create_comment/create_comment.jsx",
+     "components/dot_menu/index.ts",
+     "components/favicon_title_handler/favicon_title_handler.tsx",
+     "components/favicon_title_handler/index.ts",
+     "components/legacy_sidebar/sidebar.jsx",
+     "components/legacy_sidebar/sidebar_channel/index.js",
+     "components/needs_team/index.ts",
+     "components/needs_team/needs_team.tsx",
+     "components/permalink_view/actions.js",
+     "components/post_view/post_time/post_time.tsx",
+     "components/profile_popover/index.js",
+     "components/profile_popover/profile_popover.jsx",
+     "components/rhs_comment/index.js",
+     "components/rhs_comment/rhs_comment.jsx",
+     "components/rhs_root_post/index.js",
+     "components/rhs_root_post/rhs_root_post.jsx",
+     "components/rhs_thread/rhs_thread.tsx",
+     "components/sidebar/sidebar_channel/sidebar_channel_link/index.ts",
+     "components/sidebar/sidebar_channel_list/sidebar_channel_list.tsx",
+     "components/sidebar_right/index.js",
+     "components/sidebar_right/sidebar_right.jsx",
+     "components/threading/channel_threads/thread_footer/thread_footer.tsx",
+     "components/threading/common/balloon_illustration.tsx",
+     "components/threading/common/button/button.tsx",
+     "components/threading/common/chat_illustration.tsx",
+     "components/threading/common/follow_button/follow_button.tsx",
+     "components/threading/common/options.ts",
+     "components/threading/global_threads/global_threads.tsx",
+     "components/threading/global_threads/index.ts",
+     "components/threading/global_threads/thread_item/thread_item.tsx",
+     "components/threading/global_threads/thread_list/index.ts",
+     "components/threading/global_threads/thread_list/thread_list.tsx",
+     "components/threading/global_threads/thread_menu/thread_menu.tsx",
+     "components/threading/global_threads/thread_pane/index.ts",
+     "components/threading/global_threads/thread_pane/thread_pane.tsx",
+     "components/threading/global_threads_link/global_threads_link.tsx",
+     "components/threading/global_threads_link/index.ts",
+     "components/threading/global_threads_link/threads_icon.tsx",
+     "components/threading/hooks.ts",
+     "components/threading/thread_viewer/index.ts",
+     "components/threading/thread_viewer/thread_viewer.tsx",
+     "components/timestamp/relative_ranges.tsx",
+     "components/timestamp/timestamp.tsx",
+     "components/user_settings/display/index.ts",
+     "components/user_settings/display/user_settings_display.tsx",
+     "components/widgets/badges/badge.tsx",
+     "components/widgets/header/header.tsx",
+     "components/widgets/header/index.ts",
+     "components/widgets/menu/menu.tsx",
+     "components/widgets/simple_tooltip/simple_tooltip.tsx",
+     "components/widgets/users/avatar/avatar.tsx",
+     "components/widgets/users/avatars/avatars.tsx",
+     "packages/mattermost-redux/src/actions/threads.ts",
+     "packages/mattermost-redux/src/constants/config.ts",
+     "packages/mattermost-redux/src/selectors/entities/users.ts",
+     "packages/mattermost-redux/src/types/config.ts",
+     "reducers/views/index.js",
+     "reducers/views/threads.ts",
+     "selectors/views/threads.ts",
+     "stores/hooks.ts",
+     "types/store/views.ts",
+     "utils/constants.jsx"
+    ]
+   }
+  ]
+ },
+ "shape": {
+  "commits": 1307,
+  "filesChecked": 7865,
+  "unparsed": 35,
+  "confirmed": 17,
+  "kept": 17,
+  "candidates": [
+   {
+    "sha": "ab12d0d0708337bee4cfdff35d125734fd61afed",
+    "date": "2022-12-12",
+    "subject": "Self-hosted in-product purchase (#11732)",
+    "file": "components/self_hosted_purchase_modal/index.tsx",
+    "rule": "timer-overlap",
+    "fn": "SelfHostedPurchaseModal",
+    "construct": "clearInterval(fakeProgressRef.current.intervalId)"
+   },
+   {
+    "sha": "52de881c09e6fe2ade64e563bab03971940021e8",
+    "date": "2022-11-30",
+    "subject": "MM-43306 : Support graphQL for channels and channel members (#11422)",
+    "file": "components/channel_layout/channel_controller.tsx",
+    "rule": "timer-overlap",
+    "fn": "ChannelController",
+    "construct": "clearInterval(loadStatusesIntervalId)"
+   },
+   {
+    "sha": "fa2694513eb4cc66b026dccf643fa04521839adc",
+    "date": "2022-11-24",
+    "subject": "MM-23881: global drafts page (#8869)",
+    "file": "components/advanced_create_comment/advanced_create_comment.tsx",
+    "rule": "timer-overlap",
+    "fn": "AdvancedCreateComment.removePreview",
+    "construct": "clearTimeout(this.saveDraftFrame)"
+   },
+   {
+    "sha": "fa2694513eb4cc66b026dccf643fa04521839adc",
+    "date": "2022-11-24",
+    "subject": "MM-23881: global drafts page (#8869)",
+    "file": "components/advanced_create_post/advanced_create_post.tsx",
+    "rule": "timer-overlap",
+    "fn": "AdvancedCreatePost.removePreview",
+    "construct": "clearTimeout(this.saveDraftFrame)"
+   },
+   {
+    "sha": "bf028e319d6e81a045ebba59312c1dca2c3c0fb5",
+    "date": "2022-10-19",
+    "subject": "MM-43306 : Support graphQL for channels & channel members (#11113)",
+    "file": "components/channel_layout/channel_controller.tsx",
+    "rule": "timer-overlap",
+    "fn": "ChannelController",
+    "construct": "clearInterval(loadStatusesIntervalId)"
+   },
+   {
+    "sha": "da7127f5acabd916378cda4a02919a70959bc55e",
+    "date": "2022-10-17",
+    "subject": "Mm 46519 (#11264)",
+    "file": "actions/cloud.tsx",
+    "rule": "stuck-wait",
+    "fn": "getCloudLimits",
+    "construct": "catch:dispatch({ type: CloudTypes.CLOUD_LIMITS_FAILED, })"
+   },
+   {
+    "sha": "da7127f5acabd916378cda4a02919a70959bc55e",
+    "date": "2022-10-17",
+    "subject": "Mm 46519 (#11264)",
+    "file": "components/admin_console/billing/billing_subscriptions/index.tsx",
+    "rule": "double-submit",
+    "fn": "BillingSubscriptions",
+    "construct": "guard:(!subscription || !product) && !errorLoadingData"
+   },
+   {
+    "sha": "f1d837f5faa2a95b5f6ae4675b0b3ece9446d8ff",
+    "date": "2022-09-14",
+    "subject": "[MM-45670]: added saving a draft for post editing (#10768)",
+    "file": "components/edit_post/edit_post.tsx",
+    "rule": "timer-overlap",
+    "fn": "EditPost",
+    "construct": "clearTimeout(saveDraftFrame.current)"
+   },
+   {
+    "sha": "ad7f1df2bd4fda96f3306969dc3de7134ba16e1b",
+    "date": "2022-05-30",
+    "subject": "[MM-41326]: paginate the getPostThread API (#10258)",
+    "file": "packages/mattermost-redux/src/actions/posts.ts",
+    "rule": "stuck-wait",
+    "fn": "getNewestPostThread",
+    "construct": "catch:dispatch(logError(error));dispatch({type: PostTypes.GET_POST_THREAD_FAILURE, error})"
+   },
+   {
+    "sha": "215713cd8135220bd1bd16b7122efd8e9dc035d2",
+    "date": "2022-05-09",
+    "subject": "Fix plugin link tooltip flickering (#10265)",
+    "file": "components/link_tooltip/link_tooltip.tsx",
+    "rule": "timer-overlap",
+    "fn": "LinkTooltip.showTooltip",
+    "construct": "window.clearTimeout(this.hideTimeout)"
+   },
+   {
+    "sha": "784d974630783ca7e7fc926712de07b996838e72",
+    "date": "2022-04-04",
+    "subject": "MM-42682 : Replace \"completeLogin\" with \"loadMe\" (#10052)",
+    "file": "packages/mattermost-redux/src/actions/users.ts",
+    "rule": "stuck-wait",
+    "fn": "loadMe",
+    "construct": "catch:dispatch(logError(error))"
+   },
+   {
+    "sha": "95597baf577e7fb3ea70664692f69a530951721f",
+    "date": "2021-07-15",
+    "subject": "[MM-37048] Do not save drafts until typing has stopped for X milliseconds (#8396)",
+    "file": "components/create_comment/create_comment.jsx",
+    "rule": "timer-overlap",
+    "fn": "CreateComment.doSubmit",
+    "construct": "clearTimeout(this.saveDraftFrame)"
+   },
+   {
+    "sha": "95597baf577e7fb3ea70664692f69a530951721f",
+    "date": "2021-07-15",
+    "subject": "[MM-37048] Do not save drafts until typing has stopped for X milliseconds (#8396)",
+    "file": "components/create_comment/create_comment.jsx",
+    "rule": "timer-overlap",
+    "fn": "CreateComment.handleChange",
+    "construct": "clearTimeout(this.saveDraftFrame)"
+   },
+   {
+    "sha": "95597baf577e7fb3ea70664692f69a530951721f",
+    "date": "2021-07-15",
+    "subject": "[MM-37048] Do not save drafts until typing has stopped for X milliseconds (#8396)",
+    "file": "components/create_post/create_post.jsx",
+    "rule": "timer-overlap",
+    "fn": "CreatePost.doSubmit",
+    "construct": "clearTimeout(this.saveDraftFrame)"
+   },
+   {
+    "sha": "95597baf577e7fb3ea70664692f69a530951721f",
+    "date": "2021-07-15",
+    "subject": "[MM-37048] Do not save drafts until typing has stopped for X milliseconds (#8396)",
+    "file": "components/create_post/create_post.jsx",
+    "rule": "timer-overlap",
+    "fn": "CreatePost.handleChange",
+    "construct": "clearTimeout(this.saveDraftFrame)"
+   },
+   {
+    "sha": "20f0ed9af70c20e99ac14894734df27758feffe7",
+    "date": "2021-06-18",
+    "subject": "Fix several autocomplete problems (#8197)",
+    "file": "actions/views/create_comment.jsx",
+    "rule": "stuck-wait",
+    "fn": "makeOnSubmit",
+    "construct": "catch:dispatch(updateCommentDraft(rootId, draft))"
+   },
+   {
+    "sha": "97e741e1d47b9303a3fd424bc753fc9ab6401b4b",
+    "date": "2021-01-23",
+    "subject": "15642 - Updating Add to channel modal (#7172)",
+    "file": "components/multiselect/multiselect.tsx",
+    "rule": "double-submit",
+    "fn": "MultiSelect.render",
+    "construct": "jsx:disabled={this.props.saving}"
+   }
+  ]
+ }
+}

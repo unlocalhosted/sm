@@ -1,0 +1,1358 @@
+{
+ "repo": "excalidraw",
+ "head": "6515c7d22aae3a65a3d2906e35896a0e7ad61672",
+ "since": "2021-01-01",
+ "paths": [],
+ "words": {
+  "pattern": "race|stale|stuck|spinner|twice|double.?(click|submit)|loading forever|cancel|rollback|optimistic",
+  "matched": 65,
+  "sampled": 61,
+  "seed": 1,
+  "commits": [
+   {
+    "sha": "9d5cfbbfb73c9abcf9ae534eb61548a9aa6fe225",
+    "date": "2023-04-22",
+    "subject": "fix: text jumps when editing on Android Chrome (#6503)",
+    "files": [
+     "src/components/App.tsx"
+    ]
+   },
+   {
+    "sha": "760fd7b3a685e61e73bf0e34f3983ae0dd341b6a",
+    "date": "2022-12-05",
+    "subject": "feat: Support labels for arrow 🔥 (#5723)",
+    "files": [
+     "src/actions/actionProperties.tsx",
+     "src/components/Actions.tsx",
+     "src/components/App.tsx",
+     "src/components/HelpDialog.tsx",
+     "src/element/binding.ts",
+     "src/element/bounds.ts",
+     "src/element/collision.ts",
+     "src/element/linearElementEditor.ts",
+     "src/element/newElement.ts",
+     "src/element/resizeElements.ts",
+     "src/element/resizeTest.ts",
+     "src/element/textElement.ts",
+     "src/element/textWysiwyg.tsx",
+     "src/element/transformHandles.ts",
+     "src/element/typeChecks.ts",
+     "src/element/types.ts",
+     "src/points.ts",
+     "src/renderer/renderElement.ts",
+     "src/renderer/renderScene.ts",
+     "src/utils.ts"
+    ]
+   },
+   {
+    "sha": "5f1cd4591a6ba862df8370bc19e1a2dd9da00a5f",
+    "date": "2022-02-07",
+    "subject": "fix: do not open links twice (#4738)",
+    "files": [
+     "src/components/App.tsx"
+    ]
+   },
+   {
+    "sha": "399ce1e01a20c1b5933f21d8ac3961d84c6839aa",
+    "date": "2022-04-27",
+    "subject": "fix: don't bind text to container if double clicked else instead of center (#5105)",
+    "files": [
+     "src/components/App.tsx"
+    ]
+   },
+   {
+    "sha": "d2181847be7581cbefabc45daa38e1aec5a19adb",
+    "date": "2022-11-25",
+    "subject": "fix: Always bind to container selected by user (#5880)",
+    "files": [
+     "src/components/App.tsx",
+     "src/element/textElement.ts",
+     "src/scene/Scene.ts",
+     "src/scene/comparisons.ts",
+     "src/scene/index.ts"
+    ]
+   },
+   {
+    "sha": "4f0a2a9593520111614bf84d95c4f35b97e82453",
+    "date": "2024-01-24",
+    "subject": "docs: add next js with app router example (#7552)",
+    "files": [
+     "examples/excalidraw/components/App.tsx",
+     "examples/excalidraw/components/CustomFooter.tsx",
+     "examples/excalidraw/components/MobileFooter.tsx",
+     "examples/excalidraw/components/sidebar/ExampleSidebar.tsx",
+     "examples/excalidraw/initialData.tsx",
+     "examples/excalidraw/utils.ts",
+     "examples/excalidraw/with-nextjs/next.config.js",
+     "examples/excalidraw/with-nextjs/src/app/layout.tsx",
+     "examples/excalidraw/with-nextjs/src/app/page.tsx",
+     "examples/excalidraw/with-nextjs/src/excalidrawWrapper.tsx",
+     "examples/excalidraw/with-nextjs/src/pages/excalidraw-in-pages.tsx",
+     "examples/excalidraw/with-script-in-browser/index.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/constants.ts",
+     "packages/excalidraw/example/App.tsx",
+     "packages/excalidraw/example/CustomFooter.tsx",
+     "packages/excalidraw/example/MobileFooter.tsx",
+     "packages/excalidraw/example/index.tsx",
+     "packages/excalidraw/example/initialData.tsx",
+     "packages/excalidraw/example/sidebar/ExampleSidebar.tsx",
+     "packages/excalidraw/index.tsx",
+     "packages/excalidraw/renderer/renderScene.ts",
+     "scripts/buildExample.mjs"
+    ]
+   },
+   {
+    "sha": "160440b8607fd6c2502487814f3524716a1a5c52",
+    "date": "2024-03-04",
+    "subject": "feat: improve collab error notification (#7741)",
+    "files": [
+     "excalidraw-app/App.tsx",
+     "excalidraw-app/collab/Collab.tsx",
+     "excalidraw-app/collab/CollabError.tsx",
+     "excalidraw-app/share/ShareDialog.tsx",
+     "packages/excalidraw/components/Toast.tsx",
+     "packages/excalidraw/components/icons.tsx"
+    ]
+   },
+   {
+    "sha": "db2859530241bf188a06cb55d28eb9980a5bcef5",
+    "date": "2022-03-22",
+    "subject": "fix: cancel erase elements on pointer up if eraser is not active on pointer up (#4956)",
+    "files": [
+     "src/components/App.tsx"
+    ]
+   },
+   {
+    "sha": "7cc31ac64a9ec3f9ce5bc3a09cd3716c2eb07370",
+    "date": "2025-12-20",
+    "subject": "fix: Context menu paste adding image twice #10542 (#10543)",
+    "files": [
+     "packages/excalidraw/clipboard.ts"
+    ]
+   },
+   {
+    "sha": "e8def8da8d5fcf9445aebdd996de3fee4cecf7ef",
+    "date": "2023-11-03",
+    "subject": "feat: Support mermaid flowchart and sequence diagrams to excalidraw diagrams 🥳 (#6920)",
+    "files": [
+     "excalidraw-app/debug.ts",
+     "src/components/Actions.tsx",
+     "src/components/App.tsx",
+     "src/components/MermaidToExcalidraw.tsx",
+     "src/components/icons.tsx",
+     "src/element/textElement.ts",
+     "src/packages/excalidraw/webpack.dev.config.js",
+     "src/packages/excalidraw/webpack.prod.config.js",
+     "src/types.ts",
+     "vitest.config.ts"
+    ]
+   },
+   {
+    "sha": "52eaf645919361c05d5ff75bd32d0e0e3a54e7e1",
+    "date": "2025-01-29",
+    "subject": "feat: box select frame & children to allow resizing at the same time (#9031)",
+    "files": [
+     "packages/excalidraw/actions/actionAlign.tsx",
+     "packages/excalidraw/actions/actionFrame.ts",
+     "packages/excalidraw/actions/actionGroup.tsx",
+     "packages/excalidraw/actions/actionSelectAll.ts",
+     "packages/excalidraw/components/Actions.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/LayerUI.tsx",
+     "packages/excalidraw/components/MobileMenu.tsx",
+     "packages/excalidraw/components/Stats/index.tsx",
+     "packages/excalidraw/frame.ts",
+     "packages/excalidraw/scene/selection.ts"
+    ]
+   },
+   {
+    "sha": "e1b7aacb356a492aa1e0fc6eb57b8896124027f0",
+    "date": "2026-10-18",
+    "subject": "feat(packages/excalidraw): replace the export functions with `exportScene` (#12347)",
+    "files": [
+     "examples/with-script-in-browser/components/ExampleApp.tsx",
+     "excalidraw-app/components/AI.tsx",
+     "packages/excalidraw/actions/actionClipboard.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/ImageExportDialog.tsx",
+     "packages/excalidraw/components/PasteChartDialog.tsx",
+     "packages/excalidraw/components/PublishLibrary.tsx",
+     "packages/excalidraw/components/TTDDialog/common.ts",
+     "packages/excalidraw/data/index.ts",
+     "packages/excalidraw/data/resave.ts",
+     "packages/excalidraw/hooks/useLibraryItemSvg.ts",
+     "packages/excalidraw/index-node.ts",
+     "packages/excalidraw/index.tsx",
+     "packages/excalidraw/renderer/staticScene.ts",
+     "packages/excalidraw/scene/export.ts",
+     "packages/excalidraw/scene/types.ts",
+     "packages/utils/src/export.ts",
+     "packages/utils/src/index.ts"
+    ]
+   },
+   {
+    "sha": "60ab14c2f633112613843eec3c049f6da0f566e8",
+    "date": "2026-01-20",
+    "subject": "fix: fail gracefully during restore (#10673)",
+    "files": [
+     "packages/excalidraw/data/restore.ts"
+    ]
+   },
+   {
+    "sha": "4e758db17e10715aafcdfb98e6741b292631c300",
+    "date": "2026-09-14",
+    "subject": "feat(editor): wheel-button zoom and \"zoom with scroll wheel\" preference (#12099)",
+    "files": [
+     "packages/excalidraw/appState.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/App.viewport.ts",
+     "packages/excalidraw/components/App.wheel.ts",
+     "packages/excalidraw/components/main-menu/DefaultItems.tsx",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "ed10ac7dca7e40f3f4a31269b4bfba980d0db41e",
+    "date": "2026-10-01",
+    "subject": "feat(editor): alt-drag the text being edited to duplicate it (#12219)",
+    "files": [
+     "packages/excalidraw/components/App.duplicate.ts",
+     "packages/excalidraw/components/App.text.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/types.ts",
+     "packages/excalidraw/wysiwyg/textWysiwyg.tsx"
+    ]
+   },
+   {
+    "sha": "98b5c37e452d56b7d0fdbce82ce31e6389ba5330",
+    "date": "2021-12-16",
+    "subject": "feat: bind text to shapes when pressing enter and support sticky notes 🎉  (#4343)",
+    "files": [
+     "src/actions/actionAddToLibrary.ts",
+     "src/actions/actionClipboard.tsx",
+     "src/actions/actionDeleteSelected.tsx",
+     "src/actions/actionDuplicateSelection.tsx",
+     "src/actions/actionGroup.tsx",
+     "src/actions/actionSelectAll.ts",
+     "src/clipboard.ts",
+     "src/components/App.tsx",
+     "src/components/HintViewer.tsx",
+     "src/components/ImageExportDialog.tsx",
+     "src/components/LayerUI.tsx",
+     "src/constants.ts",
+     "src/data/restore.ts",
+     "src/element/collision.ts",
+     "src/element/dragElements.ts",
+     "src/element/newElement.ts",
+     "src/element/resizeElements.ts",
+     "src/element/textElement.ts",
+     "src/element/textWysiwyg.tsx",
+     "src/element/transformHandles.ts",
+     "src/element/typeChecks.ts",
+     "src/element/types.ts",
+     "src/renderer/renderElement.ts",
+     "src/scene/comparisons.ts",
+     "src/scene/selection.ts",
+     "src/utils.ts"
+    ]
+   },
+   {
+    "sha": "06c5ea94d331b9c42f922ea7ea6c40f22a9cfa8c",
+    "date": "2025-09-23",
+    "subject": "fix: Race conditions when adding many library items (#10013)",
+    "files": [
+     "packages/common/src/constants.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/LibraryMenuItems.tsx",
+     "packages/excalidraw/data/library.ts",
+     "packages/excalidraw/data/types.ts"
+    ]
+   },
+   {
+    "sha": "9e9621b873c695e08d87ad7e1358306496d11aaf",
+    "date": "2026-11-15",
+    "subject": "feat(editor): text auto-resize: resize from the editor, Alt+W toggle, wider wrap when zoomed out (#12634)",
+    "files": [
+     "packages/common/src/constants.ts",
+     "packages/common/src/keys.ts",
+     "packages/element/src/selection.ts",
+     "packages/excalidraw/actions/actionTextAutoResize.ts",
+     "packages/excalidraw/actions/actionToggleZenMode.tsx",
+     "packages/excalidraw/actions/shortcuts.ts",
+     "packages/excalidraw/components/App.selectionTool.ts",
+     "packages/excalidraw/components/App.text.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/HelpDialog.tsx",
+     "packages/excalidraw/components/HintViewer.tsx",
+     "packages/excalidraw/components/canvases/InteractiveCanvas.tsx",
+     "packages/excalidraw/renderer/interactiveScene.ts",
+     "packages/excalidraw/types.ts",
+     "packages/excalidraw/wysiwyg/textWysiwyg.tsx"
+    ]
+   },
+   {
+    "sha": "40d53d9231a7d814a8e9d672626f972147a50986",
+    "date": "2023-01-06",
+    "subject": "fix: stale appState of MainMenu defaultItems rendered from Actions (#6074)",
+    "files": [
+     "src/actions/actionBoundText.tsx",
+     "src/actions/actionCanvas.tsx",
+     "src/actions/actionClipboard.tsx",
+     "src/actions/actionExport.tsx",
+     "src/actions/actionFlip.ts",
+     "src/actions/actionGroup.tsx",
+     "src/actions/actionLinearEditor.ts",
+     "src/actions/actionMenu.tsx",
+     "src/actions/actionToggleGridMode.tsx",
+     "src/actions/actionToggleViewMode.tsx",
+     "src/actions/actionToggleZenMode.tsx",
+     "src/actions/manager.tsx",
+     "src/actions/types.ts",
+     "src/components/ActiveFile.tsx",
+     "src/components/App.tsx",
+     "src/components/ClearCanvas.tsx",
+     "src/components/CollabButton.tsx",
+     "src/components/ContextMenu.tsx",
+     "src/components/LayerUI.tsx",
+     "src/components/footer/Footer.tsx",
+     "src/components/mainMenu/DefaultItems.tsx",
+     "src/element/Hyperlink.tsx"
+    ]
+   },
+   {
+    "sha": "1919728724a1b71af73cb7e6d2d1a418a1415b1c",
+    "date": "2026-09-30",
+    "subject": "fix(editor): reach text containers below transparent ones (#12210)",
+    "files": [
+     "packages/element/src/collision.ts",
+     "packages/excalidraw/components/App.text.ts",
+     "packages/excalidraw/components/App.tsx"
+    ]
+   },
+   {
+    "sha": "6334bd832fc4db3b5e5ad79ef785f9ed565a1d1e",
+    "date": "2022-11-01",
+    "subject": "feat: editor redesign 🔥 (#5780)",
+    "files": [
+     "src/actions/actionAlign.tsx",
+     "src/actions/actionCanvas.tsx",
+     "src/actions/actionDeleteSelected.tsx",
+     "src/actions/actionDistribute.tsx",
+     "src/actions/actionDuplicateSelection.tsx",
+     "src/actions/actionExport.tsx",
+     "src/actions/actionHistory.tsx",
+     "src/actions/actionMenu.tsx",
+     "src/actions/actionProperties.tsx",
+     "src/actions/actionZindex.tsx",
+     "src/actions/manager.tsx",
+     "src/actions/shortcuts.ts",
+     "src/actions/types.ts",
+     "src/appState.ts",
+     "src/clients.ts",
+     "src/components/Actions.tsx",
+     "src/components/ActiveFile.tsx",
+     "src/components/App.tsx",
+     "src/components/Avatar.tsx",
+     "src/components/BackgroundPickerAndDarkModeToggle.tsx",
+     "src/components/ClearCanvas.tsx",
+     "src/components/CollabButton.tsx",
+     "src/components/ColorPicker.tsx",
+     "src/components/ConfirmDialog.tsx",
+     "src/components/Dialog.tsx",
+     "src/components/DialogActionButton.tsx",
+     "src/components/EncryptedIcon.tsx",
+     "src/components/Footer.tsx",
+     "src/components/HelpButton.tsx",
+     "src/components/HelpDialog.tsx",
+     "src/components/HelpIcon.tsx",
+     "src/components/IconPicker.tsx",
+     "src/components/ImageExportDialog.tsx",
+     "src/components/JSONExportDialog.tsx",
+     "src/components/LayerUI.tsx",
+     "src/components/LibraryButton.tsx",
+     "src/components/LibraryMenu.tsx",
+     "src/components/LibraryMenuBrowseButton.tsx",
+     "src/components/LibraryMenuHeaderContent.tsx",
+     "src/components/LibraryMenuItems.tsx",
+     "src/components/LibraryUnit.tsx",
+     "src/components/LockButton.tsx",
+     "src/components/MenuItem.tsx",
+     "src/components/MenuUtils.tsx",
+     "src/components/MobileMenu.tsx",
+     "src/components/Modal.tsx",
+     "src/components/PenModeButton.tsx",
+     "src/components/PublishLibrary.tsx",
+     "src/components/Sidebar/Sidebar.tsx",
+     "src/components/Sidebar/SidebarHeader.tsx",
+     "src/components/Sidebar/common.ts",
+     "src/components/SingleLibraryItem.tsx",
+     "src/components/Stats.tsx",
+     "src/components/Toast.tsx",
+     "src/components/UserList.tsx",
+     "src/components/WelcomeScreen.tsx",
+     "src/components/WelcomeScreenDecor.tsx",
+     "src/components/icons.tsx",
+     "src/element/Hyperlink.tsx",
+     "src/element/transformHandles.ts",
+     "src/excalidraw-app/collab/RoomDialog.tsx",
+     "src/excalidraw-app/components/LanguageList.tsx",
+     "src/excalidraw-app/index.tsx",
+     "src/hooks/useOutsideClick.ts",
+     "src/renderer/renderElement.ts",
+     "src/renderer/renderScene.ts",
+     "src/scene/types.ts",
+     "src/shapes.tsx",
+     "src/types.ts"
+    ]
+   },
+   {
+    "sha": "e7b534668a60add7f725531f3c9abf32508c7b4e",
+    "date": "2026-10-28",
+    "subject": "ci(repo): measure each master commit against the one before it (#12484)",
+    "files": [
+     "scripts/stats/perf.mjs",
+     "scripts/stats/post.mjs"
+    ]
+   },
+   {
+    "sha": "ef53e5417b2df6b2b8663e385bb8b9a39fea8428",
+    "date": "2026-10-11",
+    "subject": "feat(editor): crop editor modifiers as resizing, and double-click a handle to uncrop (#12260)",
+    "files": [
+     "packages/element/src/cropElement.ts",
+     "packages/element/src/renderElement.ts",
+     "packages/element/src/resizeElements.ts",
+     "packages/element/src/resizeTest.ts",
+     "packages/excalidraw/components/App.selectionTool.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "b9ba407f96fc4305443a4a3c0816b692a053378c",
+    "date": "2023-02-16",
+    "subject": "feat: Bind text to container if double clicked on filled shape or stroke (#6250)",
+    "files": [
+     "src/components/App.tsx",
+     "src/element/typeChecks.ts"
+    ]
+   },
+   {
+    "sha": "b99a49dbebd25fbf85ad9ae33c9e361a16d5a39e",
+    "date": "2026-10-30",
+    "subject": "perf(editor): load Mermaid diagram code per diagram type (mermaid-to-excalidraw 3.1) (#12481)",
+    "files": [
+     "excalidraw-app/components/AI.tsx",
+     "excalidraw-app/data/cacheMermaidChunks.ts",
+     "packages/excalidraw/components/TTDDialog/TTDDialog.tsx",
+     "packages/excalidraw/components/TTDDialog/utils/mermaidError.ts"
+    ]
+   },
+   {
+    "sha": "14e1c614d477f8e53f71e2f31b2c74b9e597e59b",
+    "date": "2026-09-19",
+    "subject": "feat(packages/excalidraw): support onDuplicate replacements, vetoes and lookups (#12124)",
+    "files": [
+     "packages/element/src/duplicate.ts",
+     "packages/excalidraw/actions/actionDuplicateSelection.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "c141960ada4869ee6a3bb8a665e75c0c18ad7f19",
+    "date": "2025-11-25",
+    "subject": "feat: Non-elbow arrow snapping and behavior changes (#9670)",
+    "files": [
+     "excalidraw-app/components/DebugCanvas.tsx",
+     "excalidraw-app/data/LocalData.ts",
+     "excalidraw-app/data/localStorage.ts",
+     "excalidraw-app/sentry.ts",
+     "packages/common/src/constants.ts",
+     "packages/common/src/utils.ts",
+     "packages/common/src/visualdebug.ts",
+     "packages/element/src/binding.ts",
+     "packages/element/src/bounds.ts",
+     "packages/element/src/collision.ts",
+     "packages/element/src/dragElements.ts",
+     "packages/element/src/elbowArrow.ts",
+     "packages/element/src/flowchart.ts",
+     "packages/element/src/index.ts",
+     "packages/element/src/linearElementEditor.ts",
+     "packages/element/src/mutateElement.ts",
+     "packages/element/src/newElement.ts",
+     "packages/element/src/renderElement.ts",
+     "packages/element/src/resizeElements.ts",
+     "packages/element/src/transformHandles.ts",
+     "packages/element/src/typeChecks.ts",
+     "packages/element/src/types.ts",
+     "packages/element/src/utils.ts",
+     "packages/element/src/zindex.ts",
+     "packages/excalidraw/actions/actionCanvas.tsx",
+     "packages/excalidraw/actions/actionClipboard.tsx",
+     "packages/excalidraw/actions/actionDeleteSelected.tsx",
+     "packages/excalidraw/actions/actionExport.tsx",
+     "packages/excalidraw/actions/actionFinalize.tsx",
+     "packages/excalidraw/actions/actionFlip.ts",
+     "packages/excalidraw/actions/actionNavigate.tsx",
+     "packages/excalidraw/actions/actionProperties.tsx",
+     "packages/excalidraw/actions/register.ts",
+     "packages/excalidraw/actions/types.ts",
+     "packages/excalidraw/appState.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/CommandPalette/CommandPalette.tsx",
+     "packages/excalidraw/components/CommandPalette/types.ts",
+     "packages/excalidraw/components/ConvertElementTypePopup.tsx",
+     "packages/excalidraw/components/LayerUI.tsx",
+     "packages/excalidraw/components/Stats/Angle.tsx",
+     "packages/excalidraw/components/Stats/MultiDimension.tsx",
+     "packages/excalidraw/components/Stats/MultiPosition.tsx",
+     "packages/excalidraw/components/Stats/Position.tsx",
+     "packages/excalidraw/components/Stats/index.tsx",
+     "packages/excalidraw/components/Stats/utils.ts",
+     "packages/excalidraw/components/canvases/InteractiveCanvas.tsx",
+     "packages/excalidraw/components/canvases/StaticCanvas.tsx",
+     "packages/excalidraw/data/blob.ts",
+     "packages/excalidraw/data/json.ts",
+     "packages/excalidraw/data/restore.ts",
+     "packages/excalidraw/data/transform.ts",
+     "packages/excalidraw/renderer/helpers.ts",
+     "packages/excalidraw/renderer/interactiveScene.ts",
+     "packages/excalidraw/scene/types.ts",
+     "packages/excalidraw/types.ts",
+     "packages/utils/src/test-utils.ts"
+    ]
+   },
+   {
+    "sha": "469caadb878709980375569332d53d89c605eee2",
+    "date": "2025-06-07",
+    "subject": "fix: prevent double-click to edit/create text scenarios on line (#9597)",
+    "files": [
+     "packages/element/src/typeChecks.ts",
+     "packages/excalidraw/components/App.tsx"
+    ]
+   },
+   {
+    "sha": "9ba66ed9b5bfbd4ca5bdfa23859cc48fedca5ac3",
+    "date": "2026-10-01",
+    "subject": "feat(editor): auto increment numbers/lists on duplicate (#12189)",
+    "files": [
+     "packages/element/src/index.ts",
+     "packages/element/src/listMarker.ts",
+     "packages/excalidraw/actions/actionDuplicateSelection.tsx",
+     "packages/excalidraw/components/App.duplicate.ts",
+     "packages/excalidraw/components/App.text.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/types.ts",
+     "packages/excalidraw/wysiwyg/textWysiwyg.tsx"
+    ]
+   },
+   {
+    "sha": "8b7302e89ea0e9dad55169b6570efcebca7c8dc4",
+    "date": "2022-08-29",
+    "subject": "fix: don't render library menu twice for mobile (#5636)",
+    "files": [
+     "src/components/LayerUI.tsx"
+    ]
+   },
+   {
+    "sha": "808d068e18266ff9311809c23c19261fa0eb1014",
+    "date": "2026-10-27",
+    "subject": "fix(packages/excalidraw): update arrow binding on skeleton transform (#12425)",
+    "files": [
+     "packages/element/src/align.ts",
+     "packages/element/src/binding.ts",
+     "packages/element/src/collision.ts",
+     "packages/element/src/delta.ts",
+     "packages/element/src/distribute.ts",
+     "packages/element/src/dragElements.ts",
+     "packages/element/src/linearElementEditor.ts",
+     "packages/element/src/listMarker.ts",
+     "packages/element/src/resizeElements.ts",
+     "packages/element/src/stickyNote.ts",
+     "packages/element/src/textElement.ts",
+     "packages/element/src/transform.ts",
+     "packages/excalidraw/actions/actionAlign.tsx",
+     "packages/excalidraw/actions/actionDistribute.tsx",
+     "packages/excalidraw/actions/actionHistory.tsx",
+     "packages/excalidraw/actions/actionProperties.tsx",
+     "packages/excalidraw/actions/actionStyles.ts",
+     "packages/excalidraw/actions/actionTextAutoResize.ts",
+     "packages/excalidraw/components/App.duplicate.ts",
+     "packages/excalidraw/components/App.selectionTool.ts",
+     "packages/excalidraw/components/App.text.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/App.wrap.ts",
+     "packages/excalidraw/components/ConvertElementTypePopup.tsx",
+     "packages/excalidraw/components/Stats/Angle.tsx",
+     "packages/excalidraw/components/Stats/MultiDimension.tsx",
+     "packages/excalidraw/components/Stats/MultiPosition.tsx",
+     "packages/excalidraw/components/Stats/Position.tsx",
+     "packages/excalidraw/components/Stats/utils.ts",
+     "packages/excalidraw/components/TTDDialog/MermaidToExcalidraw.tsx",
+     "packages/excalidraw/components/TTDDialog/TextToDiagram.tsx",
+     "packages/excalidraw/components/TTDDialog/common.ts",
+     "packages/excalidraw/components/TTDDialog/hooks/useMermaidRenderer.ts",
+     "packages/excalidraw/data/restore.ts",
+     "packages/excalidraw/history.ts",
+     "packages/excalidraw/wysiwyg/textWysiwyg.tsx"
+    ]
+   },
+   {
+    "sha": "f2d2f97546d9ae2ba4ed024d548aced598a48243",
+    "date": "2022-03-29",
+    "subject": "fix: using stale state when switching tools (#4989)",
+    "files": [
+     "src/components/Actions.tsx"
+    ]
+   },
+   {
+    "sha": "e40d1cba95012fdabfea96cc4c854194ff92f7dd",
+    "date": "2026-09-24",
+    "subject": "feat(editor): compact styles panel (#12163)",
+    "files": [
+     "packages/excalidraw/components/Actions.tsx",
+     "packages/excalidraw/components/Range.tsx"
+    ]
+   },
+   {
+    "sha": "bafbe9bbc80c874e0470d7b0167c930609e7d315",
+    "date": "2021-01-07",
+    "subject": "feat: Add language separator and list English twice (#2739)",
+    "files": [
+     "src/excalidraw-app/components/LanguageList.tsx",
+     "src/i18n.ts"
+    ]
+   },
+   {
+    "sha": "4712393b62533156534bedd7047db69cc5b95cea",
+    "date": "2022-06-19",
+    "subject": "fix: stale `appState.pendingImageElement` (#5322)",
+    "files": [
+     "src/actions/actionFinalize.tsx",
+     "src/appState.ts",
+     "src/components/App.tsx",
+     "src/components/HintViewer.tsx",
+     "src/excalidraw-app/index.tsx",
+     "src/types.ts"
+    ]
+   },
+   {
+    "sha": "e65eca999e071503efb893d3379a29fb96ff37c4",
+    "date": "2026-10-10",
+    "subject": "refactor(editor): app.selection, and the rest of the selection tool out of App (#12258)",
+    "files": [
+     "packages/element/src/groups.ts",
+     "packages/element/src/selection.ts",
+     "packages/excalidraw/actions/actionDeleteSelected.tsx",
+     "packages/excalidraw/actions/actionDeselect.ts",
+     "packages/excalidraw/actions/actionDuplicateSelection.tsx",
+     "packages/excalidraw/actions/actionGroup.tsx",
+     "packages/excalidraw/actions/actionSelectAll.ts",
+     "packages/excalidraw/components/App.duplicate.ts",
+     "packages/excalidraw/components/App.selection.ts",
+     "packages/excalidraw/components/App.selectionTool.ts",
+     "packages/excalidraw/components/App.text.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/lasso/index.ts",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "b4903a7eab2330ce127509977472f6c50f52327b",
+    "date": "2025-08-20",
+    "subject": "feat: drag, resize, and rotate after selecting in lasso (#9732)",
+    "files": [
+     "packages/common/src/constants.ts",
+     "packages/excalidraw/actions/actionCanvas.tsx",
+     "packages/excalidraw/actions/actionDeleteSelected.tsx",
+     "packages/excalidraw/actions/actionFinalize.tsx",
+     "packages/excalidraw/components/Actions.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/shapes.tsx",
+     "packages/excalidraw/snapping.ts",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "4604c8d8230760c7e725eac9923887bfddb4f53e",
+    "date": "2022-02-18",
+    "subject": "fix: stuck resizing when resizing bound text container very fast beyond threshold (#4804)",
+    "files": [
+     "src/element/resizeElements.ts",
+     "src/element/textElement.ts"
+    ]
+   },
+   {
+    "sha": "d29d864884782305950122439f54f8dbb5c1bcb0",
+    "date": "2026-09-27",
+    "subject": "feat(editor): file drop overlay & shift-to-merge imported scene (#12177)",
+    "files": [
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/FileDropOverlay.tsx",
+     "packages/excalidraw/hooks/useCreatePortalContainer.ts"
+    ]
+   },
+   {
+    "sha": "a0d99e7191a5a0c6c08268c7a3742a36bb5c0fe6",
+    "date": "2026-11-28",
+    "subject": "feat(editor): Elbow arrow inline binding on Alt (#12652)",
+    "files": [
+     "packages/common/src/keys.ts",
+     "packages/element/src/Scene.ts",
+     "packages/element/src/arrows/helpers.ts",
+     "packages/element/src/binding.ts",
+     "packages/element/src/elbowArrow.ts",
+     "packages/element/src/linearElementEditor.ts",
+     "packages/element/src/mutateElement.ts",
+     "packages/excalidraw/actions/actionFinalize.tsx",
+     "packages/excalidraw/actions/actionProperties.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/renderer/interactiveScene.ts",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "d3a9c2a195182bf65b526ccb7a19de96f4bdfdb3",
+    "date": "2026-10-20",
+    "subject": "fix(packages/excalidraw): complete cross-document runtime ownership (#11997)",
+    "files": [
+     "packages/common/src/editorInterface.ts",
+     "packages/common/src/utils.ts",
+     "packages/element/src/dragElements.ts",
+     "packages/element/src/embeddable.ts",
+     "packages/element/src/image.ts",
+     "packages/element/src/index.ts",
+     "packages/element/src/newElement.ts",
+     "packages/element/src/renderElement.ts",
+     "packages/element/src/renderEnvironment.ts",
+     "packages/element/src/resizeElements.ts",
+     "packages/element/src/stickyNote.ts",
+     "packages/element/src/textElement.ts",
+     "packages/element/src/textMeasurements.ts",
+     "packages/element/src/textWrapping.ts",
+     "packages/element/src/transform.ts",
+     "packages/excalidraw/actions/actionBoundText.tsx",
+     "packages/excalidraw/actions/actionClipboard.tsx",
+     "packages/excalidraw/actions/actionFlip.ts",
+     "packages/excalidraw/actions/actionProperties.tsx",
+     "packages/excalidraw/actions/actionStyles.ts",
+     "packages/excalidraw/animatedTrail.ts",
+     "packages/excalidraw/appState.ts",
+     "packages/excalidraw/charts/charts.bar.ts",
+     "packages/excalidraw/charts/charts.helpers.ts",
+     "packages/excalidraw/charts/charts.line.ts",
+     "packages/excalidraw/charts/charts.radar.ts",
+     "packages/excalidraw/charts/index.ts",
+     "packages/excalidraw/components/App.arrowText.ts",
+     "packages/excalidraw/components/App.bucketFill.ts",
+     "packages/excalidraw/components/App.clipboard.ts",
+     "packages/excalidraw/components/App.cursor.ts",
+     "packages/excalidraw/components/App.host.ts",
+     "packages/excalidraw/components/App.pan.ts",
+     "packages/excalidraw/components/App.selectionTool.ts",
+     "packages/excalidraw/components/App.text.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/App.viewport.ts",
+     "packages/excalidraw/components/ColorPicker/colorTopPicksDnD.ts",
+     "packages/excalidraw/components/ConvertElementTypePopup.tsx",
+     "packages/excalidraw/components/FontPicker/fontTopPicksDnD.ts",
+     "packages/excalidraw/components/PasteChartDialog.tsx",
+     "packages/excalidraw/components/PublishLibrary.tsx",
+     "packages/excalidraw/components/SearchMenu.tsx",
+     "packages/excalidraw/components/Stats/FontSize.tsx",
+     "packages/excalidraw/components/Stats/MultiDimension.tsx",
+     "packages/excalidraw/components/Stats/MultiFontSize.tsx",
+     "packages/excalidraw/components/TTDDialog/common.ts",
+     "packages/excalidraw/components/Tooltip.tsx",
+     "packages/excalidraw/components/TopPicksDnD/topPicksDnD.tsx",
+     "packages/excalidraw/components/canvases/InteractiveCanvas.tsx",
+     "packages/excalidraw/components/hyperlink/Hyperlink.tsx",
+     "packages/excalidraw/components/hyperlink/helpers.ts",
+     "packages/excalidraw/data/blob.ts",
+     "packages/excalidraw/data/index.ts",
+     "packages/excalidraw/fonts/Fonts.ts",
+     "packages/excalidraw/index.tsx",
+     "packages/excalidraw/reactUtils.ts",
+     "packages/excalidraw/renderer/animation.ts",
+     "packages/excalidraw/renderer/staticScene.ts",
+     "packages/excalidraw/renderer/staticSvgScene.ts",
+     "packages/excalidraw/scene/Renderer.ts",
+     "packages/excalidraw/scene/export.ts",
+     "packages/excalidraw/scene/types.ts",
+     "packages/excalidraw/types.ts",
+     "packages/excalidraw/wysiwyg/textWysiwyg.tsx",
+     "packages/utils/src/index.ts"
+    ]
+   },
+   {
+    "sha": "d53ac2a61e2350cde751f4f986defc365803a7d1",
+    "date": "2022-04-29",
+    "subject": "fix: library init/import race conditions (#5101)",
+    "files": [
+     "src/actions/actionAddToLibrary.ts",
+     "src/components/App.tsx",
+     "src/components/LibraryMenu.tsx",
+     "src/components/LibraryMenuItems.tsx",
+     "src/data/library.ts",
+     "src/packages/excalidraw/index.tsx",
+     "src/packages/utils.ts"
+    ]
+   },
+   {
+    "sha": "744b3e5d099002e552d5671d0e7b78cf7f62309f",
+    "date": "2024-06-26",
+    "subject": "fix: stats state leaking & race conds (#8177)",
+    "files": [
+     "packages/excalidraw/components/Stats/Angle.tsx",
+     "packages/excalidraw/components/Stats/Dimension.tsx",
+     "packages/excalidraw/components/Stats/DragInput.tsx",
+     "packages/excalidraw/components/Stats/FontSize.tsx",
+     "packages/excalidraw/components/Stats/MultiAngle.tsx",
+     "packages/excalidraw/components/Stats/MultiDimension.tsx",
+     "packages/excalidraw/components/Stats/MultiFontSize.tsx",
+     "packages/excalidraw/components/Stats/MultiPosition.tsx",
+     "packages/excalidraw/components/Stats/Position.tsx",
+     "packages/excalidraw/components/Stats/index.tsx",
+     "packages/excalidraw/components/Stats/utils.ts",
+     "packages/excalidraw/renderer/renderElement.ts",
+     "packages/excalidraw/scene/types.ts"
+    ]
+   },
+   {
+    "sha": "c10499eebb6267f24c056a03c5daf436aada0446",
+    "date": "2026-09-26",
+    "subject": "feat(editor): text tool edits what you click, shows what a click will do, drags out free text in shapes (#12082)",
+    "files": [
+     "packages/element/src/collision.ts",
+     "packages/element/src/textElement.ts",
+     "packages/excalidraw/actions/actionDeselect.ts",
+     "packages/excalidraw/actions/actionFinalize.tsx",
+     "packages/excalidraw/appState.ts",
+     "packages/excalidraw/components/App.arrowText.ts",
+     "packages/excalidraw/components/App.pan.ts",
+     "packages/excalidraw/components/App.textTool.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/canvases/InteractiveCanvas.tsx",
+     "packages/excalidraw/renderer/interactiveScene.ts",
+     "packages/excalidraw/scene/Renderer.ts",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "7ded689cad49331167e29fd88b38f38d3736d576",
+    "date": "2026-11-04",
+    "subject": "feat(editor): bump mermaid-to-excalidraw to 3.6.0 (elbow flowcharts, Gantt, quadrant charts, timelines) (#12535)",
+    "files": [
+     "packages/excalidraw/components/App.clipboard.ts",
+     "packages/excalidraw/components/TTDDialog/MermaidToExcalidraw.tsx",
+     "packages/excalidraw/components/TTDDialog/TTDDialog.tsx",
+     "packages/excalidraw/components/TTDDialog/TTDDialogOutput.tsx",
+     "packages/excalidraw/components/TTDDialog/TextToDiagram.tsx",
+     "packages/excalidraw/components/TTDDialog/utils/mermaidError.ts",
+     "packages/excalidraw/mermaid.ts"
+    ]
+   },
+   {
+    "sha": "afa3a653fc5d2b742adcbd5a6063187b056d2419",
+    "date": "2026-09-10",
+    "subject": "feat(editor): sticky notes (#12064)",
+    "files": [
+     "packages/common/src/colors.ts",
+     "packages/common/src/constants.ts",
+     "packages/common/src/keys.ts",
+     "packages/common/src/random.ts",
+     "packages/element/src/bounds.ts",
+     "packages/element/src/collision.ts",
+     "packages/element/src/comparisons.ts",
+     "packages/element/src/delta.ts",
+     "packages/element/src/distance.ts",
+     "packages/element/src/flowchart.ts",
+     "packages/element/src/index.ts",
+     "packages/element/src/newElement.ts",
+     "packages/element/src/renderElement.ts",
+     "packages/element/src/resizeElements.ts",
+     "packages/element/src/shape.ts",
+     "packages/element/src/sizeHelpers.ts",
+     "packages/element/src/stickyNote.ts",
+     "packages/element/src/textElement.ts",
+     "packages/element/src/transform.ts",
+     "packages/element/src/typeChecks.ts",
+     "packages/element/src/types.ts",
+     "packages/element/src/utils.ts",
+     "packages/excalidraw/actions/actionBoundText.tsx",
+     "packages/excalidraw/actions/actionProperties.tsx",
+     "packages/excalidraw/actions/actionStyles.ts",
+     "packages/excalidraw/actions/colorTargets.ts",
+     "packages/excalidraw/appState.ts",
+     "packages/excalidraw/components/App.toolDrag.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/CommandPalette/CommandPalette.tsx",
+     "packages/excalidraw/components/HelpDialog.tsx",
+     "packages/excalidraw/components/HintViewer.tsx",
+     "packages/excalidraw/components/IconButton.tsx",
+     "packages/excalidraw/components/LayerUI.tsx",
+     "packages/excalidraw/components/MobileToolbar.tsx",
+     "packages/excalidraw/components/Stats/DragInput.tsx",
+     "packages/excalidraw/components/Stats/FontSize.tsx",
+     "packages/excalidraw/components/Stats/MultiDimension.tsx",
+     "packages/excalidraw/components/Stats/MultiFontSize.tsx",
+     "packages/excalidraw/components/Toolbar.tsx",
+     "packages/excalidraw/components/Tools.tsx",
+     "packages/excalidraw/components/canvases/NewElementCanvas.tsx",
+     "packages/excalidraw/components/icons.tsx",
+     "packages/excalidraw/components/shapeActionPredicates.ts",
+     "packages/excalidraw/data/restore.ts",
+     "packages/excalidraw/renderer/staticSvgScene.ts",
+     "packages/excalidraw/scene/index.ts",
+     "packages/excalidraw/scene/types.ts",
+     "packages/excalidraw/types.ts",
+     "packages/excalidraw/wysiwyg/textWysiwyg.tsx",
+     "packages/utils/src/shape.ts"
+    ]
+   },
+   {
+    "sha": "5359e4fec9b290a765e1dccd778d6c75d2cfb236",
+    "date": "2022-04-11",
+    "subject": "feat: refactor local persistence & fix race condition on SW reload (#5032)",
+    "files": [
+     "src/excalidraw-app/collab/CollabWrapper.tsx",
+     "src/excalidraw-app/collab/Portal.tsx",
+     "src/excalidraw-app/data/LocalData.ts",
+     "src/excalidraw-app/data/Locker.ts",
+     "src/excalidraw-app/data/localStorage.ts",
+     "src/excalidraw-app/index.tsx"
+    ]
+   },
+   {
+    "sha": "53973c3a423fbd75a4ce68107786b4fcb90e4968",
+    "date": "2026-10-06",
+    "subject": "feat(editor): alt-click to cycle the selection through overlapping elements (#12237)",
+    "files": [
+     "packages/excalidraw/components/App.cursor.ts",
+     "packages/excalidraw/components/App.modifiers.ts",
+     "packages/excalidraw/components/App.selectionTool.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/HintViewer.tsx",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "1118751f3e4958a0dc3d71934c093584fdb7c6f5",
+    "date": "2026-09-24",
+    "subject": "feat(editor): customizable font picker top picks (#12160)",
+    "files": [
+     "packages/common/src/constants.ts",
+     "packages/excalidraw/actions/actionCanvas.tsx",
+     "packages/excalidraw/actions/actionProperties.tsx",
+     "packages/excalidraw/appState.ts",
+     "packages/excalidraw/components/ColorPicker/ColorPicker.tsx",
+     "packages/excalidraw/components/ColorPicker/CustomColorList.tsx",
+     "packages/excalidraw/components/ColorPicker/Picker.tsx",
+     "packages/excalidraw/components/ColorPicker/PickerColorList.tsx",
+     "packages/excalidraw/components/ColorPicker/ShadeList.tsx",
+     "packages/excalidraw/components/ColorPicker/TopPicks.tsx",
+     "packages/excalidraw/components/ColorPicker/colorTopPicksDnD.ts",
+     "packages/excalidraw/components/ColorPicker/topPicksDnD.tsx",
+     "packages/excalidraw/components/FontPicker/FontPicker.tsx",
+     "packages/excalidraw/components/FontPicker/FontPickerList.tsx",
+     "packages/excalidraw/components/FontPicker/fontTopPicksDnD.ts",
+     "packages/excalidraw/components/TopPicksDnD/TopPicksContextMenu.tsx",
+     "packages/excalidraw/components/TopPicksDnD/TopPicksTip.tsx",
+     "packages/excalidraw/components/TopPicksDnD/topPicksDnD.tsx",
+     "packages/excalidraw/data/restore.ts",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "1d4dc2c0e6e476911d0760e9c3cf3694f2d43384",
+    "date": "2026-10-21",
+    "subject": "feat(editor): Lazy load and don't precache Firebase, lazy load mermaid (#12274)",
+    "files": [
+     "excalidraw-app/App.tsx",
+     "excalidraw-app/collab/Collab.tsx",
+     "excalidraw-app/components/ExportToExcalidrawPlus.tsx",
+     "excalidraw-app/data/firebase.ts",
+     "excalidraw-app/data/firebaseSDK.ts",
+     "packages/excalidraw/components/App.clipboard.ts",
+     "packages/excalidraw/components/TTDDialog/MermaidToExcalidraw.tsx",
+     "packages/excalidraw/components/TTDDialog/TTDDialog.tsx",
+     "packages/excalidraw/components/TTDDialog/TTDDialogOutput.tsx",
+     "packages/excalidraw/components/TTDDialog/TTDPreviewPanel.tsx",
+     "packages/excalidraw/components/TTDDialog/TextToDiagram.tsx",
+     "packages/excalidraw/components/TTDDialog/hooks/useMermaidRenderer.ts",
+     "packages/excalidraw/components/TTDDialog/hooks/useTextGeneration.ts",
+     "packages/excalidraw/components/TTDDialog/types.ts",
+     "packages/excalidraw/components/TTDDialog/utils/mermaidError.ts"
+    ]
+   },
+   {
+    "sha": "93dd51060a305108450b18b87b39f1b3b2125995",
+    "date": "2026-07-16",
+    "subject": "feat(packages/excalidraw):  add `props.ui.enabled.zoom/scrollBackToContent` (#11677)",
+    "files": [
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/LayerUI.tsx",
+     "packages/excalidraw/components/MobileMenu.tsx",
+     "packages/excalidraw/components/footer/Footer.tsx",
+     "packages/excalidraw/index.tsx",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "65aa577e39a1ae6315322eae010b69961b99b418",
+    "date": "2026-07-16",
+    "subject": "fix(editor): fix AnimationController scheduling race conds (#11678)",
+    "files": [
+     "packages/excalidraw/renderer/animation.ts"
+    ]
+   },
+   {
+    "sha": "c5a7723185f6ca05e0ceb0b0d45c4e3fbcb81b2a",
+    "date": "2022-03-02",
+    "subject": "chore: fix various typos (#4857)",
+    "files": [
+     "src/actions/shortcuts.ts",
+     "src/charts.ts",
+     "src/clipboard.ts",
+     "src/components/App.tsx",
+     "src/components/LayerUI.tsx",
+     "src/element/collision.ts",
+     "src/element/linearElementEditor.ts",
+     "src/element/textWysiwyg.tsx",
+     "src/ga.ts",
+     "src/galines.ts",
+     "src/packages/excalidraw/example/App.js",
+     "src/points.ts",
+     "src/scene/export.ts",
+     "src/types.ts"
+    ]
+   },
+   {
+    "sha": "4a6f4e7a32ce3d3360d4d209d14105acc144d8c7",
+    "date": "2026-08-25",
+    "subject": "feat(app): d2c streaming (#11960)",
+    "files": [
+     "excalidraw-app/components/AI.tsx",
+     "packages/excalidraw/analytics.ts",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/TTDDialog/utils/TTDStreamFetch.ts",
+     "packages/excalidraw/index.tsx",
+     "packages/excalidraw/types.ts"
+    ]
+   },
+   {
+    "sha": "7340c70a0697bcdafe3eebab33ffecb116c8bc5f",
+    "date": "2023-05-24",
+    "subject": "perf: improve rendering performance for Library (#6587)",
+    "files": [
+     "src/components/LibraryMenu.tsx",
+     "src/components/LibraryMenuItems.tsx",
+     "src/components/LibraryMenuSection.tsx",
+     "src/components/LibraryUnit.tsx",
+     "src/components/Spinner.tsx",
+     "src/hooks/useLibraryItemSvg.ts"
+    ]
+   },
+   {
+    "sha": "834e5af631efcde85450b13dd0c926ae7ea450ef",
+    "date": "2026-09-28",
+    "subject": "fix(editor): follow-ups to zen mode polish & delayed tooltips (#12188)",
+    "files": [
+     "packages/excalidraw/actions/actionCanvas.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/Tooltip.tsx",
+     "packages/excalidraw/components/footer/Footer.tsx"
+    ]
+   },
+   {
+    "sha": "84d1d9993cb3bcc97ac8c244db16b680fab50c03",
+    "date": "2021-11-17",
+    "subject": "feat: Allow publishing libraries from UI (#4115)",
+    "files": [
+     "src/actions/actionAddToLibrary.ts",
+     "src/align.ts",
+     "src/components/App.tsx",
+     "src/components/CheckboxItem.tsx",
+     "src/components/Dialog.tsx",
+     "src/components/LayerUI.tsx",
+     "src/components/LibraryMenu.tsx",
+     "src/components/LibraryMenuItems.tsx",
+     "src/components/LibraryUnit.tsx",
+     "src/components/Modal.tsx",
+     "src/components/PasteChartDialog.tsx",
+     "src/components/ProjectName.tsx",
+     "src/components/PublishLibrary.tsx",
+     "src/components/SingleLibraryItem.tsx",
+     "src/components/ToolButton.tsx",
+     "src/components/icons.tsx",
+     "src/data/json.ts",
+     "src/data/library.ts",
+     "src/data/restore.ts",
+     "src/data/types.ts",
+     "src/element/bounds.ts",
+     "src/element/textWysiwyg.tsx",
+     "src/excalidraw-app/collab/RoomDialog.tsx",
+     "src/i18n.ts",
+     "src/packages/utils.ts",
+     "src/types.ts",
+     "src/utils.ts"
+    ]
+   },
+   {
+    "sha": "c61f95a327384cd2429dd76fdc79c5a4d6df4932",
+    "date": "2021-10-30",
+    "subject": "fix: image-related fixes (#4147)",
+    "files": [
+     "src/components/App.tsx",
+     "src/components/LayerUI.tsx",
+     "src/excalidraw-app/collab/CollabWrapper.tsx",
+     "src/excalidraw-app/collab/Portal.tsx",
+     "src/excalidraw-app/components/ExportToExcalidrawPlus.tsx",
+     "src/excalidraw-app/data/FileManager.ts",
+     "src/excalidraw-app/index.tsx"
+    ]
+   },
+   {
+    "sha": "a7c61319dd54e5f8fe48a842e036fae7ff95faab",
+    "date": "2025-05-06",
+    "subject": "fix: do not translate bound elements twice (#9486)",
+    "files": [
+     "packages/excalidraw/components/Stats/utils.ts"
+    ]
+   },
+   {
+    "sha": "548eff0c3dedbee7a1839f66940098e65d9446a2",
+    "date": "2026-12-02",
+    "subject": "feat(packages/excalidraw): [ui] rewrite ui regions (#11787)",
+    "files": [
+     "excalidraw-app/App.tsx",
+     "packages/excalidraw/components/Actions.tsx",
+     "packages/excalidraw/components/App.tsx",
+     "packages/excalidraw/components/LayerUI.tsx",
+     "packages/excalidraw/components/Minimap/Minimap.tsx",
+     "packages/excalidraw/components/MobileMenu.tsx",
+     "packages/excalidraw/components/Toolbar.tsx",
+     "packages/excalidraw/components/UserList.tsx",
+     "packages/excalidraw/components/footer/Footer.tsx",
+     "packages/excalidraw/components/footer/FooterCenter.tsx",
+     "packages/excalidraw/components/live-collaboration/LiveCollaborationTrigger.tsx",
+     "packages/excalidraw/components/regions/FloatingStatusStack.tsx",
+     "packages/excalidraw/components/regions/Region.tsx",
+     "packages/excalidraw/components/regions/RegionItems.tsx",
+     "packages/excalidraw/components/regions/RegionRegistry.ts",
+     "packages/excalidraw/context/tunnels.ts",
+     "packages/excalidraw/hooks/useToolbarFolding.ts",
+     "packages/excalidraw/index.tsx"
+    ]
+   },
+   {
+    "sha": "5191cdbe267cea32e3189d2900a2d84bb24effaa",
+    "date": "2023-09-05",
+    "subject": "fix: stale labeled arrow bounds cache after editing the label (#6893)",
+    "files": [
+     "src/element/textWysiwyg.tsx"
+    ]
+   }
+  ]
+ },
+ "shape": {
+  "commits": 1351,
+  "filesChecked": 6908,
+  "unparsed": 17,
+  "confirmed": 21,
+  "kept": 21,
+  "candidates": [
+   {
+    "sha": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+    "date": "2026-12-01",
+    "subject": "feat(packages/excalidraw): Extended fonts support (#11601)",
+    "file": "packages/excalidraw/components/FontPicker/FontPickerList.tsx",
+    "rule": "double-submit",
+    "fn": "FontPickerList",
+    "construct": "jsx:disabled={isLoadingMoreFonts}"
+   },
+   {
+    "sha": "1d4dc2c0e6e476911d0760e9c3cf3694f2d43384",
+    "date": "2026-10-21",
+    "subject": "feat(editor): Lazy load and don't precache Firebase, lazy load mermaid (#12274)",
+    "file": "packages/excalidraw/components/TTDDialog/hooks/useTextGeneration.ts",
+    "rule": "double-submit",
+    "fn": "useTextGeneration",
+    "construct": "guard:pendingValidation === null || mermaidToExcalidrawLib.status !== \"loaded\""
+   },
+   {
+    "sha": "5db42c3ddbbdc44d10120ab2f18e0864d083e268",
+    "date": "2026-09-25",
+    "subject": "feat(editor): zen mode polish, hide toolbar hints preference & delayed canvas tooltips (#12165)",
+    "file": "packages/excalidraw/components/Tooltip.tsx",
+    "rule": "timer-overlap",
+    "fn": "Tooltip",
+    "construct": "clearTimeout(showTooltipTimer)"
+   },
+   {
+    "sha": "a0e93b60402f543ffb5c845dafd29d95d2f0ffc6",
+    "date": "2026-03-06",
+    "subject": "feat(editor): sync export theme with ui theme (#10903)",
+    "file": "packages/excalidraw/components/ImageExportDialog.tsx",
+    "rule": "effect-race",
+    "fn": "ImageExportModal",
+    "construct": "cleanup:() => { previewRenderRequestIdRef.current += 1; }"
+   },
+   {
+    "sha": "c1dbbdf678c71b93f491ce344cc7ba773f654585",
+    "date": "2026-03-05",
+    "subject": "feat(editor): mermaid code editor & improve parsing (#10897)",
+    "file": "packages/excalidraw/components/TTDDialog/MermaidToExcalidraw.tsx",
+    "rule": "effect-race",
+    "fn": "MermaidToExcalidraw",
+    "construct": "cleanup:() => { cancelled = true; clearTimeout(timer); }"
+   },
+   {
+    "sha": "c1dbbdf678c71b93f491ce344cc7ba773f654585",
+    "date": "2026-03-05",
+    "subject": "feat(editor): mermaid code editor & improve parsing (#10897)",
+    "file": "packages/excalidraw/components/TTDDialog/MermaidToExcalidraw.tsx",
+    "rule": "timer-overlap",
+    "fn": "MermaidToExcalidraw",
+    "construct": "clearTimeout(timer)"
+   },
+   {
+    "sha": "c1dbbdf678c71b93f491ce344cc7ba773f654585",
+    "date": "2026-03-05",
+    "subject": "feat(editor): mermaid code editor & improve parsing (#10897)",
+    "file": "packages/excalidraw/components/TTDDialog/TTDDialogInput.tsx",
+    "rule": "effect-race",
+    "fn": "TTDDialogInput",
+    "construct": "cleanup:() => { cancelled = true; clearTimeout(spinnerTimer); }"
+   },
+   {
+    "sha": "c1dbbdf678c71b93f491ce344cc7ba773f654585",
+    "date": "2026-03-05",
+    "subject": "feat(editor): mermaid code editor & improve parsing (#10897)",
+    "file": "packages/excalidraw/components/TTDDialog/TTDDialogInput.tsx",
+    "rule": "stuck-wait",
+    "fn": "TTDDialogInput",
+    "construct": ".catch:setEditorState({ type: \"fallback\" })"
+   },
+   {
+    "sha": "c1dbbdf678c71b93f491ce344cc7ba773f654585",
+    "date": "2026-03-05",
+    "subject": "feat(editor): mermaid code editor & improve parsing (#10897)",
+    "file": "packages/excalidraw/components/TTDDialog/TTDDialogInput.tsx",
+    "rule": "timer-overlap",
+    "fn": "TTDDialogInput",
+    "construct": "clearTimeout(spinnerTimer)"
+   },
+   {
+    "sha": "84a309d669f69ca7c9a43e997fc694d192459f31",
+    "date": "2026-01-21",
+    "subject": "fix: ttd 429 error handling (#10680)",
+    "file": "packages/excalidraw/components/TTDDialog/hooks/useTextGeneration.ts",
+    "rule": "stuck-wait",
+    "fn": "useTextGeneration.onGenerate",
+    "construct": "catch:setAssistantError(_error.message, \"other\");setError(_error)"
+   },
+   {
+    "sha": "26d22965785e0b307efaa6dc3b7e9c65f1e84a6b",
+    "date": "2024-08-27",
+    "subject": "fix: fixed copy to clipboard button (#8426)",
+    "file": "packages/excalidraw/components/FilledButton.tsx",
+    "rule": "timer-overlap",
+    "fn": "FilledButton._onClick",
+    "construct": "clearTimeout(timer)"
+   },
+   {
+    "sha": "a289c42830ea6b458a520c861dc5aaa95299c726",
+    "date": "2024-02-03",
+    "subject": "feat: add loading state to FilledButton (#7650)",
+    "file": "packages/excalidraw/components/FilledButton.tsx",
+    "rule": "double-submit",
+    "fn": "FilledButton",
+    "construct": "jsx:disabled={isLoading}"
+   },
+   {
+    "sha": "9c425224c789d083bf16e0597ce4a429b9ee008e",
+    "date": "2023-11-14",
+    "subject": "feat: support disabling image tool (#6320)",
+    "file": "src/components/App.tsx",
+    "rule": "stuck-wait",
+    "fn": "App.insertImageElement",
+    "construct": "catch:this.setState({ errorMessage: error.message || t(\"errors.imageInsertError\"), })"
+   },
+   {
+    "sha": "baf9651d343b1ce10a94c54ca1ee799058e9d6cb",
+    "date": "2022-11-26",
+    "subject": "feat: changed text copy/paste behaviour (#5786)",
+    "file": "src/components/App.tsx",
+    "rule": "timer-overlap",
+    "fn": "App",
+    "construct": "clearTimeout(IS_PLAIN_PASTE_TIMER)"
+   },
+   {
+    "sha": "d2e687ed0a0d3f9eb0efdd8a3ea1d093f2f641a6",
+    "date": "2022-05-09",
+    "subject": "feat: make file handling more robust (#5057)",
+    "file": "src/components/App.tsx",
+    "rule": "stuck-wait",
+    "fn": "App.loadFileToCanvas",
+    "construct": ".catch:this.setState({ isLoading: false, errorMessage: t(\"errors.importLibraryError\"), })"
+   },
+   {
+    "sha": "d53ac2a61e2350cde751f4f986defc365803a7d1",
+    "date": "2022-04-29",
+    "subject": "fix: library init/import race conditions (#5101)",
+    "file": "src/components/App.tsx",
+    "rule": "stuck-wait",
+    "fn": "App.importLibraryFromUrl",
+    "construct": "catch:this.setState({ errorMessage: t(\"errors.importLibraryError\") })"
+   },
+   {
+    "sha": "55ccd5b79b64db02a506a43de1445359a48bcb66",
+    "date": "2022-04-19",
+    "subject": "feat: delay initial loading message & tweak design (#5049)",
+    "file": "src/components/LoadingMessage.tsx",
+    "rule": "timer-overlap",
+    "fn": "LoadingMessage",
+    "construct": "clearTimeout(timer)"
+   },
+   {
+    "sha": "163ad1f4c463e14f0e5faadc7c8e84fee1e48c02",
+    "date": "2021-10-21",
+    "subject": "feat: image support (#4011)",
+    "file": "src/components/LayerUI.tsx",
+    "rule": "stuck-wait",
+    "fn": "LibraryMenu.addToLibrary",
+    "construct": ".catch:setAppState({ errorMessage: t(\"alerts.errorAddingToLibrary\") });setLibraryItems(items)"
+   },
+   {
+    "sha": "163ad1f4c463e14f0e5faadc7c8e84fee1e48c02",
+    "date": "2021-10-21",
+    "subject": "feat: image support (#4011)",
+    "file": "src/components/ToolButton.tsx",
+    "rule": "double-submit",
+    "fn": "ToolButton",
+    "construct": "jsx:disabled={isLoading}"
+   },
+   {
+    "sha": "f861a9fdd044e72e5b528c6e2d3da619e78cce05",
+    "date": "2021-07-03",
+    "subject": "feat:  support appState.exportEmbedScene to embed scene data in exportToSvg util (#3777)",
+    "file": "src/components/PasteChartDialog.tsx",
+    "rule": "effect-race",
+    "fn": "ChartPreviewBtn",
+    "construct": "cleanup:() => { previewNode.removeChild(svg); }"
+   },
+   {
+    "sha": "37d513ad59be1bae87030897d5ccde0d0e5e6fd5",
+    "date": "2021-04-21",
+    "subject": "feat: Make library local to given excalidraw instance and allow consumer to control it (#3451)",
+    "file": "src/data/library.ts",
+    "rule": "stuck-wait",
+    "fn": "Library.saveLibrary",
+    "construct": "catch:this.libraryCache = prevLibraryItems"
+   }
+  ]
+ }
+}
