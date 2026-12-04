@@ -8,9 +8,10 @@
 import { finding } from '../findings.mjs';
 import { walk, unwrap, isFunction, isReference, keyName } from '../parse.mjs';
 import { topLevelFunctions } from '../machine.mjs';
+import { evidenceOf } from '../usages.mjs';
 
 /** @typedef {import('../parse.mjs').Node} Node */
-/** @typedef {{ roots: Set<string>, from: string, answer?: boolean | 'whole' }} Source what a name's value comes from: the props and hook
+/** @typedef {{ roots: Set<string>, from: string, answer?: boolean | 'whole', prop?: string }} Source what a name's value comes from: the props and hook
  *   answers behind it; `answer` when it is a request's data (`const { data } = useQuery()`), `'whole'` for the hook's whole answer */
 
 const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
@@ -19,25 +20,29 @@ const STABLE = /^use(State|Reducer|Ref|Id|Callback|Transition|DeferredValue|Impe
 /** A hook that makes a request, by its name: its whole answer read as `.data` is the request's data. */
 const REQUEST = /(Query|Queries|SWR|Fetch|Request)$|^use(SWR|Fetch|Get|Load)/;
 /** A prop the parent hands over as a starting value on purpose, or one that is not data. */
-const ONE_TIME = /^(initial|default|start|seed|children$|className$|style$|key$|ref$|id$|on[A-Z])/;
+const ONE_TIME = /^(initial|default|start|seed|children$|className$|style$|key$|ref$|id$|on[A-Z])|Snapshot$/;
 /** Calls on a form that put values into it. */
 const FORM_WRITES = new Set(['reset', 'setValue', 'resetField', 'setValues', 'resetForm', 'setFieldValue', 'setFieldsValue', 'resetFields', 'replace']);
 
-/** @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts @returns {any[]} findings */
-export function copiedOnce(file, parsed, machines, facts) {
+/**
+ * @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts
+ * @param {ReturnType<Awaited<ReturnType<typeof import('../usages.mjs').openUsages>>['open']> | null} [usages]
+ * @returns {any[]} findings
+ */
+export function copiedOnce(file, parsed, machines, facts, usages = null) {
   void machines; void facts;
   /** @type {any[]} */
   const out = [];
   if (!/\.[jt]sx$/.test(file)) return out;
   for (const [name, fn] of topLevelFunctions(parsed.program)) {
     if (!/^[A-Z]/.test(name) || fn.body?.type !== 'BlockStatement') continue;
-    component(file, parsed, name, fn, out);
+    component(file, parsed, name, fn, out, usages);
   }
   return out;
 }
 
-/** @param {string} file @param {any} parsed @param {string} name @param {Node} fn @param {any[]} out */
-function component(file, parsed, name, fn, out) {
+/** @param {string} file @param {any} parsed @param {string} name @param {Node} fn @param {any[]} out @param {any} usages */
+function component(file, parsed, name, fn, out, usages) {
   /** @type {Map<string, Source>} */
   const sources = new Map();
   /** the whole-props object's name, when the component takes `props` @type {string | null} */
@@ -50,7 +55,7 @@ function component(file, parsed, name, fn, out) {
       const key = keyName(prop.key, prop.computed);
       const local = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
       if (!key || local?.type !== 'Identifier' || ONE_TIME.test(key) || ONE_TIME.test(local.name)) continue;
-      sources.set(local.name, { roots: new Set([local.name]), from: `the prop \`${key}\`` });
+      sources.set(local.name, { roots: new Set([local.name]), from: `the prop \`${key}\``, prop: key });
     }
   }
 
@@ -63,12 +68,14 @@ function component(file, parsed, name, fn, out) {
       if (n.type === 'Identifier' && sources.has(n.name) && isReference(n, parents[parents.length - 1] ?? { type: 'ExpressionStatement' })) {
         const s = /** @type {Source} */ (sources.get(n.name));
         const up = parents[parents.length - 1];
+        // a prop that is called is a function of the parent, not a value to copy (`getAppData('currency')`)
+        if (s.prop && up?.type === 'CallExpression' && unwrap(up.callee) === n) return;
         const data = s.answer === 'whole' && up?.type === 'MemberExpression' && up.object === n && !up.computed && up.property?.name === 'data';
         found.set(n.name, s.answer === 'whole' ? { ...s, answer: data } : s);
       }
       if (propsName && n.type === 'MemberExpression' && !n.computed && n.object?.type === 'Identifier' && n.object.name === propsName && n.property?.type === 'Identifier' && !ONE_TIME.test(n.property.name)) {
         const key = `${propsName}.${n.property.name}`;
-        found.set(key, { roots: new Set([key, n.property.name]), from: `the prop \`${n.property.name}\`` });
+        found.set(key, { roots: new Set([key, n.property.name]), from: `the prop \`${n.property.name}\``, prop: n.property.name });
       }
     });
     return found;
@@ -99,7 +106,7 @@ function component(file, parsed, name, fn, out) {
       }
       if (hook === 'useMemo') {
         const r = reads(init);
-        if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r) });
+        if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r), prop: [...r.values()].find(x => x.prop)?.prop });
         continue;
       }
       if (hook) {
@@ -124,7 +131,7 @@ function component(file, parsed, name, fn, out) {
         continue;
       }
       const r = reads(init);
-      if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r) });
+      if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r), prop: [...r.values()].find(x => x.prop)?.prop });
     }
   }
   if (!states.length && !forms.length) return;
@@ -160,13 +167,13 @@ function component(file, parsed, name, fn, out) {
     return !!eff && (!eff.deps || eff.deps.type !== 'ArrayExpression' || readsRoot(eff.deps, roots) || readsRoot(eff.cb, roots));
   });
 
-  const report = (/** @type {Node} */ node, /** @type {Node} */ init, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
+  const report = (/** @type {Node} */ node, /** @type {Node} */ init, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset, /** @type {(call: Node) => boolean} */ isWrite) => {
     // reported only where the code itself says the value can be missing at mount: a request's data, read with `?.` or
     // a fallback. A prop, a store's value or a URL's is most often there from the start (a dialog mounted when opened,
     // a parent that waits, a `key`): on seven apps those were right 2 times in 20 read, so they are not reported.
     // Advice, not an error: the seven apps gave only two findings of this kind, too few to hold the 0.75 bar
     const loading = [...r.entries()].find(([, s]) => s.answer === true);
-    if (!loading || !allowsMissing(init)) return;
+    if (!loading || !allowsMissing(init)) return fromParent(node, detail, r, what, fixReset, isWrite);
     const [src, info] = loading;
     const level = 'advice';
     const isProp = info.from.startsWith('the prop') && (src.includes('.') || info.from.includes(`\`${src}\``));
@@ -178,6 +185,36 @@ function component(file, parsed, name, fn, out) {
     }));
   };
 
+  /**
+   * A prop (spec 21.4): reported only where a file that renders this component shows the prop can change while the
+   * component stays mounted. The parent passes its own state or a hook's data, gives the element no `key`, and does
+   * not mount it under an open, visible or loading test. No such site, or no site at all (a page, a library's export):
+   * nothing is said.
+   */
+  const fromParent = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset, /** @type {(call: Node) => boolean} */ isWrite) => {
+    if (!usages) return;
+    // any write to the copy from an effect is taken as a reset: dialogs that stay mounted put the value in again when
+    // they are shown, often through a ref (Supabase's PolicyEditorModal)
+    if (calls.some(({ node: c, parents }) => isWrite(c) && effects.some(e => parents.includes(e.cb)))) return;
+    for (const prop of new Set([...r.values()].map(s => s.prop).filter(Boolean))) {
+      const hits = usages.live(name, prop, 'mounted');
+      if (!hits.length) continue;
+      const { chain, given } = hits[0];
+      const [site, ...above] = chain;
+      const top = chain[chain.length - 1];
+      const where = (/** @type {any} */ s) => `${s.parent ? `\`${s.parent}\` ` : ''}(${s.file}:${s.line})`;
+      const gives = `${given.kind === 'state' ? 'its own state' : 'data from a hook'} for it`;
+      const how = above.length ? `${where(site)} hands it down from ${where(top)}, which passes ${gives}` : `${where(site)} passes ${gives}`;
+      const more = hits.length > 1 ? ` (and ${hits.length - 1} more ${hits.length === 2 ? 'place' : 'places'})` : '';
+      out.push({ ...finding({
+        rule: 'sm/copied-once', level: 'advice', file, lines: parsed.lines, node, machine: null, scope: name, detail,
+        message: `\`${name}()\` copies the prop \`${prop}\` into ${what} once, when it mounts, and nothing puts it in again. ${how}${more} and keeps \`<${name}>\` mounted with no \`key\`: when that value changes, ${what} still ${what.endsWith('values') ? 'hold' : 'holds'} the first value and the page shows the old one.`,
+        fix: `${fixReset}, or give \`<${name}>\` a \`key\` that changes with it in ${site.file}:${site.line}, or work the value out while rendering instead of copying it.`,
+      }), evidence: chain.map(evidenceOf) });
+      return;
+    }
+  };
+
   for (const s of states) {
     const r = reads(s.init);
     if (!r.size) continue;
@@ -186,7 +223,7 @@ function component(file, parsed, name, fn, out) {
     const roots = union(r);
     const isWrite = (/** @type {Node} */ c) => unwrap(c.callee)?.type === 'Identifier' && unwrap(c.callee).name === s.setter;
     if (resets(isWrite, roots)) continue;
-    report(s.decl, s.init, s.state, r, `\`${s.state}\``, `Reset it in an effect on the source (\`useEffect(() => ${s.setter}(…), [${[...r.keys()][0]}])\`)`);
+    report(s.decl, s.init, s.state, r, `\`${s.state}\``, `Reset it in an effect on the source (\`useEffect(() => ${s.setter}(…), [${[...r.keys()][0]}])\`)`, isWrite);
   }
   for (const f of forms) {
     const r = reads(f.init);
@@ -200,7 +237,7 @@ function component(file, parsed, name, fn, out) {
       return obj?.type === 'Identifier' && (obj.name === f.form || f.names.has(obj.name));
     };
     if (resets(isWrite, roots)) continue;
-    report(f.decl, f.init, `form:${f.form ?? 'useForm'}`, r, `the form's default values`, `Reset the form in an effect on the source (\`useEffect(() => ${f.form ? `${f.form}.` : ''}reset(…), [${[...r.keys()][0]}])\`), or pass \`values\` instead of \`defaultValues\``);
+    report(f.decl, f.init, `form:${f.form ?? 'useForm'}`, r, `the form's default values`, `Reset the form in an effect on the source (\`useEffect(() => ${f.form ? `${f.form}.` : ''}reset(…), [${[...r.keys()][0]}])\`), or pass \`values\` instead of \`defaultValues\``, isWrite);
   }
 }
 

@@ -15,6 +15,7 @@ import { position } from './machine.mjs';
 /**
  * @typedef {{ root: string, on: boolean, version: string, configHash: string, dir: string, mode: string,
  *   calls: import('./facts.mjs').Calls, facts: Awaited<ReturnType<typeof import('./facts.mjs').openFacts>> | null,
+ *   usages?: Awaited<ReturnType<typeof import('./usages.mjs').openUsages>> | null,
  *   hashes: Map<string, string | null> }} Cache `facts` answers what a call into another file does; `hashes` are the
  *   files those answers stood on, read once a run
  */
@@ -38,6 +39,15 @@ async function factsOf(cache) {
     cache.facts = await openFacts({ root: cache.root, dir: cache.dir, on: cache.on, version: cache.version, calls: cache.calls });
   }
   return cache.facts;
+}
+
+/** How the files that render a component use it (spec 21.4), opened on first need. @param {Cache} cache */
+async function usagesOf(cache) {
+  if (!cache.usages) {
+    const { openUsages } = await import('./usages.mjs');
+    cache.usages = await openUsages({ root: cache.root, dir: cache.dir, on: cache.on, version: cache.version });
+  }
+  return cache.usages;
 }
 
 /** The hash of a file's text now, or null when it is not there. @param {Cache} cache @param {string} rel */
@@ -70,10 +80,10 @@ export function slim(m) {
  */
 export async function analyzeCached(cache, file, text, lint, extra = {}) {
   const { finish } = await import('./findings.mjs');
-  /** @type {{ lint: boolean, mode: string, sidecars: import('./machine.mjs').Machine[], facts?: any, deps?: string[] }} */
+  /** @type {{ lint: boolean, mode: string, sidecars: import('./machine.mjs').Machine[], facts?: any, usages?: any, deps?: string[] }} */
   const options = { lint, mode: extra.mode ?? cache.mode, sidecars: extra.sidecars ?? [] };
   if (!cache.on) {
-    if (lint) options.facts = await factsOf(cache);
+    if (lint) { options.facts = await factsOf(cache); options.usages = await usagesOf(cache); }
     const r = await analyzeFile(file, text, options);
     return { machines: r.machines.map(slim), findings: finish(r.findings), entry: null };
   }
@@ -87,7 +97,7 @@ export async function analyzeCached(cache, file, text, lint, extra = {}) {
     const fresh = !hit?.deps || Object.entries(hit.deps).every(([rel, h]) => hashNow(cache, rel) === h);
     if (hit && hit.hash === key && (hit.lint || !lint) && fresh) return { machines: hit.machines, findings: hit.findings, entry: key };
   }
-  if (lint) options.facts = await factsOf(cache);
+  if (lint) { options.facts = await factsOf(cache); options.usages = await usagesOf(cache); }
   const r = await analyzeFile(file, text, options);
   /** @type {{ findings: any[], hash: string, lint: boolean, machines: Slim[], deps?: Record<string, string | null> }} */
   const value = { findings: finish(r.findings), hash: key, lint, machines: r.machines.map(slim) };

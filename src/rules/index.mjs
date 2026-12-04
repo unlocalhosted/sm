@@ -5,7 +5,10 @@ import { notReady } from './not-ready.mjs';
 
 const RULES = [copiedOnce, staleAfterAwait, notReady];
 
-/** @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts */
-export function moreBugs(file, parsed, machines, facts) {
-  return RULES.flatMap(rule => rule(file, parsed, machines, facts));
+/**
+ * @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts
+ * @param {any} [usages] how the files that render a component of this file use it (spec 21.4)
+ */
+export function moreBugs(file, parsed, machines, facts, usages) {
+  return RULES.flatMap(rule => rule(file, parsed, machines, facts, usages));
 }
