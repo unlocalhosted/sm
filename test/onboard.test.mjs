@@ -70,3 +70,23 @@ test('onboarding: init writes only .state, a table per real machine and today\'s
     void renameSync;
   } finally { remove(root); }
 });
+
+test('onboarding: after init, an edit that adds one guarded step is told as one move, by sync and by the hook', () => {
+  const root = repo({ 'src/wizard.tsx': fixture('draft', 'wizard.tsx') }, { config: null });
+  try {
+    git(root, ['init', '-q']);
+    assert.equal(sm(root, ['init']).code, 0);
+    git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app and sm init']);
+    assert.deepEqual(table(root, 'wizard-step').states, { fill: { on: { back: 'pick', clickReview: 'review' } }, pick: { on: { clickFill: 'fill' } }, review: { on: { clickFill: 'fill' } } });
+    // one more button, drawn only in `review`
+    edit(root, 'src/wizard.tsx', s => s.replace("    {step === 'review' && <button onClick={() => setStep('fill')}>Edit</button>}", "    {step === 'review' && <button onClick={() => setStep('fill')}>Edit</button>}\n    {step === 'review' && <button onClick={() => setStep('done')}>Done</button>}").replace("'pick' | 'fill' | 'review'", "'pick' | 'fill' | 'review' | 'done'"));
+    assert.equal(sm(root, ['sync', '--check']).code, 1, 'the table is behind the code');
+    const s = sm(root, ['sync']);
+    assert.deepEqual(s.json.actions, [{ action: 'updated', file: 'src/wizard.tsx', id: 'wizard-step', why: 'new state `done`; now lets `review --clickDone--> done`' }]);
+    const h = hook(root, 'src/wizard.tsx');
+    assert.equal(h.code, 0, h.stderr);
+    const said = JSON.parse(h.stdout).hookSpecificOutput.additionalContext;
+    assert.match(said, /This edit adds state `done`; now lets `clickDone` take `review` to `done` in `wizard-step`\./);
+    assert.equal(said.match(/now lets/g).length, 1, said);
+  } finally { remove(root); }
+});

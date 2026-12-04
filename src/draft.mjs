@@ -1,14 +1,15 @@
 // @ts-check
 import { createHash } from 'node:crypto';
 // Spec 18.5, `sm draft`: for each machine with no table that the code holds (3.10, 18.3), the sidecar the code already
-// implies. States, the start and every transition whose source the syntax pins down are read from the code; a write
-// whose source is unknown is an edge from every other state. What the code cannot say (which events cancel, what a late
-// answer does, edges that were widened) is listed as `open`, never invented.
+// implies. States, the start and every transition whose source the syntax pins down are read from the code. A write
+// after an await, or in a timer or an answer, is an edge from the state its function was in when it began to wait
+// (`lands-late`); any other write whose source is unknown is an edge from every other state. What the code cannot say
+// (which events cancel, what a late answer does, edges that were widened) is listed as `open`, never invented.
 import { parse } from './parse.mjs';
-import { walk, unwrap, isFunction, keyName, isStringLiteral } from './parse.mjs';
+import { walk, unwrap, isFunction, keyName, isStringLiteral, position } from './parse.mjs';
 import { extractMachines, findOwner, topLevelFunctions } from './machine.mjs';
 import { implicitFindings } from './implicit.mjs';
-import { configFindings, deferred } from './writes.mjs';
+import { configFindings, deferred, HOME } from './writes.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 import { readSidecar } from './sidecar.mjs';
@@ -18,7 +19,8 @@ import { kebab, cmp } from './findings.mjs';
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Owner} Owner */
 /** @typedef {{ kind: string, message: string }} Open */
-/** @typedef {{ id: string, file: string, sidecar: string, table: any, open: Open[] }} Draft */
+/** @typedef {{ state: string, by: string, events: string[] }} Wait a state a late write comes home from, the function that waits there, and the events that land */
+/** @typedef {{ id: string, file: string, sidecar: string, table: any, open: Open[], waits: Wait[] }} Draft */
 
 const NAME = /^[a-z][a-zA-Z0-9]*$/;
 const LATER = { setTimeout: 'Timeout', setInterval: 'Interval', requestAnimationFrame: 'Frame', queueMicrotask: 'Microtask', requestIdleCallback: 'Idle', then: 'Then', catch: 'Catch', finally: 'Finally' };
@@ -42,6 +44,12 @@ const cap = (s) => s[0].toUpperCase() + s.slice(1);
  * @param {Node[]} parents from the root to the write @param {Node} ownerNode
  */
 function eventOf(parents, ownerNode) {
+  const { name, suffix } = eventParts(parents, ownerNode);
+  return name + suffix;
+}
+
+/** The event's two parts: the function a write belongs to (`copy`), and when a later callback of it runs (`Timeout`). @param {Node[]} parents @param {Node} ownerNode */
+function eventParts(parents, ownerNode) {
   let suffix = '';
   for (let i = parents.length - 1; i >= 0; i--) {
     const p = parents[i];
@@ -65,12 +73,16 @@ function eventOf(parents, ownerNode) {
       const c = unwrap(parent.callee);
       const callee = c?.type === 'Identifier' ? c.name : keyName(c?.property);
       if (callee && /^use(Layout|Insertion)?Effect$/.test(callee)) name = 'effect';
-      else if (callee && /^use(Callback|Memo)$/.test(callee)) continue;
+      else if (callee && /^use(Callback|Memo)$/.test(callee)) {
+        // `const go = useCallback(() => …, [])` is `go`
+        const d = parents[i - 2];
+        if (d?.type === 'VariableDeclarator' && d.id?.type === 'Identifier') name = d.id.name; else continue;
+      }
     }
     const n = name && camel(name);
-    if (n) return n + suffix;
+    if (n) return { name: n, suffix };
   }
-  return (suffix ? 'render' + suffix : 'render');
+  return { name: 'render', suffix };
 }
 
 /** Every write node under the owner by its start offset, with its parents. @param {Node} root */
@@ -87,13 +99,51 @@ function index(root) {
  * Edges `from --event--> to`, one name per meaning. A phase write means its target; a flag write group means the values
  * it sets (`meaning`, with its own `suffix`), whatever combination that makes from each state. An event name two meanings
  * share takes the suffix everywhere (`copyCopied`, `copyFailed`; `goBusy`, `goIdle`), so one name never means two moves.
- * @param {{ from: string, event: string, to: string, meaning?: string, suffix?: string }[]} edges
+ * @template {{ from: string, event: string, to: string, meaning?: string, suffix?: string, sets?: string }} E
+ * @param {E[]} edges @returns {E[]}
  */
 function nameEdges(edges) {
   /** @type {Map<string, Set<string>>} */
   const meanings = new Map();
   for (const e of edges) meanings.set(e.event, (meanings.get(e.event) ?? new Set()).add(e.meaning ?? e.to));
-  return edges.map(e => ((/** @type {Set<string>} */ (meanings.get(e.event))).size > 1 ? { from: e.from, to: e.to, event: e.event + cap(e.suffix ?? e.to) } : { from: e.from, to: e.to, event: e.event }));
+  const named = edges.map(e => ((/** @type {Set<string>} */ (meanings.get(e.event))).size > 1 ? { ...e, event: e.event + cap(e.suffix ?? e.to) } : e));
+  // two flag steps of one function whose values make the same state alone (`tick` clears `sound`; `tick` clears
+  // `playing`) still share a name: each takes what it sets (`tickSoundOff`, `tickPlayingOff`)
+  /** @type {Map<string, Set<string>>} */
+  const still = new Map();
+  for (const e of named) still.set(e.event, (still.get(e.event) ?? new Set()).add(e.meaning ?? e.to));
+  return named.map((e, i) => ((/** @type {Set<string>} */ (still.get(e.event))).size > 1 && e.sets ? { ...e, event: edges[i].event + e.sets } : e));
+}
+
+/**
+ * The late edges of a table, said: one `lands-late` line per write, and the waits (a home state, the function that waits
+ * there, the events that land). An edge is late when it was drafted from its function's home, not from a test.
+ * @param {{ from: string, event: string, to: string, late?: { by: string, line: number } }[]} edges named edges
+ * @param {(state: string) => string} [say] how a state is named in a sentence
+ */
+function lateOf(edges, say = (s) => `\`${s}\``) {
+  /** @type {Open[]} */
+  const open = [];
+  /** @type {Map<string, Wait>} */
+  const waits = new Map();
+  /** @type {Map<string, { event: string, to: string, by: string, line: number, from: string[] }>} */
+  const byWrite = new Map();
+  for (const e of edges) {
+    if (!e.late) continue;
+    const k = `${e.late.line}\0${e.event}\0${e.to}`;
+    const w = byWrite.get(k) ?? { event: e.event, to: e.to, by: e.late.by, line: e.late.line, from: [] };
+    if (!w.from.includes(e.from)) w.from.push(e.from);
+    byWrite.set(k, w);
+    const wk = `${e.from}\0${e.late.by}`;
+    const wait = waits.get(wk) ?? { state: e.from, by: e.late.by, events: [] };
+    if (!wait.events.includes(e.event)) wait.events.push(e.event);
+    waits.set(wk, wait);
+  }
+  for (const w of byWrite.values()) {
+    const from = w.from.sort(cmp).map(say).join(', ');
+    open.push({ kind: 'lands-late', message: `Line ${w.line}: \`${w.event}\` is drafted from ${from}, where \`${w.by}\` waits. If another handler leaves ${from} first, the code still sets ${say(w.to)}.` });
+  }
+  return { open, waits: [...waits.values()].map(w => ({ ...w, events: w.events.sort(cmp) })).sort((a, b) => cmp(a.state, b.state) || cmp(a.by, b.by)) };
 }
 
 /** @param {{ from: string, event: string, to: string }[]} edges @param {string[]} states */
@@ -122,44 +172,62 @@ function phaseTable(file, parsed, owner, field, values, initial) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const found = configFindings(file, parsed, m, shadowed);
   const nodes = index(owner.node);
-  /** @type {{ from: string, event: string, to: string }[]} */
+  /** @type {{ from: string, event: string, to: string, late?: { by: string, line: number } }[]} */
   const edges = [];
   /** @type {Open[]} */
   const open = [];
   for (const f of found) {
     const path = nodes.get(f._start);
-    const event = path ? eventOf(path.slice(0, -1), owner.node) : 'write';
+    const parts = path ? eventParts(path.slice(0, -1), owner.node) : { name: 'write', suffix: '' };
+    const event = parts.name + parts.suffix;
     const detail = f.key.split('|')[3];
     if (f.rule === 'sm/write-transition') {
       const [from, to] = detail.split('->');
       edges.push({ from, event, to });
     } else if (f.rule === 'sm/source-unknown') {
       const to = detail;
+      /** @type {string[] | undefined} */
+      const home = /** @type {any} */ (f)._home;
+      if (home) {
+        // a late write: from where its function was when it began to wait
+        for (const s of home) if (s !== to) edges.push({ from: s, event, to, late: { by: parts.name, line: f.line } });
+        continue;
+      }
       for (const s of values) if (s !== to) edges.push({ from: s, event, to });
       open.push({ kind: 'unknown-source', message: `Line ${f.line}: \`${event}\` sets \`${to}\` with no guard that says which state it leaves, so it is drafted from every other state. Keep the ones the code means, or guard the write.` });
     } else if (f.rule === 'sm/target-unknown' && f.key.split('|')[2] !== `${owner.name}.${field}`) {
       open.push({ kind: 'unknown-target', message: `Line ${f.line}: \`${field}\` is set to a value the oracle cannot read, so that write is not in the table.` });
     }
   }
-  return { states: statesWith(nameEdges(dedupe(edges)), values), open };
+  const named = dedupe(nameEdges(edges));
+  const late = lateOf(named);
+  return { states: statesWith(named, values), open: [...open, ...late.open], waits: late.waits };
 }
 
-/** @param {{ from: string, event: string, to: string }[]} edges */
+/** One edge per `from`, event and `to`; an edge the code pins by a test wins over the same edge drafted from a home. @template {{ from: string, event: string, to: string, late?: any }} E @param {E[]} edges @returns {E[]} */
 function dedupe(edges) {
   const seen = new Set();
-  return edges.filter(e => { const k = `${e.from}\0${e.event}\0${e.to}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  return [...edges.filter(e => !e.late), ...edges.filter(e => e.late)].filter(e => { const k = `${e.from}\0${e.event}\0${e.to}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 /**
  * A boolean machine's table (flag form, 13.5): the start is the initializers' combination; each run of literal writes in
- * one block is a step, drafted as possible from every state reached so far. States are named after the flags that are
- * true (`dragging`, `draggingGliding`; none: `idle`).
- * @param {Owner} owner @param {string[]} flags @param {Map<string, Node | null>} inits
+ * one block is a step. A step is drafted from the combinations that fit what the 13.4 walk knows just before it (the
+ * tests around it; after an await or in a timer, where its function was when it began to wait); a step nothing is known
+ * about is drafted from every state reached so far. States are named after the flags that are true (`dragging`,
+ * `draggingGliding`; none: `idle`).
+ * @param {string} file @param {any} parsed @param {Owner} owner @param {string[]} flags @param {Map<string, Node | null>} inits
  */
-function flagTable(owner, flags, inits) {
+function flagTable(file, parsed, owner, flags, inits) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
-  /** @type {Map<string, { event: string, set: Map<string, boolean> }>} */
+  // what is known before each write: the 13.4 walk, run against a table that only names the flags
+  /** @type {Map<number, Map<string, Set<string>>>} */
+  const before = new Map();
+  const stub = { id: 'draft', form: 'config', owner: owner.kind === 'class' ? owner.name : 'module', function: owner.kind === 'function' ? owner.name : null, field: null, flags, token: null, send: null, initial: 'idle', cancel: [],
+    states: { idle: { on: {}, ignores: [], flight: null, final: false, is: Object.fromEntries(flags.map(f => [f, false])) } }, flights: {}, domains: Object.fromEntries(flags.map(f => [f, 'boolean'])), queue: [], serialCalls: false, promises: [] };
+  configFindings(file, parsed, /** @type {any} */ ({ id: 'draft', file: 'draft', table: stub, owner }), shadowed, { collect: before });
+  /** @type {Map<string, { event: string, by: string, line: number, set: Map<string, boolean>, before: Map<string, Set<string>> | null }>} */
   const groups = new Map();
   // a group is a run of consecutive statements that only write flags (13.5); a write inside any other statement is its own
   const writesFlags = (/** @type {Node} */ st) => {
@@ -207,7 +275,9 @@ function flagTable(owner, flags, inits) {
       const byList = ids.get(list) ?? ids.set(list, new Map()).get(list);
       key = /** @type {any} */ (byList).get(start) ?? (/** @type {any} */ (byList).set(start, `g${groupId++}`).get(start));
     } else key = `g${groupId++}`;
-    const g = groups.get(key) ?? { event: eventOf(parents, owner.node), set: new Map() };
+    const parts = eventParts(parents, owner.node);
+    // the group knows what its first write knew
+    const g = groups.get(key) ?? { event: parts.name + parts.suffix, by: parts.name, line: position(parsed.lines, node.start).line, set: new Map(), before: before.get(node.start) ?? null };
     g.set.set(w.flag, v);
     groups.set(key, g);
   });
@@ -221,17 +291,24 @@ function flagTable(owner, flags, inits) {
   }
   /** @type {Map<string, Record<string, boolean>>} */
   const states = new Map([[nameOf(start), start]]);
-  /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string }[]} */
+  /** @type {{ from: string, event: string, to: string, meaning: string, suffix: string, sets: string, late?: { by: string, line: number } }[]} */
   const edges = [];
   const queue = [nameOf(start)];
+  // a group applies from a combination that fits what was known before it: what each flag held, else its home
+  const known = (/** @type {{ before: Map<string, Set<string>> | null }} */ g) => flags.filter(f => g.before?.has(f) || g.before?.has(HOME + f));
+  const late = (/** @type {{ before: Map<string, Set<string>> | null }} */ g) => flags.some(f => !g.before?.has(f) && g.before?.has(HOME + f));
+  const fits = (/** @type {{ before: Map<string, Set<string>> | null }} */ g, /** @type {Record<string, boolean>} */ c) =>
+    known(g).every(f => /** @type {Set<string>} */ (g.before?.get(f) ?? g.before?.get(HOME + f)).has(String(c[f])));
   // what a group means: the values it sets; its suffix, when two groups share a name, the state those values make alone
   const meaning = (/** @type {{ set: Map<string, boolean> }} */ g) => [...g.set].sort((a, b) => cmp(a[0], b[0])).map(([f, v]) => `${f}=${v}`).join(',');
   const suffix = (/** @type {{ set: Map<string, boolean> }} */ g) => nameOf(Object.fromEntries(flags.map(f => [f, g.set.get(f) ?? false])));
+  const sets = (/** @type {{ set: Map<string, boolean> }} */ g) => [...g.set].sort((a, b) => cmp(a[0], b[0])).map(([f, v]) => cap(camel(f.replace(/Ref$/, '')) ?? 'flag') + (v ? 'On' : 'Off')).join('');
   let capped = false;
   while (queue.length) {
     const s = /** @type {string} */ (queue.shift());
     const c = /** @type {Record<string, boolean>} */ (states.get(s));
-    for (const g of [...groups.values()].sort((a, b) => cmp(a.event, b.event))) {
+    for (const g of [...groups.values()].sort((a, b) => cmp(a.event, b.event) || a.line - b.line)) {
+      if (!fits(g, c)) continue;
       const next = { ...c };
       for (const [f, v] of g.set) next[f] = v;
       const n = nameOf(next);
@@ -240,16 +317,20 @@ function flagTable(owner, flags, inits) {
         if (states.size >= MAX_STATES) { capped = true; continue; }
         states.set(n, next); queue.push(n);
       }
-      edges.push({ from: s, event: g.event, to: n, meaning: meaning(g), suffix: suffix(g) });
+      edges.push({ from: s, event: g.event, to: n, meaning: meaning(g), suffix: suffix(g), sets: sets(g), ...(late(g) ? { late: { by: g.by, line: g.line } } : {}) });
     }
   }
-  open.push({ kind: 'widened', message: 'Each write is drafted as possible from every state it can reach; keep the edges the code means, or guard the writes.' });
+  const blind = [...groups.values()].filter(g => !known(g).length);
+  if (blind.length) open.push({ kind: 'widened', message: `${blind.length === groups.size ? 'Each write' : `${blind.length} of the ${groups.size} writes (${[...new Set(blind.map(g => `\`${g.event}\``))].sort(cmp).join(', ')})`} is drafted as possible from every state it can reach; keep the edges the code means, or guard the writes.` });
   if (capped) open.push({ kind: 'capped', message: `More than ${MAX_STATES} combinations: the draft stops there. These flags are probably more than one machine.` });
   /** @type {Record<string, any>} */
-  const table = statesWith(dedupe(nameEdges(edges)), [...states.keys()]);
+  const named = dedupe(nameEdges(edges));
+  const landed = lateOf(named);
+  const table = statesWith(named, [...states.keys()]);
   for (const [n, c] of states) table[n].is = Object.fromEntries(flags.map(f => [f, c[f]]));
-  return { states: table, initial: nameOf(start), open };
+  return { states: table, initial: nameOf(start), open: [...open, ...landed.open], waits: landed.waits };
 }
+
 
 /**
  * Drafts for the files given: one per implicit machine of shape phase, flags or latch.
@@ -279,6 +360,8 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
     const base = kebab(owner.kind === 'module' ? 'module' : owner.name);
     /** @type {Open[]} */
     let open = [];
+    /** @type {Wait[]} */
+    let waits = [];
     /** @type {any} */
     let table;
     let id;
@@ -294,14 +377,14 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
       const drafted = phaseTable(file, parsed, owner, field, stateValues.values, stateValues.initial);
       id = unique(`${base}-${kebab(field)}`, taken);
       table = { schema: 1, id, binding: { ...binding, field }, initial: stateValues.initial, states: drafted.states };
-      open = drafted.open;
+      open = drafted.open; waits = drafted.waits;
     } else if (shape === 'flags' || shape === 'latch') {
       const flags = rest.split(',').sort(cmp);
       const inits = new Map(flags.map(fl => [fl, initOf(owner, fl)]));
-      const drafted = flagTable(owner, flags, inits);
+      const drafted = flagTable(file, parsed, owner, flags, inits);
       id = unique(`${base}-${kebab(flags.length === 1 ? flags[0] : flags.join('-'))}`, taken);
       table = { schema: 1, id, binding: { ...binding, flags }, initial: drafted.initial, states: drafted.states };
-      open = drafted.open;
+      open = drafted.open; waits = drafted.waits;
     } else continue;
     // what the code cannot say: the graph checks on the drafted table, the cancel events, the flights
     const sidecar = `.state/machines/${id}.json`;
@@ -309,7 +392,7 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
     if (m.canonical) for (const g of graphFindings(sidecar, m.lines, m)) open.push({ kind: g.rule.replace('sm/graph-', ''), message: g.message });
     open.push({ kind: 'cancel', message: 'Which events end every state (Escape, close, unmount) is intent, not syntax: add them to `cancel` and decide them in each state.' });
     if (owner.hasAsync) open.push({ kind: 'flight', message: `\`${label}\` awaits; decide which state owns that work (\`flight\`), what a late answer does (\`ifLeft\`), and name the token in \`binding.token\`.` });
-    drafts.push({ id, file, sidecar, table, open: open.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.message, b.message)) });
+    drafts.push({ id, file, sidecar, table, open: open.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.message, b.message)), waits });
   }
   return { drafts, skipped };
 }

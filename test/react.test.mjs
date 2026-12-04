@@ -76,6 +76,27 @@ export function Fetcher`);
   } finally { remove(root); }
 });
 
+test('sidecar: a write under a test in the JSX is checked from the tested state; one the table does not allow is sm/write-transition', () => {
+  // a hand-written table for the wizard of test/fixtures/draft: it lets `review` go nowhere, but the code's Edit button goes back to `fill`
+  const table = { schema: 1, id: 'wizard', binding: { file: 'wizard.tsx', owner: 'module', function: 'Wizard', field: 'step' }, initial: 'pick',
+    states: { pick: { on: { next: 'fill' } }, fill: { on: { back: 'pick', review: 'review' } }, review: {} } };
+  const root = repo({ 'wizard.tsx': fixture('draft', 'wizard.tsx'), '.state/machines/wizard.json': { text: JSON.stringify(table) } }, { config });
+  try {
+    const r = sm(root, ['check', 'wizard.tsx']);
+    assert.equal(r.code, 1);
+    const writes = r.json.findings.filter((/** @type {any} */ f) => f.rule.startsWith('sm/write-') || f.rule === 'sm/source-unknown');
+    assert.deepEqual(writes.map((/** @type {any} */ f) => [f.key, f.level]), [['sm/write-transition|wizard.tsx|Wizard|review->fill|1', 'error']]);
+    assert.equal(writes[0].message, '`step` goes from `review` to `fill`, but no event of `review` leads there.');
+    // with the move in the table, every write is known and allowed: nothing is left to guess
+    table.states.review = /** @type {any} */ ({ on: { edit: 'fill' } });
+    const fixed = repo({ 'wizard.tsx': fixture('draft', 'wizard.tsx'), '.state/machines/wizard.json': { text: JSON.stringify(table) } }, { config });
+    try {
+      const ok = sm(fixed, ['check', 'wizard.tsx']);
+      assert.deepEqual(ok.json.findings.filter((/** @type {any} */ f) => f.rule.startsWith('sm/write-') || f.rule === 'sm/source-unknown'), []);
+    } finally { remove(fixed); }
+  } finally { remove(root); }
+});
+
 test('draft: the tables the code implies, with what it cannot say; --write never twice; check after it has no errors', () => {
   const root = repo({ 'components.tsx': F('components.tsx') }, { config });
   try {
@@ -89,7 +110,8 @@ test('draft: the tables the code implies, with what it cannot say; --write never
       failed: { on: { copyCopied: 'copied', copyTimeout: 'idle' } },
       idle: { on: { copyCopied: 'copied', copyFailed: 'failed' } },
     });
-    assert.deepEqual(chip.open.map((/** @type {any} */ o) => o.kind), ['cancel', 'flight', 'unknown-source', 'unknown-source', 'unknown-source']);
+    assert.deepEqual(chip.open.map((/** @type {any} */ o) => o.kind), ['cancel', 'flight', 'lands-late', 'unknown-source', 'unknown-source']);
+    assert.deepEqual(chip.waits, [{ by: 'copy', events: ['copyTimeout'], state: 'copied' }, { by: 'copy', events: ['copyTimeout'], state: 'failed' }]);
     assert.deepEqual(magnifier.table.states.idle, { is: { dragging: false, lingering: false }, on: { linger: 'lingering', press: 'dragging' } });
     assert.deepEqual(refresh.table.states, { busy: { is: { busy: true }, on: { goIdle: 'idle' } }, idle: { is: { busy: false }, on: { goBusy: 'busy' } } });
     const w = sm(root, ['draft', 'components.tsx', '--write']);
