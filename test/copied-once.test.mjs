@@ -18,6 +18,7 @@ test('copied-once: a form and a state that take their value at mount and never a
       'sm/copied-once|cases.tsx|RowInput|value|1',
       'sm/copied-once|cases.tsx|UnitPicker|unit|1',
     ]);
+    assert.deepEqual(mine.map((/** @type {any} */ f) => `${f.key.split('|')[2]} ${f.level}`).sort(), ['ProfileView error', 'RowInput advice', 'UnitPicker error']);
     const by = (/** @type {string} */ scope) => mine.find((/** @type {any} */ f) => f.key.includes(`|${scope}|`));
     assert.match(by('ProfileView').message, /copies `user` \(from `useQuery\(\)`\) into the form's default values once, when it mounts/);
     assert.match(by('ProfileView').message, /unless its parent remounts it with a `key`/);

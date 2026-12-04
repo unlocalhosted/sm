@@ -8,7 +8,8 @@ import { walk, unwrap, isFunction, isReference, keyName } from '../parse.mjs';
 import { topLevelFunctions } from '../machine.mjs';
 
 /** @typedef {import('../parse.mjs').Node} Node */
-/** @typedef {{ roots: Set<string>, from: string }} Source what a name's value comes from: the props and hook answers behind it */
+/** @typedef {{ roots: Set<string>, from: string, answer?: boolean | 'whole' }} Source what a name's value comes from: the props and hook
+ *   answers behind it; `answer` when it is a request's data (`const { data } = useQuery()`), `'whole'` for the hook's whole answer */
 
 const EFFECTS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect']);
 /** Hooks whose answer is the same value for the component's whole life, or is state of its own (not a copy to keep fresh). */
@@ -44,7 +45,7 @@ function component(file, parsed, name, fn, out) {
       if (prop.type !== 'Property') continue;
       const key = keyName(prop.key, prop.computed);
       const local = prop.value?.type === 'AssignmentPattern' ? prop.value.left : prop.value;
-      if (!key || local?.type !== 'Identifier' || ONE_TIME.test(key)) continue;
+      if (!key || local?.type !== 'Identifier' || ONE_TIME.test(key) || ONE_TIME.test(local.name)) continue;
       sources.set(local.name, { roots: new Set([local.name]), from: `the prop \`${key}\`` });
     }
   }
@@ -55,7 +56,12 @@ function component(file, parsed, name, fn, out) {
     const found = new Map();
     if (!expr) return found;
     walk(expr, (n, parents) => {
-      if (n.type === 'Identifier' && sources.has(n.name) && isReference(n, parents[parents.length - 1] ?? { type: 'ExpressionStatement' })) found.set(n.name, /** @type {Source} */ (sources.get(n.name)));
+      if (n.type === 'Identifier' && sources.has(n.name) && isReference(n, parents[parents.length - 1] ?? { type: 'ExpressionStatement' })) {
+        const s = /** @type {Source} */ (sources.get(n.name));
+        const up = parents[parents.length - 1];
+        const data = s.answer === 'whole' && up?.type === 'MemberExpression' && up.object === n && !up.computed && up.property?.name === 'data';
+        found.set(n.name, s.answer === 'whole' ? { ...s, answer: data } : s);
+      }
       if (propsName && n.type === 'MemberExpression' && !n.computed && n.object?.type === 'Identifier' && n.object.name === propsName && n.property?.type === 'Identifier' && !ONE_TIME.test(n.property.name)) {
         const key = `${propsName}.${n.property.name}`;
         found.set(key, { roots: new Set([key, n.property.name]), from: `the prop \`${n.property.name}\`` });
@@ -66,7 +72,7 @@ function component(file, parsed, name, fn, out) {
 
   /** @type {{ state: string, setter: string, init: Node, decl: Node }[]} */
   const states = [];
-  /** @type {{ form: string | null, names: Set<string>, init: Node, decl: Node, call: Node }[]} */
+  /** @type {{ form: string | null, names: Set<string>, writers: Set<string>, init: Node, decl: Node, call: Node }[]} */
   const forms = [];
   for (const stmt of fn.body.body) {
     if (stmt.type !== 'VariableDeclaration') continue;
@@ -84,12 +90,12 @@ function component(file, parsed, name, fn, out) {
         const props = opts?.type === 'ObjectExpression' ? opts.properties : [];
         const get = (/** @type {string} */ k) => props.find((/** @type {Node} */ q) => q.type === 'Property' && keyName(q.key, q.computed) === k);
         // `values` keeps the form on its source by itself
-        if (get('defaultValues') && !get('values')) forms.push({ form: d.id?.type === 'Identifier' ? d.id.name : null, names: new Set(bound(d.id)), init: get('defaultValues').value, decl: d, call: init });
+        if (get('defaultValues') && !get('values')) forms.push({ form: d.id?.type === 'Identifier' ? d.id.name : null, names: new Set(bound(d.id)), writers: new Set(), init: get('defaultValues').value, decl: d, call: init });
         continue;
       }
       if (hook === 'useMemo') {
         const r = reads(init);
-        if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from });
+        if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r) });
         continue;
       }
       if (hook) {
@@ -97,16 +103,24 @@ function component(file, parsed, name, fn, out) {
         const text = `\`${hook}()\``;
         // a pair whose second name is a setter is state of its own (`const [x, setX] = useAtom(a)`)
         if (d.id?.type === 'ArrayPattern' && d.id.elements[1]?.type === 'Identifier' && /^set[A-Z]/.test(d.id.elements[1].name)) continue;
-        for (const b of bound(d.id, true)) sources.set(b, { roots: new Set([b]), from: text });
+        // a request's data: `const { data: user } = useQuery()`, or the whole answer read as `query.data` later.
+        // A suspense query has its data at mount
+        const request = !/Suspense/.test(hook);
+        const dataNames = new Set(d.id?.type === 'ObjectPattern' ? d.id.properties.filter((/** @type {Node} */ q) => q.type === 'Property' && keyName(q.key, q.computed) === 'data').flatMap((/** @type {Node} */ q) => bound(q.value)) : []);
+        for (const b of bound(d.id, true)) sources.set(b, { roots: new Set([b]), from: text, answer: request && (d.id?.type === 'Identifier' ? 'whole' : dataNames.has(b)) });
         continue;
       }
       // a plain value worked out from a source carries it on: `const user = data?.user`
       if (isFunction(init)) continue;
       // `const { reset } = form`: the form's own calls under their short names
       const ofForm = init.type === 'Identifier' && forms.find(f => f.form === init.name);
-      if (ofForm) { for (const b of bound(d.id)) ofForm.names.add(b); continue; }
+      if (ofForm) {
+        for (const b of bound(d.id)) ofForm.names.add(b);
+        if (d.id?.type === 'ObjectPattern') for (const q of d.id.properties) if (q.type === 'Property' && FORM_WRITES.has(keyName(q.key, q.computed) ?? '')) for (const b of bound(q.value)) ofForm.writers.add(b);
+        continue;
+      }
       const r = reads(init);
-      if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from });
+      if (r.size) for (const b of bound(d.id)) sources.set(b, { roots: union(r), from: [...r.values()][0].from, answer: isAnswer(r) });
     }
   }
   if (!states.length && !forms.length) return;
@@ -142,12 +156,17 @@ function component(file, parsed, name, fn, out) {
     return !!eff && (!eff.deps || eff.deps.type !== 'ArrayExpression' || readsRoot(eff.deps, roots) || readsRoot(eff.cb, roots));
   });
 
-  const report = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
-    const [src, info] = [...r.entries()][0];
+  const report = (/** @type {Node} */ node, /** @type {Node} */ init, /** @type {string} */ detail, /** @type {Map<string, Source>} */ r, /** @type {string} */ what, /** @type {string} */ fixReset) => {
+    // an error only where the code itself says the value can be missing at mount: a request's data, read with `?.` or
+    // a fallback. A prop, a store's value or a URL's may well be there from the start (a dialog mounted when opened,
+    // a parent that waits): on the seven apps those were right 2 times in 20, so they are advice
+    const loading = [...r.entries()].find(([, s]) => s.answer === true);
+    const [src, info] = loading && allowsMissing(init) ? loading : [...r.entries()][0];
+    const level = loading && allowsMissing(init) ? 'error' : 'advice';
     const isProp = info.from.startsWith('the prop') && (src.includes('.') || info.from.includes(`\`${src}\``));
     const shown = isProp ? info.from : `\`${src}\` (from ${info.from})`;
     out.push(finding({
-      rule: 'sm/copied-once', file, lines: parsed.lines, node, machine: null, scope: name, detail,
+      rule: 'sm/copied-once', level, file, lines: parsed.lines, node, machine: null, scope: name, detail,
       message: `\`${name}()\` copies ${shown} into ${what} once, when it mounts, and nothing puts it in again: when ${isProp ? info.from : `\`${src}\``} changes or finishes loading, ${what} still ${what.endsWith("values") ? "hold" : "holds"} the first value and the page shows the old one, unless its parent remounts it with a \`key\`.`,
       fix: `${fixReset}, or give \`<${name}>\` a \`key\` that changes with it, or work the value out while rendering instead of copying it.`,
     }));
@@ -161,7 +180,7 @@ function component(file, parsed, name, fn, out) {
     const roots = union(r);
     const isWrite = (/** @type {Node} */ c) => unwrap(c.callee)?.type === 'Identifier' && unwrap(c.callee).name === s.setter;
     if (resets(isWrite, roots)) continue;
-    report(s.decl, s.state, r, `\`${s.state}\``, `Reset it in an effect on the source (\`useEffect(() => ${s.setter}(…), [${[...r.keys()][0]}])\`)`);
+    report(s.decl, s.init, s.state, r, `\`${s.state}\``, `Reset it in an effect on the source (\`useEffect(() => ${s.setter}(…), [${[...r.keys()][0]}])\`)`);
   }
   for (const f of forms) {
     const r = reads(f.init);
@@ -169,13 +188,13 @@ function component(file, parsed, name, fn, out) {
     const roots = union(r);
     const isWrite = (/** @type {Node} */ c) => {
       const callee = unwrap(c.callee);
-      if (callee?.type === 'Identifier') return FORM_WRITES.has(callee.name) && f.names.has(callee.name);
+      if (callee?.type === 'Identifier') return f.writers.has(callee.name) || (FORM_WRITES.has(callee.name) && f.names.has(callee.name));
       if (callee?.type !== 'MemberExpression' || callee.property?.type !== 'Identifier' || !FORM_WRITES.has(callee.property.name)) return false;
       const obj = unwrap(callee.object);
       return obj?.type === 'Identifier' && (obj.name === f.form || f.names.has(obj.name));
     };
     if (resets(isWrite, roots)) continue;
-    report(f.decl, `form:${f.form ?? 'useForm'}`, r, `the form's default values`, `Reset the form in an effect on the source (\`useEffect(() => ${f.form ? `${f.form}.` : ''}reset(…), [${[...r.keys()][0]}])\`), or pass \`values\` instead of \`defaultValues\``);
+    report(f.decl, f.init, `form:${f.form ?? 'useForm'}`, r, `the form's default values`, `Reset the form in an effect on the source (\`useEffect(() => ${f.form ? `${f.form}.` : ''}reset(…), [${[...r.keys()][0]}])\`), or pass \`values\` instead of \`defaultValues\``);
   }
 }
 
@@ -208,4 +227,18 @@ function bound(id, data = false) {
 /** @param {Map<string, Source>} r */
 function union(r) {
   return new Set([...r.values()].flatMap(s => [...s.roots]));
+}
+
+/** @param {Map<string, Source>} r */
+function isAnswer(r) {
+  return [...r.values()].some(s => s.answer === true);
+}
+
+/** `data?.x`, `data || fallback`, `data ?? fallback`: the code expects the value to be missing sometimes. @param {Node} expr */
+function allowsMissing(expr) {
+  let yes = false;
+  walk(expr, n => {
+    if (n.type === 'ChainExpression' || n.optional === true || (n.type === 'LogicalExpression' && (n.operator === '||' || n.operator === '??'))) yes = true;
+  });
+  return yes;
 }
