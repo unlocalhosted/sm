@@ -2,6 +2,7 @@
 // sm/not-ready: see docs/spec.md 21.3.3. Built from the mined order-race fixes in bench/recall.
 // A function starts an async step of its own file, does not wait for it, and then reads the very value that step
 // sets only after its own first await. The read gets the value from before the step.
+import { appendFileSync } from 'node:fs';
 import { finding } from '../findings.mjs';
 import { walk, unwrap, isFunction, keyName, position } from '../parse.mjs';
 
@@ -188,6 +189,12 @@ export function notReady(file, parsed, machines, facts) {
     const obj = dotted(c.object);
     if (!obj || NOT_OURS.test(obj)) return;
     const after = afterOf(parents, at, callerIndex);
+    // SM_STEPS=<file>: one line per call nobody waits for that the summaries can follow, for measuring what a wider
+    // shape would report (bench/precision)
+    if (process.env.SM_STEPS) {
+      const far = facts.step(call, parents);
+      if (far) appendFileSync(process.env.SM_STEPS, JSON.stringify({ file, line: lineOf(call.start), call: name, step: `${far.file}:${far.line}`, late: far.late, asyncCaller: !!parents[callerIndex].async, last: !after.length || leaves(after[0]), mentions: mentions(after, obj) }) + '\n');
+    }
     if (!after.length) return;
     // asked only when the caller goes on to touch the same object: the question opens other files
     if (!mentions(after, obj)) return;
