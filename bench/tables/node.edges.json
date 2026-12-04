@@ -1,0 +1,75 @@
+{
+  "source": "Node.js at 9873287 (lib); root is the clone",
+  "tables": [
+    {
+      "file": "lib/internal/watchdog.js",
+      "owner": "SigintWatchdog",
+      "flags": [
+        "_effective",
+        "_started"
+      ],
+      "edges": [
+        [
+          "idle",
+          "started"
+        ],
+        [
+          "idle",
+          "effectiveStarted"
+        ],
+        [
+          "started",
+          "idle"
+        ],
+        [
+          "effectiveStarted",
+          "idle"
+        ],
+        [
+          "effectiveStarted",
+          "started"
+        ],
+        [
+          "started",
+          "effectiveStarted"
+        ]
+      ],
+      "note": "`start()` and `stop()` each write both flags in one call; the listeners flip `_effective` while started"
+    },
+    {
+      "file": "lib/internal/main/watch_mode.js",
+      "owner": "module",
+      "flags": [
+        "exited",
+        "stopping"
+      ],
+      "edges": [
+        [
+          "idle",
+          "exited"
+        ],
+        [
+          "idle",
+          "stopping"
+        ],
+        [
+          "stopping",
+          "exitedStopping"
+        ],
+        [
+          "exited",
+          "exitedStopping"
+        ],
+        [
+          "exited",
+          "idle"
+        ],
+        [
+          "exitedStopping",
+          "idle"
+        ]
+      ],
+      "note": "`start()` clears both; the child exits; `killAndWait` sets stopping"
+    }
+  ]
+}

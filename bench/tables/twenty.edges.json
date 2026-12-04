@@ -1,0 +1,32 @@
+{
+  "source": "Twenty at b53f1832 (packages/twenty-front/src); root is the clone",
+  "tables": [
+    {
+      "file": "packages/twenty-front/src/modules/ui/utilities/drag-select/components/DragSelect.tsx",
+      "owner": "DragSelect",
+      "flags": [
+        "isDragging",
+        "isSelecting"
+      ],
+      "edges": [
+        [
+          "idle",
+          "isDragging"
+        ],
+        [
+          "isDragging",
+          "isDraggingIsSelecting"
+        ],
+        [
+          "isDragging",
+          "idle"
+        ],
+        [
+          "isDraggingIsSelecting",
+          "idle"
+        ]
+      ],
+      "note": "press, move far enough, release"
+    }
+  ]
+}

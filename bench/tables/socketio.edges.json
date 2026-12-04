@@ -1,0 +1,33 @@
+{
+  "source": "socket.io at 6bc7358 (packages); root is the clone",
+  "tables": [
+    {
+      "file": "packages/engine.io-client/lib/transport.ts",
+      "owner": "Transport",
+      "field": "readyState",
+      "edges": [
+        [
+          "closed",
+          "opening"
+        ],
+        [
+          "open",
+          "opening"
+        ],
+        [
+          "opening",
+          "open"
+        ],
+        [
+          "opening",
+          "closed"
+        ],
+        [
+          "open",
+          "closed"
+        ]
+      ],
+      "note": "`open()` is public and has no guard; `onOpen` and `onClose` are called by the transports as the connection opens and closes"
+    }
+  ]
+}

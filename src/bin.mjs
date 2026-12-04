@@ -381,7 +381,8 @@ async function syncCommand(env, cwd, args, flags) {
   if (!github_) emit({ actions, command: 'sync', schema: 1 });
   if (failed) {
     // the JSON is for tools; this is for the person whose CI just went red
-    const say = 'The state tables are out of step with the code. Run `sm sync` and commit .state/.';
+    const n = actions.length;
+    const say = `${n} state table${n === 1 ? ' is' : 's are'} behind the code. Run \`sm sync\` and commit .state/. (A new sm version can redraft every generated table once.)`;
     if (github_) process.stdout.write(`::error::${say.replace(/%/g, '%25').replace(/\n/g, '%0A')}\n${syncText(actions)}\n`);
     else process.stderr.write(`sm: ${say}\n`);
   }

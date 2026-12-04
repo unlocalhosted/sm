@@ -92,11 +92,11 @@ test('pull request: init names the folders it left out; CI forms say what to do,
     edit(root, 'src/app.tsx', s => s.replace('export function Steps()', 'export function Wizard()'));
     const plain = sm(root, ['sync', '--check']);
     assert.equal(plain.code, 1);
-    assert.equal(plain.stderr, 'sm: The state tables are out of step with the code. Run `sm sync` and commit .state/.\n');
+    assert.equal(plain.stderr, 'sm: 1 state table is behind the code. Run `sm sync` and commit .state/. (A new sm version can redraft every generated table once.)\n');
     assert.equal(plain.json.actions[0].id, 'steps-stage');
     const gh = sm(root, ['sync', '--check', '--format', 'github']);
     assert.equal(gh.code, 1);
-    assert.match(gh.stdout, /^::error::The state tables are out of step with the code\. Run `sm sync` and commit \.state\/\.\nsm kept the state tables/);
+    assert.match(gh.stdout, /^::error::1 state table is behind the code\. Run `sm sync` and commit \.state\/\. \(A new sm version can redraft every generated table once\.\)\nsm kept the state tables/);
     assert.equal(sm(root, ['sync']).code, 0);
     git(root, ['add', '-A']); git(root, ['commit', '-qm', 'rename']);
 
@@ -132,5 +132,27 @@ test('pull request: in a monorepo, annotation paths are relative to the reposito
     const a = sm(pkg, ['check', '--format', 'github', '--no-log']);
     assert.match(a.stdout, /^::error file=packages\/app\/src\/app\.tsx,line=\d+,/);
     assert.equal(sm(pkg, ['check', '--format', 'sarif', '--no-log']).json.runs[0].results.find((/** @type {any} */ r) => r.level === 'error').locations[0].physicalLocation.artifactLocation.uri, 'packages/app/src/app.tsx');
+  } finally { remove(root); }
+});
+
+test('onboarding: after init, an edit that adds one guarded step is told as one move, by sync and by the hook', () => {
+  const root = repo({ 'src/wizard.tsx': fixture('draft', 'wizard.tsx') }, { config: null });
+  try {
+    git(root, ['init', '-q']);
+    assert.equal(sm(root, ['init']).code, 0);
+    git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app and sm init']);
+    assert.deepEqual(table(root, 'wizard-step').states, { fill: { on: { back: 'pick', clickReview: 'review' } }, pick: { on: { clickFill: 'fill' } }, review: { on: { clickFill: 'fill' } } });
+    // one more button, drawn only in `review`
+    edit(root, 'src/wizard.tsx', s => s.replace("    {step === 'review' && <button onClick={() => setStep('fill')}>Edit</button>}", "    {step === 'review' && <button onClick={() => setStep('fill')}>Edit</button>}\n    {step === 'review' && <button onClick={() => setStep('done')}>Done</button>}").replace("'pick' | 'fill' | 'review'", "'pick' | 'fill' | 'review' | 'done'"));
+    const behind = sm(root, ['sync', '--check']);
+    assert.equal(behind.code, 1, 'the table is behind the code');
+    assert.equal(behind.stderr, 'sm: 1 state table is behind the code. Run `sm sync` and commit .state/. (A new sm version can redraft every generated table once.)\n');
+    const s = sm(root, ['sync']);
+    assert.deepEqual(s.json.actions, [{ action: 'updated', file: 'src/wizard.tsx', id: 'wizard-step', why: 'new state `done`; now lets `review --clickDone--> done`' }]);
+    const h = hook(root, 'src/wizard.tsx');
+    assert.equal(h.code, 0, h.stderr);
+    const said = JSON.parse(h.stdout).hookSpecificOutput.additionalContext;
+    assert.match(said, /This edit adds state `done`; now lets `clickDone` take `review` to `done` in `wizard-step`\./);
+    assert.equal(said.match(/now lets/g).length, 1, said);
   } finally { remove(root); }
 });

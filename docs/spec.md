@@ -778,8 +778,8 @@ location with the full region, and `partialFingerprints["sm/key"]`, the finding'
 keeps its identity when lines move. A finding that carries `evidence` (`{ file, line, text }` list) gets
 `relatedLocations`. `helpUri` points at this file.
 
-`sm sync --check --format github` writes `::error::The state tables are out of step with the code. Run \`sm sync\` and
-commit .state/.` followed by the list of what sync would do. In every other form the sentence goes to stderr and the
+`sm sync --check --format github` writes `::error::<n> state tables are behind the code. Run \`sm sync\` and commit
+.state/.`, a note that a new sm version can redraft every generated table once, and the list of what sync would do. In every other form the sentence goes to stderr and the
 JSON stays on stdout. `sm diff <ref> --text` writes, for each table the range changed, one paragraph in words
 (`This edit adds state …`), for a job summary.
 
@@ -1215,7 +1215,7 @@ per arm, as 3.2's `send-literal`). Anything else is unknown.
 
 **Source**: a set of states, or unknown, computed by walking each function body in order with a knowledge value
 *K: field → set of states, or unknown*. K starts unknown at the top of every function (a callback runs later; the
-caller's guards are not its own). Then:
+caller's guards are not its own), except where "Knowledge at a function's entry" below says otherwise. Then:
 
 - A **phase test** is `this.<field> === '<s>'` (either side) with `<s>` a string literal, or the same with `!==`. The
   knowledge a test gives when it is **true** and when it is **false**: `=== 's'` true → `{s}`, false → unknown;
@@ -1250,6 +1250,48 @@ caller's guards are not its own). Then:
   anywhere after an await).
 - A write nested inside a larger expression (an argument, a condition) is checked under K as it stands at the start
   of its statement, and K is unknown after that statement.
+
+**Added 2026-12-04 (draft precision).** Five things the walk now reads. Each one only adds knowledge the syntax shows;
+none widens or guesses.
+
+- **Not this state.** `=== 's'` false and `!== 's'` true give every other state of the table, when the field is
+  **closed**: its initializer is a state name, and every write to it anywhere in the owner is a state name the syntax
+  shows (a literal, or a conditional of literals). A field that starts as `null`, or is set from a variable
+  (`this.#phase = next`), may hold something the table does not name; for it the two tests give unknown, as before.
+  So the `else` of `=== 'x'` knows every other state for a closed field, and nothing for an open one.
+- **A write of the state it is in is no move.** A source state equal to the target is skipped: `if (p !== 'idle')
+  p = 'done'` asks every state but `idle` and `done` for a way to `done`.
+- **The arms of `?:`, `&&` and `||`** that hold a write, an await or a writing call run under their test (`enabled ?
+  setOff(true) : setOn(true)`: the first under `enabled`, the second under not `enabled`). After the expression K is
+  the union over the arms.
+- **A function that is a whole expression** (`const go = () => { … }` inside a method, `return () => { … }`) is its
+  own function, walked on its own. Before, its writes were read as part of the code around it.
+- **Knowledge at a function's entry.**
+  - *A component's handler* (React state only, 18.1). A handler runs with the values of the render that made it, and
+    that is the current value when the event fires. So a handler written in the component's body, or in a callback
+    the render runs at once (`items.map(…)`), starts with what the tests around it say: the arm of the `if` or `?:` it
+    sits in, the left of the `&&` or `||` it follows, the labels of its `case`, and every early `return` above it
+    (`if (step !== 'pick') return null;`). An inline handler is read where it is written. A named one (`const back =
+    () => …`, `function back() {…}`, also through `useCallback`) is read at every place that names it, and K is the
+    union over those places; a place with no test, or inside another function, makes it unknown. Not read for a ref, a
+    class or a module (a callback made under a test can run after the value moved), for an effect, or for a callback
+    another call keeps (`debounce(() => …)`).
+  - *A named test.* `const isPick = step === 'pick'` in the component's body, declared once in the component, is read
+    where `isPick` is tested. One level, state only.
+  - *A callback that runs where it is written* (`items.forEach(() => …)`, a function called on the spot) starts with
+    K as it stood there. Any owner.
+  - Every other function starts unknown.
+
+**Home: where a late write comes from.** Beside what a field holds, the walk keeps where the function last knew it to
+be. An await drops what the field holds and keeps this *home*; a write sets both. A `catch` starts from the home of
+its `try` block (where the block started, and every value the block writes with something after it that can throw),
+when the block awaits. A callback that runs later (a timer, an answer, a listener: any callback handed to a call that
+does not run it at once) starts with the knowledge of the place it was written as its home. A home is widened by what
+the function's other steps can leave meanwhile: the values its other nested functions write, and for a callback, the
+values the function's own body writes after setting it up. A step that cannot be read (a value from a variable, a
+call of a writing method) leaves no home. **A home never judges a write**: the rules below read only what the field
+holds. A write whose source is unknown and whose home is known is still `sm/source-unknown`; the finding carries the
+home states for `sm draft` (18.5) in a field that is not printed (`_home`).
 
 **Rules** (fix texts name the sidecar or the guard; never `#send`, never a literal in code):
 
@@ -2157,14 +2199,19 @@ cannot say is listed as `open`, for a person or agent to decide.
 - **transitions**: each write whose source 13.4 knows is an edge from each source state to the target. An event is named
   after the function that writes (`copy`; an arrow passed to `setTimeout` is `<enclosing>Timeout`; an inline handler is
   the JSX attribute without `on`, `pointerDown`); when one source has two writes from one function to different targets,
-  the event takes the target too (`copyFailed`). A write whose source is unknown is an edge from **every** state but its
-  target: what the code allows, so the graph checks can judge it. Each such edge is listed in `open`.
+  the event takes the target too (`copyFailed`). A handler held by `useCallback` is named after its variable. A write
+  whose source is unknown but whose home is known (13.4: after an await, in a `catch`, in a timer or an answer) is an
+  edge from each home state: the state the function was in when it began to wait. It is listed in `open` as
+  `lands-late`, because the code sets the target even when another handler left that state first. Any other write
+  whose source is unknown is an edge from **every** state but its target: what the code allows, so the graph checks
+  can judge it. Each such edge is listed in `open` as `unknown-source`.
 - **open** (stdout only, not in the sidecar): the unknown-source edges; the states with no way out; the cancel events
   the table does not name (always: which events end each state is intent, not syntax); flights (an await between writes
   is named, with no decision).
 
-Without `--write` the sidecars are printed: `{ command: "draft", drafts: [{ id, file, sidecar, table, open }], schema:
-1, skipped, written }`. With it they are written to `.state/machines/<id>.json` (an existing file is never overwritten:
+Without `--write` the sidecars are printed: `{ command: "draft", drafts: [{ id, file, sidecar, table, open, waits }],
+schema: 1, skipped, written }`. `waits` lists each state a late write comes home from: `{ state, by, events }`, with
+`by` the function that waits there and `events` the drafted events that land. It is not in the sidecar. With it they are written to `.state/machines/<id>.json` (an existing file is never overwritten:
 it is listed in `skipped`). A phase whose values are numbers, or are not lower-camel names, is skipped with its reason.
 
 A drafted table describes what the code does, so the writes it read are clean against it. What `check` still reports
@@ -2173,7 +2220,16 @@ after `--write` is what the draft could not see, and that is the point: a write 
 rules that need a table, such as `sm/timer-handle` (a timer whose handle is dropped can end a later run of the same
 state early). Every later change is checked against the table.
 
-Flags are drafted by applying each run of literal writes in one block from every state reached so far, starting from
+**Flags and what is known before a step (2026-12-04).** A run of literal writes in one block is a step. A step is
+drafted from the combinations that fit what 13.4's walk knows just before its first write: the tests around it (`if
+(this.working) return;`), a component's tests around its handler, the arm of a `?:`. After a wait (an await, a timer, an
+answer) a step is held only to the home of the flags it writes itself: another handler moving the other flags
+meanwhile is the usual run (a child is told to stop, then its exit lands). Such a step is listed as `lands-late`. A step
+nothing is known about is drafted from every state reached so far, and `widened` names those steps. A combination no
+step reaches is no state. Two steps of one function whose values make the same state alone take what they set as their
+name (`tickSoundOff`, `tickPlayingOff`).
+
+Before 2026-12-04: flags were drafted by applying each run of literal writes in one block from every state reached so far, starting from
 the initializers' combination: a widening the `open` list names.
 
 ### 18.6 Tests (added to section 9)

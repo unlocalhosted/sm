@@ -1,0 +1,22 @@
+{
+  "source": "NestJS at bf18b12 (packages); root is the clone",
+  "tables": [
+    {
+      "file": "packages/core/nest-application-context.ts",
+      "owner": "NestApplicationContext",
+      "flags": [
+        "receivedSignal"
+      ],
+      "edges": [
+        [
+          "idle",
+          "receivedSignal"
+        ],
+        [
+          "receivedSignal",
+          "idle"
+        ]
+      ]
+    }
+  ]
+}

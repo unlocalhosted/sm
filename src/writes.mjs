@@ -6,6 +6,9 @@
 import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
+import { deferred, handedOn, runsNow, nameOf, refsOf } from './pins.mjs';
+
+export { deferred };
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -17,26 +20,42 @@ import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
  * @typedef {{
  *   file: string, lines: number[], m: Machine, t: Table, owner: Owner, isClass: boolean, field: string | null, flags: string[], vars: Set<string>,
  *   writers: Set<string>, scope: string, shadowed: Set<Node>, out: any[], seen: Set<Node>, stale: boolean,
- *   prev: { name: string, v: string } | null, kept: boolean
+ *   prev: { name: string, v: string } | null, kept: boolean,
+ *   aliases: Map<string, Node>, aliasing: boolean, refs: Map<string, Node[][]> | null, madeWith: Map<Node, { k: K, stale: boolean }>,
+ *   collect: Map<number, K> | null, fn: Node | null, scans: Map<Node, Scan>, closed: boolean | null
  * }} Ctx
+ * @typedef {{ writes: { v: string, values: string[] | null, start: number, end: number, looped: boolean, top: Node | null }[], calls: { start: number, top: Node | null }[] }} Scan
  * `prev`: inside an updater (`setX(prev => …)`), its parameter reads the current value of `v` (18.1).
  * `stale`: in this function, a React state variable no longer reads the current value (after an await, or in a callback
  * that runs later; spec 18.2), so a test on it says nothing.
+ * `aliases`: a component's `const isPick = step === 'pick'`, read where `isPick` is tested. `madeWith`: what was known
+ * where a nested function was written. `collect`: when set, the knowledge before each write, by the write's offset.
+ *
+ * Besides what a variable holds now, K keeps where the function last knew it to be: `home(v)`, under the key `HOME + v`.
+ * An await drops what `v` holds and keeps its home; a write sets both. A write whose source is unknown but whose home is
+ * known is a late write: `sm/source-unknown` carries the home states as `_home`, for `sm draft` and for the flights of
+ * generated tables. Home is never used to judge a write.
  */
+
+/** The key K keeps a variable's home under. */
+export const HOME = '^';
 
 /**
  * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine} m
  * @param {Set<Node>} shadowed identifiers in the owner that are another variable of the same name (spec 14.2)
+ * @param {{ collect?: Map<number, K> }} [options] collect: filled with the knowledge before each write, by its offset
  */
-export function configFindings(file, parsed, m, shadowed) {
+export function configFindings(file, parsed, m, shadowed, options = {}) {
   const t = /** @type {Table} */ (m.table);
   const owner = /** @type {Owner} */ (m.owner);
   /** @type {Ctx} */
   const ctx = {
     file, lines: parsed.lines, m, t, owner, isClass: owner.kind === 'class', field: t.field, flags: t.flags, vars: new Set(t.field ? [t.field] : t.flags),
     writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(), stale: false, prev: null, kept: false,
+    aliases: new Map(), aliasing: false, refs: null, madeWith: new Map(), collect: options.collect ?? null, fn: null, scans: new Map(), closed: null,
   };
   ctx.writers = writers(ctx);
+  ctx.aliases = aliases(ctx);
   initializers(ctx);
   walk(owner.node, (node, parents) => {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
@@ -45,6 +64,7 @@ export function configFindings(file, parsed, m, shadowed) {
   if (owner.kind === 'module') {
     // Module owners: the top-level statements run once, like a function body (`let mode = …; if (x) mode = 'y';`).
     ctx.scope = 'module';
+    ctx.fn = owner.node;
     block(ctx, owner.node.body, new Map());
   } else if (owner.kind === 'function') {
     // Function owners (14.2): the owner's own body is walked once like any function body; its nested functions were walked above.
@@ -75,6 +95,26 @@ function join(a, b) {
   const out = new Map();
   for (const [v, s] of a) if (b.has(v)) out.set(v, new Set([...s, .../** @type {Set<string>} */ (b.get(v))]));
   return out;
+}
+
+/**
+ * True when the field can hold nothing but the table's states: it starts as one, and every write to it in the owner is a
+ * state name the syntax shows. Only then does "not `a`" mean "one of the others"; a field that starts as `null`, or is
+ * set from a variable (`this.#phase = next`), may hold something the table does not name.
+ * @param {Ctx} ctx
+ */
+function closed(ctx) {
+  if (ctx.closed !== null) return ctx.closed;
+  ctx.closed = false;
+  const v = ctx.field;
+  const decl = v ? ctx.owner.fields.get(v) : null;
+  if (!v || !decl) return false;
+  const react = ctx.owner.react;
+  const init = react?.state.get(v)?.init ?? react?.refs.get(v)?.init ?? unwrap(ctx.isClass ? decl.value : decl.init);
+  if (!isStringLiteral(init) || !(init.value in ctx.t.states)) return false;
+  const all = scan(ctx, ctx.owner.node);
+  ctx.closed = all.writes.every(w => w.v !== v || (!!w.values && w.values.every(x => x in ctx.t.states)));
+  return ctx.closed;
 }
 
 /** The owner variable a node names (`this.<x>` in a class; an unshadowed top-level `let` in a module; `r.current` for a ref, 18.1), or null. @param {Ctx} ctx @param {Node} node */
@@ -165,6 +205,14 @@ function effects(ctx, node) {
 function truth(ctx, test, want) {
   const t = unwrap(test);
   if (!t || containsAwait(t)) return new Map();
+  if (t.type === 'Identifier' && !ctx.aliasing && ctx.aliases.has(t.name) && !ctx.shadowed.has(t)) {
+    // a named test of the component's state (`const isPick = step === 'pick'`): one level, state only
+    ctx.aliasing = true;
+    const k = truth(ctx, /** @type {Node} */ (ctx.aliases.get(t.name)), want);
+    ctx.aliasing = false;
+    for (const v of [...k.keys()]) if (!isState(ctx, v)) k.delete(v);
+    return k;
+  }
   if (t.type === 'UnaryExpression' && t.operator === '!') return truth(ctx, t.argument, !want);
   if (t.type === 'LogicalExpression' && (t.operator === '&&' || t.operator === '||')) {
     const l = truth(ctx, t.left, want), r = truth(ctx, t.right, want);
@@ -180,7 +228,10 @@ function truth(ctx, test, want) {
     if (ctx.stale && isState(ctx, v)) return new Map();
     if (ctx.field) {
       if (!strict || !isStringLiteral(lit)) return new Map();
-      return want === eq ? new Map([[v, new Set([lit.value])]]) : new Map();
+      if (want === eq) return new Map([[v, new Set([lit.value])]]);
+      // not this state: every other state of the table, when the field holds nothing but the table's states
+      const others = lit.value in ctx.t.states && closed(ctx) ? Object.keys(ctx.t.states).filter(x => x !== lit.value) : [];
+      return others.length ? new Map([[v, new Set(others)]]) : new Map();
     }
     const domain = ctx.t.domains[v];
     /** @type {string | undefined} */
@@ -207,35 +258,255 @@ function truth(ctx, test, want) {
 
 /** @param {Ctx} ctx @param {Node} node @param {string} rule @param {string} detail @param {string} message @param {string} fix @param {'error' | 'advice'} [level] */
 function report(ctx, node, rule, detail, message, fix, level = 'error') {
-  ctx.out.push(finding({ rule, level, file: ctx.file, lines: ctx.lines, node, machine: ctx.m.id, scope: ctx.scope, detail, message, fix }));
+  const f = finding({ rule, level, file: ctx.file, lines: ctx.lines, node, machine: ctx.m.id, scope: ctx.scope, detail, message, fix });
+  ctx.out.push(f);
+  return f;
 }
 
 /** @param {Ctx} ctx @param {Node} fn @param {Node[]} parents */
 function analyseFunction(ctx, fn, parents) {
   ctx.scope = scopeOf(/** @type {any} */ (ctx), [...parents, fn]);
-  ctx.stale = deferred(fn, parents);
+  const made = ctx.madeWith.get(fn);
+  // a callback that runs where it is written reads what the code around it reads
+  ctx.stale = deferred(fn, parents) || (!!made && made.stale && runsNow(fn, parents));
   if (!fn.body) return;
-  if (fn.body.type === 'BlockStatement') block(ctx, fn.body.body, new Map());
-  else expression(ctx, fn.body, new Map());
+  ctx.fn = fn;
+  const k = entryKnowledge(ctx, fn, parents);
+  if (fn.body.type === 'BlockStatement') block(ctx, fn.body.body, k);
+  else expression(ctx, fn.body, k);
 }
 
-// callbacks that run later; a frame or a microtask runs within the same frame, so the value it reads is old only in
-// theory, and is not counted (18.2)
-const LATER = new Set(['setTimeout', 'setInterval', 'requestIdleCallback']);
+// ---------- knowledge at a function's entry ----------
+
+/** What K knows of each variable, as its home alone (at the start of a `catch`, at the end of a `try`). @param {Ctx} ctx @param {K} k */
+function homes(ctx, k) {
+  /** @type {K} */
+  const out = new Map();
+  for (const v of ctx.vars) { const s = k.get(v) ?? k.get(HOME + v); if (s) out.set(HOME + v, new Set(s)); }
+  return out;
+}
+
+/** The literal values a written expression can be, or null: `'a'`, `c ? 'a' : 'b'`, an updater's own parameter (no value: it keeps the state); a flag's value as 13.5 reads it. @param {Ctx} ctx @param {Node | null} rhs @param {string | null} [prev] @returns {string[] | null} */
+function literals(ctx, rhs, prev = null) {
+  const r = rhs && unwrap(rhs);
+  if (!r) return null;
+  if (!ctx.field) { const value = flagValue(r); return value === undefined ? null : [value]; }
+  if (isStringLiteral(r)) return [r.value];
+  if (prev && r.type === 'Identifier' && r.name === prev) return [];
+  if (r.type === 'ConditionalExpression') { const a = literals(ctx, r.consequent, prev), b = literals(ctx, r.alternate, prev); return a && b ? [...a, ...b] : null; }
+  return null;
+}
 
 /**
- * True when a function is a callback that runs later, with the values of the render that made it (spec 18.2): an argument
- * of `setTimeout`, `setInterval`, `requestIdleCallback`, or of `.then`/`.catch`/`.finally`.
- * @param {Node} fn @param {Node[]} parents
+ * Every write to a variable anywhere under a function, and every call of a writing method, each with the function
+ * written directly inside `fn` that holds it (`top`; null for `fn`'s own body). Read once per function.
+ * @param {Ctx} ctx @param {Node} fn @returns {Scan}
  */
-export function deferred(fn, parents) {
-  const call = parents[parents.length - 1];
-  if (call?.type !== 'CallExpression' || !call.arguments.includes(fn)) return false;
-  const c = unwrap(call.callee);
-  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
-  if (!name) return false;
-  if (LATER.has(name)) return true;
-  return c.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(name);
+function scan(ctx, fn) {
+  const had = ctx.scans.get(fn);
+  if (had) return had;
+  /** @type {Scan} */
+  const out = { writes: [], calls: [] };
+  walk(fn, (n, parents) => {
+    if (n === fn) return;
+    const top = parents.slice(1).find(isFunction) ?? null;
+    const looped = parents.some(p => ['WhileStatement', 'ForStatement', 'DoWhileStatement', 'ForOfStatement', 'ForInStatement'].includes(p.type));
+    const sw = setterWrite(ctx, n);
+    if (sw) out.writes.push({ v: sw.field, values: literals(ctx, sw.value, sw.prev), start: n.start, end: n.end, looped, top });
+    else if (n.type === 'AssignmentExpression' && varOf(ctx, n.left)) out.writes.push({ v: /** @type {string} */ (varOf(ctx, n.left)), values: n.operator === '=' ? literals(ctx, n.right) : null, start: n.start, end: n.end, looped, top });
+    else if (n.type === 'UpdateExpression' && varOf(ctx, n.argument)) out.writes.push({ v: /** @type {string} */ (varOf(ctx, n.argument)), values: null, start: n.start, end: n.end, looped, top });
+    else { const method = calledMethod(ctx, n); if (method && ctx.writers.has(method)) out.calls.push({ start: n.start, top }); }
+  });
+  ctx.scans.set(fn, out);
+  return out;
+}
+
+/**
+ * The values other steps of a function can leave in `v` while one of its steps waits: what the functions written inside
+ * it write (a timer or an answer set up earlier may land first; `but` is the waiting step itself), and what its own body
+ * writes from `after` on (a callback is set up, then the body goes on). Null when one of them cannot be read.
+ * @param {Ctx} ctx @param {Node | null} fn @param {string} v @param {Node | null} but @param {number} [after]
+ * @returns {Set<string> | null}
+ */
+function meanwhile(ctx, fn, v, but, after = Infinity) {
+  if (!fn) return new Set();
+  const s = scan(ctx, fn);
+  const counts = (/** @type {{ start: number, top: Node | null }} */ x) => (x.top ? x.top !== but : x.start >= after);
+  if (s.calls.some(counts)) return null;
+  const out = new Set();
+  for (const w of s.writes) {
+    if (w.v !== v || !counts(w)) continue;
+    if (!w.values) return null;
+    for (const x of w.values) out.add(x);
+  }
+  return out;
+}
+
+/**
+ * The homes a step starts with after it waited: what was known of each variable when the wait began, widened by what
+ * the function's other steps can leave there meanwhile. A variable with no known start, or with a step that cannot be
+ * read, has no home.
+ * @param {Ctx} ctx @param {K} k what was known where the wait began @param {Node | null} fn the function that holds the wait
+ * @param {Node | null} but @param {number} [after]
+ * @returns {K}
+ */
+function homeAfter(ctx, k, fn, but, after) {
+  /** @type {K} */
+  const out = new Map();
+  for (const v of ctx.vars) {
+    const start = k.get(v) ?? k.get(HOME + v);
+    const more = start ? meanwhile(ctx, fn, v, but, after) : null;
+    if (start && more) out.set(HOME + v, new Set([...start, ...more]));
+  }
+  return out;
+}
+
+/** @param {K} k @param {string} v */
+function forget(k, v) { k.delete(v); k.delete(HOME + v); }
+
+/**
+ * What is known when a function starts to run (spec 13.4, "Knowledge at a function's entry").
+ * - A function written inside another function of the owner: when it runs where it is written (`items.forEach(…)`), what
+ *   was known there; when it is a callback that runs later (a timer, an answer, a listener), nothing, with what was known
+ *   there as its home.
+ * - A component's handler (React state only): what the tests around it say in the render that made it. An inline
+ *   handler is read where it is written; a named one (`const back = () => …`, also through `useCallback`) at every place
+ *   that names it, and one place with no test means nothing is known. A handler runs with the value of the render that
+ *   made it, which is the current value when the event fires. Not used for refs, classes or modules, where a callback
+ *   made under a test can run after the value moved; nor for an effect or a callback kept by another call.
+ * @param {Ctx} ctx @param {Node} fn @param {Node[]} parents @returns {K}
+ */
+function entryKnowledge(ctx, fn, parents) {
+  const made = ctx.madeWith.get(fn);
+  if (made) {
+    if (runsNow(fn, parents)) return new Map(made.k);
+    // a callback that runs later starts from where the function around it was, or went on to after setting it up
+    return handedOn(fn, parents) ? homeAfter(ctx, made.k, parents.findLast(isFunction) ?? null, fn, fn.end) : new Map();
+  }
+  const owner = ctx.owner;
+  if (!owner.react || owner.kind !== 'function') return new Map();
+  const at = parents.indexOf(owner.node);
+  if (at === -1 || !inRender(parents, at)) return new Map();
+  if (handedOn(fn, parents)) return new Map();   // an effect, a debounced or scheduled callback: not the event's own run
+  const was = { stale: ctx.stale, prev: ctx.prev };
+  ctx.stale = false; ctx.prev = null;
+  /** @type {K} */
+  let k;
+  const name = runsNow(fn, parents) ? null : nameOf(fn, parents);
+  if (!name) k = guardsOn(ctx, [...parents, fn], at);
+  else {
+    ctx.refs ??= refsOf(owner.node);
+    const uses = (ctx.refs.get(name) ?? []).filter(chain => !chain.includes(fn));
+    /** @type {K | null} */
+    let all = uses.length ? null : new Map();
+    for (const chain of uses) {
+      // named inside another function (a handler that calls it): what holds there is that function's to know
+      const ku = inRender(chain.slice(0, -1), at) ? guardsOn(ctx, chain, at) : new Map();
+      all = all ? join(all, ku) : ku;
+      if (!all.size) break;
+    }
+    k = all ?? new Map();
+  }
+  ctx.stale = was.stale; ctx.prev = was.prev;
+  for (const v of [...k.keys()]) if (!isState(ctx, v)) k.delete(v);
+  return k;
+}
+
+/** True when every function between the owner and the end of the chain runs during the render (`items.map(…)`). @param {Node[]} chain @param {number} at */
+function inRender(chain, at) {
+  for (let i = at + 1; i < chain.length; i++) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i))) return false;
+  return true;
+}
+
+/** True when a statement always leaves its list: a `return`, `throw`, `break` or `continue`, or a block that ends in one. @param {Node | null | undefined} s */
+function leaves(s) {
+  if (!s) return false;
+  if (s.type === 'BlockStatement') return leaves(s.body[s.body.length - 1]);
+  return s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || s.type === 'BreakStatement' || s.type === 'ContinueStatement';
+}
+
+/**
+ * What the tests between the owner and a node say while the node is reached, in one render: the arm of an `if` or `?:`
+ * it sits in, the left of the `&&` or `||` it follows, its `case` labels, and every early return above it.
+ * @param {Ctx} ctx @param {Node[]} chain from the root to the node, the node last @param {number} at the owner's index
+ * @returns {K}
+ */
+function guardsOn(ctx, chain, at) {
+  /** @type {K} */
+  let k = new Map();
+  for (let i = at; i < chain.length - 1; i++) {
+    const p = chain[i], c = chain[i + 1];
+    if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && c !== p.test) k = meet(k, truth(ctx, p.test, c === p.consequent));
+    else if (p.type === 'LogicalExpression' && c === p.right && (p.operator === '&&' || p.operator === '||')) k = meet(k, truth(ctx, p.left, p.operator === '&&'));
+    else if (p.type === 'SwitchStatement' && c !== p.discriminant) k = meet(k, caseKnowledge(ctx, p, c));
+    const list = p.type === 'BlockStatement' ? p.body : p.type === 'SwitchCase' && c !== p.test ? p.consequent : null;
+    if (!list) continue;
+    for (const s of list.slice(0, Math.max(0, list.indexOf(c)))) {
+      if (s.type !== 'IfStatement') continue;
+      const out = leaves(s.consequent), outElse = leaves(s.alternate);
+      if (out && !outElse) k = meet(k, truth(ctx, s.test, false));
+      else if (outElse && !out) k = meet(k, truth(ctx, s.test, true));
+    }
+  }
+  return k;
+}
+
+/** What a `case` clause of `switch (field)` knows: its labels and those of the empty clauses just before it (13.4). @param {Ctx} ctx @param {Node} sw @param {Node} clause @returns {K} */
+function caseKnowledge(ctx, sw, clause) {
+  const v = ctx.field ? varOf(ctx, sw.discriminant) : null;
+  if (!v) return new Map();
+  /** @type {string[]} */
+  let labels = [];
+  let known = true, fell = false;
+  for (const c of sw.cases) {
+    if (!c.test) known = false;
+    else { const t = unwrap(c.test); if (isStringLiteral(t)) labels.push(t.value); else known = false; }
+    if (c === clause) return known && !fell && labels.length ? new Map([[v, new Set(labels)]]) : new Map();
+    if (!c.consequent.length) continue;
+    fell = !leaves(c.consequent[c.consequent.length - 1]);
+    labels = []; known = true;
+  }
+  return new Map();
+}
+
+/**
+ * A component's named tests: `const isPick = step === 'pick'` in its body, declared once. `truth` reads the test where
+ * the name is tested. @param {Ctx} ctx @returns {Map<string, Node>}
+ */
+function aliases(ctx) {
+  /** @type {Map<string, Node>} */
+  const out = new Map();
+  const owner = ctx.owner;
+  if (!owner.react || owner.kind !== 'function' || owner.node.body?.type !== 'BlockStatement') return out;
+  for (const s of owner.node.body.body) {
+    if (s.type !== 'VariableDeclaration' || s.kind !== 'const') continue;
+    for (const d of s.declarations) {
+      const init = unwrap(d.init);
+      if (d.id?.type !== 'Identifier' || !init || !['BinaryExpression', 'LogicalExpression', 'UnaryExpression'].includes(init.type)) continue;
+      out.set(d.id.name, init);
+    }
+  }
+  if (!out.size) return out;
+  // a name declared again anywhere in the component (a parameter, an inner `const`) may be another variable: not read
+  /** @type {Map<string, number>} */
+  const declared = new Map();
+  const bind = (/** @type {Node | null | undefined} */ n) => {
+    if (!n) return;
+    if (n.type === 'Identifier') declared.set(n.name, (declared.get(n.name) ?? 0) + 1);
+    else if (n.type === 'ObjectPattern') for (const p of n.properties) bind(p.type === 'RestElement' ? p.argument : p.value);
+    else if (n.type === 'ArrayPattern') for (const e of n.elements) bind(e);
+    else if (n.type === 'AssignmentPattern') bind(n.left);
+    else if (n.type === 'RestElement') bind(n.argument);
+    else if (n.type === 'TSParameterProperty') bind(n.parameter);
+  };
+  walk(owner.node, (n) => {
+    if (n.type === 'VariableDeclarator') bind(n.id);
+    else if (isFunction(n)) { if (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression') bind(n.id); for (const p of n.params ?? []) bind(p); }
+    else if (n.type === 'CatchClause') bind(n.param);
+    else if (n.type === 'ClassDeclaration') bind(n.id);
+  });
+  for (const name of [...out.keys()]) if (declared.get(name) !== 1) out.delete(name);
+  return out;
 }
 
 /** @param {Ctx} ctx @param {Node} s */
@@ -313,11 +584,21 @@ function statement(ctx, s, k) {
       return { k: effects(ctx, s) ? new Map() : k, stop: false };
     }
     case 'TryStatement': {
-      statement(ctx, s.block, k);
+      // What a variable holds is unknown wherever the try can be left with an effect behind it, as before. Its home is
+      // kept: an exception leaves the block from where it started or from a write with something after it that can throw.
+      const rb = statement(ctx, s.block, k);
       const eff = effects(ctx, s.block);
-      if (s.handler) statement(ctx, s.handler.body, eff ? new Map() : k);
-      if (s.finalizer) statement(ctx, s.finalizer, eff || (s.handler && effects(ctx, s.handler)) ? new Map() : k);
-      return { k: effects(ctx, s) ? new Map() : k, stop: false };
+      const thrown = eff ? thrownFrom(ctx, s.block, k) : k;
+      const rh = s.handler ? statement(ctx, s.handler.body, thrown) : null;
+      const effAll = eff || !!(s.handler && effects(ctx, s.handler));
+      const ends = [...(rb.stop ? [] : [rb.k]), ...(rh && !rh.stop ? [rh.k] : [])].map(x => homes(ctx, x));
+      let after = ends.length ? ends.reduce(join) : new Map();
+      if (s.finalizer) {
+        const into = [homes(ctx, rb.k), rh ? homes(ctx, rh.k) : thrown].reduce(join);
+        const rf = statement(ctx, s.finalizer, effAll ? into : k);
+        if (effects(ctx, s.finalizer)) after = homes(ctx, rf.k);
+      }
+      return { k: effects(ctx, s) ? after : k, stop: false };
     }
     case 'LabeledStatement': return statement(ctx, s.body, k);
     default: return { k, stop: false };
@@ -332,12 +613,36 @@ function statement(ctx, s, k) {
 function expression(ctx, e, k) {
   let kk = k;
   walk(e, (node, parents) => {
-    if (node !== e && isFunction(node)) return false;
-    if (node.type === 'AwaitExpression') { kk = new Map(); ctx.stale = true; return; }
+    // a function is its own walk, also when it is the whole expression (`const go = () => { … }`, `return () => { … }`)
+    if (isFunction(node)) { ctx.madeWith.set(node, { k: kk, stale: ctx.stale }); return false; }
+    // an arm runs only when its test went its way: `enabled ? setOff(true) : setOn(true)`, `open && close()`. After
+    // it, either arm may have run. With nothing in it that changes what is known, it is read straight through.
+    if ((node.type === 'ConditionalExpression' || node.type === 'LogicalExpression') && effects(ctx, node)) {
+      if (node.type === 'ConditionalExpression') {
+        const k0 = expression(ctx, node.test, kk);
+        // both arms read the test as it stood: a setter call in one arm does not make the test stale for the other
+        const yes = meet(k0, truth(ctx, node.test, true)), no = meet(k0, truth(ctx, node.test, false));
+        const stale = ctx.stale;
+        const a = expression(ctx, node.consequent, yes);
+        const staleA = ctx.stale;
+        ctx.stale = stale;
+        const b = expression(ctx, node.alternate, no);
+        ctx.stale = ctx.stale || staleA;
+        kk = join(a, b);
+      } else {
+        const k0 = expression(ctx, node.left, kk);
+        const ran = node.operator === '&&' ? truth(ctx, node.left, true) : node.operator === '||' ? truth(ctx, node.left, false) : new Map();
+        const skipped = node.operator === '&&' ? truth(ctx, node.left, false) : node.operator === '||' ? truth(ctx, node.left, true) : new Map();
+        kk = join(expression(ctx, node.right, meet(k0, ran)), meet(k0, skipped));
+      }
+      return false;
+    }
+    if (node.type === 'AwaitExpression') { kk = homeAfter(ctx, kk, ctx.fn, null); ctx.stale = true; return; }
     const sw = setterWrite(ctx, node);
     if (sw) {
       if (ctx.seen.has(node)) return;
       ctx.seen.add(node);
+      ctx.collect?.set(node.start, kk);
       if (sw.prev) {
         // an updater decides on the current value: its parameter, fresh even where the state variable is stale
         const was = { stale: ctx.stale, prev: ctx.prev };
@@ -345,7 +650,11 @@ function expression(ctx, e, k) {
         const base = new Map(kk); base.delete(sw.field);
         ctx.kept = false;
         const after = write(ctx, node, sw.field, sw.value, '=', base, true);
-        if (ctx.kept) after.delete(sw.field);   // an arm that keeps the state: after it, the state is what it was
+        if (ctx.kept) {   // an arm that keeps the state: after it, the state is what it was, or what the other arms set
+          const h = kk.get(sw.field) ?? kk.get(HOME + sw.field), to = after.get(HOME + sw.field);
+          forget(after, sw.field);
+          if (h && to) after.set(HOME + sw.field, new Set([...h, ...to]));
+        }
         ctx.stale = was.stale; ctx.prev = was.prev;
         kk = after;
       } else kk = write(ctx, node, sw.field, sw.value, '=', kk);
@@ -356,6 +665,7 @@ function expression(ctx, e, k) {
     if (node.type === 'AssignmentExpression' && varOf(ctx, node.left)) {
       if (ctx.seen.has(node)) return;
       ctx.seen.add(node);
+      ctx.collect?.set(node.start, kk);
       kk = write(ctx, node, /** @type {string} */ (varOf(ctx, node.left)), node.right, node.operator, kk);
       return;
     }
@@ -366,11 +676,11 @@ function expression(ctx, e, k) {
         report(ctx, node, 'sm/target-unknown', '', `\`${v}\` is set to something that is not a state name the oracle can read.`,
           'Assign a string literal state name, one per branch, so the write can be checked.', 'advice');
       }
-      kk = new Map(kk); kk.delete(v);
+      kk = new Map(kk); forget(kk, v);
       return;
     }
     const method = calledMethod(ctx, node);
-    if (method && ctx.writers.has(method)) { kk = new Map(kk); for (const v of ctx.vars) kk.delete(v); }
+    if (method && ctx.writers.has(method)) { kk = new Map(kk); for (const v of ctx.vars) forget(kk, v); }
   });
   return kk;
 }
@@ -384,20 +694,20 @@ function write(ctx, a, v, rhs, op, k, updater = false) {
   const next = new Map(k);
   if (!ctx.field) {
     const value = op === '=' && rhs ? flagValue(rhs) : undefined;
-    if (value === undefined) next.delete(v); else next.set(v, new Set([value]));
+    if (value === undefined) forget(next, v); else { next.set(v, new Set([value])); next.set(HOME + v, new Set([value])); }
     return next;
   }
   if (op !== '=' || !rhs) {
     report(ctx, a, 'sm/target-unknown', '', `\`${v}\` is set to something that is not a state name the oracle can read.`,
       'Assign a string literal state name, one per branch, so the write can be checked.', 'advice');
-    next.delete(v);
+    forget(next, v);
     return next;
   }
   const arms = targets(ctx, rhs, k, updater);
   if (!arms) {
     report(ctx, a, 'sm/target-unknown', '', `\`${v}\` is set to something that is not a state name the oracle can read.`,
       'Assign a string literal state name, one per branch, so the write can be checked.', 'advice');
-    next.delete(v);
+    forget(next, v);
     return next;
   }
   const states = Object.keys(ctx.t.states).sort(cmp);
@@ -415,19 +725,24 @@ function write(ctx, a, v, rhs, op, k, updater = false) {
     after.add(to);
     const source = ka.get(v);
     if (!source) {
-      report(ctx, a, 'sm/source-unknown', to, `\`${v}\` is set to \`'${to}'\` with no guard that says which state it leaves.`,
+      const f = report(ctx, a, 'sm/source-unknown', to, `\`${v}\` is set to \`'${to}'\` with no guard that says which state it leaves.`,
         isState(ctx, v) && ctx.stale
           ? `Here \`${v}\` is the value of an earlier render, so no guard on it can say which state this leaves. Decide in an updater, \`set${v[0].toUpperCase()}${v.slice(1)}(prev => prev === '<from>' ? '${to}' : prev)\`, or keep the phase in a ref and guard on that.`
           : `Wrap the write in \`if (${read} === '<from>')\`, or make an earlier \`if (${read} !== '<from>') return;\` the last thing before it (no await between), so the transition can be checked.`, 'advice');
+      // where the function last knew the field to be (before its await, or where its timer or answer was set up)
+      const home = ka.get(HOME + v);
+      if (home) /** @type {any} */ (f)._home = [...home].sort(cmp);
       continue;
     }
     for (const s of [...source].sort(cmp)) {
+      // a write of the state it is already in is no move; a tested value that is no state of the table is `write-state`'s
+      if (s === to || !(s in ctx.t.states)) continue;
       if (Object.values(ctx.t.states[s].on).includes(to)) continue;
       report(ctx, a, 'sm/write-transition', `${s}->${to}`, `\`${v}\` goes from \`${s}\` to \`${to}\`, but no event of \`${s}\` leads there.`,
         `Add an event to \`${s}.on\` that points at \`${to}\` in ${ctx.m.file}, or guard this write with the state it belongs to.`);
     }
   }
-  if (unknownTarget || !after.size) next.delete(v); else next.set(v, after);
+  if (unknownTarget || !after.size) forget(next, v); else { next.set(v, after); next.set(HOME + v, new Set(after)); }
   return next;
 }
 
@@ -447,6 +762,37 @@ function targets(ctx, rhs, k, updater = false) {
     return a && b ? [...a, ...b] : null;
   }
   return null;
+}
+
+/**
+ * The homes a `catch` starts with: for each variable, where the `try` block started (what it held, or its home) and every
+ * value the block writes with something after the write that can throw (a call, an await, a `throw`). Nothing for a
+ * variable the block writes in a way the syntax does not say, and nothing at all unless the block awaits: only then is
+ * the catch a late step.
+ * @param {Ctx} ctx @param {Node} block @param {K} k @returns {K}
+ */
+function thrownFrom(ctx, block, k) {
+  /** @type {K} */
+  const out = new Map();
+  if (!containsAwait(block)) return out;
+  const inside = scan(ctx, block);
+  if (inside.calls.some(c => !c.top)) return out;
+  /** @type {number[]} */
+  const points = [];
+  walk(block, (n) => {
+    if (n !== block && isFunction(n)) return false;
+    if ((n.type === 'CallExpression' && !setterWrite(ctx, n)) || n.type === 'NewExpression' || n.type === 'AwaitExpression' || n.type === 'ThrowStatement') points.push(n.start);
+  });
+  const waited = homeAfter(ctx, k, ctx.fn, null);
+  for (const v of ctx.vars) {
+    const start = waited.get(HOME + v);
+    const mine = inside.writes.filter(w => w.v === v && !w.top);
+    if (!start || mine.some(w => !w.values)) continue;
+    const set = new Set(start);
+    for (const w of mine) if (w.looped || points.some(p => p >= w.end)) for (const x of /** @type {string[]} */ (w.values)) set.add(x);
+    out.set(HOME + v, set);
+  }
+  return out;
 }
 
 // ---------- flags (spec 13.5) ----------

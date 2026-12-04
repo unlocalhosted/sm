@@ -1,0 +1,725 @@
+{
+  "source": "sm test fixtures (this repository); root is the repository",
+  "tables": [
+    {
+      "file": "test/fixtures/bugs/cases.tsx",
+      "owner": "Loader",
+      "field": "status",
+      "edges": [
+        [
+          "idle",
+          "loading"
+        ],
+        [
+          "done",
+          "loading"
+        ],
+        [
+          "error",
+          "loading"
+        ],
+        [
+          "loading",
+          "done"
+        ],
+        [
+          "loading",
+          "error"
+        ],
+        [
+          "loading",
+          "idle"
+        ]
+      ],
+      "note": "Load is drawn in every state but loading, Cancel only in loading"
+    },
+    {
+      "file": "test/fixtures/bugs/cases.tsx",
+      "owner": "Loader2",
+      "field": "status",
+      "edges": [
+        [
+          "idle",
+          "loading"
+        ],
+        [
+          "done",
+          "loading"
+        ],
+        [
+          "loading",
+          "done"
+        ],
+        [
+          "loading",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/bugs/cases.tsx",
+      "owner": "Demo",
+      "flags": [
+        "on"
+      ],
+      "edges": [
+        [
+          "idle",
+          "on"
+        ],
+        [
+          "on",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/bugs/cases.tsx",
+      "owner": "Tabs",
+      "field": "tab",
+      "edges": [
+        [
+          "a",
+          "b"
+        ],
+        [
+          "a",
+          "c"
+        ],
+        [
+          "b",
+          "a"
+        ],
+        [
+          "b",
+          "c"
+        ],
+        [
+          "c",
+          "a"
+        ],
+        [
+          "c",
+          "b"
+        ]
+      ],
+      "note": "a tab bar: any tab from any tab"
+    },
+    {
+      "file": "test/fixtures/bugs/cases.tsx",
+      "owner": "Pointer",
+      "flags": [
+        "down",
+        "over"
+      ],
+      "edges": [
+        [
+          "idle",
+          "down"
+        ],
+        [
+          "idle",
+          "over"
+        ],
+        [
+          "down",
+          "idle"
+        ],
+        [
+          "down",
+          "downOver"
+        ],
+        [
+          "over",
+          "idle"
+        ],
+        [
+          "over",
+          "downOver"
+        ],
+        [
+          "downOver",
+          "down"
+        ],
+        [
+          "downOver",
+          "over"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/bugs/cases.tsx",
+      "owner": "Steps",
+      "field": "stage",
+      "edges": [
+        [
+          "lab",
+          "gate"
+        ],
+        [
+          "gate",
+          "done"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/bugs/server.ts",
+      "owner": "Poller",
+      "flags": [
+        "running"
+      ],
+      "edges": [
+        [
+          "idle",
+          "running"
+        ],
+        [
+          "running",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/bugs/server.ts",
+      "owner": "SafePoller",
+      "flags": [
+        "running"
+      ],
+      "edges": [
+        [
+          "idle",
+          "running"
+        ],
+        [
+          "running",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/bugs/server.ts",
+      "owner": "Finder",
+      "flags": [
+        "searching"
+      ],
+      "edges": [
+        [
+          "idle",
+          "searching"
+        ],
+        [
+          "searching",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/config/writes/guards/code.js",
+      "owner": "Lamp",
+      "field": "#phase",
+      "edges": [
+        [
+          "off",
+          "warming"
+        ],
+        [
+          "warming",
+          "on"
+        ],
+        [
+          "on",
+          "dim"
+        ],
+        [
+          "dim",
+          "on"
+        ],
+        [
+          "on",
+          "off"
+        ],
+        [
+          "dim",
+          "off"
+        ],
+        [
+          "warming",
+          "dim"
+        ],
+        [
+          "of",
+          "off"
+        ],
+        [
+          "on",
+          "warming"
+        ],
+        [
+          "dim",
+          "warming"
+        ],
+        [
+          "warming",
+          "off"
+        ],
+        [
+          "off",
+          "of"
+        ],
+        [
+          "warming",
+          "of"
+        ],
+        [
+          "on",
+          "of"
+        ],
+        [
+          "dim",
+          "of"
+        ]
+      ],
+      "note": "one method per guard form; `broken()` writes the misspelt state from anywhere"
+    },
+    {
+      "file": "test/fixtures/config/writes/moves/before.js",
+      "owner": "FixPanel",
+      "field": "#phase",
+      "edges": [
+        [
+          "closed",
+          "resting"
+        ],
+        [
+          "resting",
+          "closed"
+        ],
+        [
+          "holding",
+          "closed"
+        ],
+        [
+          "writing",
+          "closed"
+        ],
+        [
+          "closd",
+          "closed"
+        ],
+        [
+          "resting",
+          "holding"
+        ],
+        [
+          "holding",
+          "resting"
+        ],
+        [
+          "holding",
+          "writing"
+        ],
+        [
+          "writing",
+          "resting"
+        ],
+        [
+          "closed",
+          "closd"
+        ],
+        [
+          "resting",
+          "closd"
+        ],
+        [
+          "holding",
+          "closd"
+        ],
+        [
+          "writing",
+          "closd"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/config/writes/moves/after.js",
+      "owner": "FixPanel",
+      "field": "#phase",
+      "edges": [
+        [
+          "closed",
+          "resting"
+        ],
+        [
+          "resting",
+          "holding"
+        ],
+        [
+          "holding",
+          "resting"
+        ],
+        [
+          "holding",
+          "writing"
+        ],
+        [
+          "writing",
+          "resting"
+        ],
+        [
+          "resting",
+          "closed"
+        ],
+        [
+          "holding",
+          "closed"
+        ],
+        [
+          "writing",
+          "closed"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/implicit/upload/before.js",
+      "owner": "Upload",
+      "field": "#status",
+      "edges": [
+        [
+          "idle",
+          "sending"
+        ],
+        [
+          "done",
+          "sending"
+        ],
+        [
+          "sending",
+          "done"
+        ],
+        [
+          "sending",
+          "idle"
+        ]
+      ],
+      "note": "`cancel` writes only while `#busy`, which is only while sending"
+    },
+    {
+      "file": "test/fixtures/implicit/upload/before.js",
+      "owner": "Upload",
+      "flags": [
+        "#busy"
+      ],
+      "edges": [
+        [
+          "idle",
+          "busy"
+        ],
+        [
+          "busy",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/config/writes/module/api.js",
+      "owner": "module",
+      "field": "mode",
+      "edges": [
+        [
+          "batched",
+          "direct"
+        ],
+        [
+          "direct",
+          "batched"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/onboard/app.tsx",
+      "owner": "Steps",
+      "field": "stage",
+      "edges": [
+        [
+          "lab",
+          "gate"
+        ],
+        [
+          "gate",
+          "done"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/onboard/app.tsx",
+      "owner": "Loader",
+      "field": "status",
+      "edges": [
+        [
+          "idle",
+          "loading"
+        ],
+        [
+          "done",
+          "loading"
+        ],
+        [
+          "error",
+          "loading"
+        ],
+        [
+          "loading",
+          "done"
+        ],
+        [
+          "loading",
+          "error"
+        ]
+      ],
+      "note": "the button is drawn in every state but loading"
+    },
+    {
+      "file": "test/fixtures/onboard/app.tsx",
+      "owner": "Tabs",
+      "field": "tab",
+      "edges": [
+        [
+          "a",
+          "b"
+        ],
+        [
+          "a",
+          "c"
+        ],
+        [
+          "b",
+          "a"
+        ],
+        [
+          "b",
+          "c"
+        ],
+        [
+          "c",
+          "a"
+        ],
+        [
+          "c",
+          "b"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/owners/engine-split/engine.ts",
+      "owner": "Session",
+      "flags": [
+        "transaction"
+      ],
+      "edges": [
+        [
+          "idle",
+          "transaction"
+        ],
+        [
+          "transaction",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/react/components.tsx",
+      "owner": "CopyChip",
+      "field": "state",
+      "edges": [
+        [
+          "idle",
+          "copied"
+        ],
+        [
+          "idle",
+          "failed"
+        ],
+        [
+          "copied",
+          "idle"
+        ],
+        [
+          "copied",
+          "failed"
+        ],
+        [
+          "failed",
+          "idle"
+        ],
+        [
+          "failed",
+          "copied"
+        ]
+      ],
+      "note": "copy is always there and writes nothing before its await"
+    },
+    {
+      "file": "test/fixtures/react/components.tsx",
+      "owner": "useMagnifier",
+      "flags": [
+        "dragging",
+        "lingering"
+      ],
+      "edges": [
+        [
+          "idle",
+          "dragging"
+        ],
+        [
+          "lingering",
+          "draggingLingering"
+        ],
+        [
+          "dragging",
+          "lingering"
+        ],
+        [
+          "draggingLingering",
+          "lingering"
+        ],
+        [
+          "idle",
+          "lingering"
+        ],
+        [
+          "lingering",
+          "idle"
+        ],
+        [
+          "draggingLingering",
+          "dragging"
+        ]
+      ],
+      "note": "`release` ends the drag and starts the linger in one step"
+    },
+    {
+      "file": "test/fixtures/react/components.tsx",
+      "owner": "Refresh",
+      "flags": [
+        "busy"
+      ],
+      "edges": [
+        [
+          "idle",
+          "busy"
+        ],
+        [
+          "busy",
+          "idle"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/react/components.tsx",
+      "owner": "Key",
+      "flags": [
+        "down",
+        "over"
+      ],
+      "edges": [
+        [
+          "idle",
+          "down"
+        ],
+        [
+          "idle",
+          "over"
+        ],
+        [
+          "down",
+          "idle"
+        ],
+        [
+          "down",
+          "downOver"
+        ],
+        [
+          "over",
+          "idle"
+        ],
+        [
+          "over",
+          "downOver"
+        ],
+        [
+          "downOver",
+          "down"
+        ],
+        [
+          "downOver",
+          "over"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/react/components.tsx",
+      "owner": "Knob",
+      "flags": [
+        "dragging",
+        "settled"
+      ],
+      "edges": [
+        [
+          "settled",
+          "dragging"
+        ],
+        [
+          "dragging",
+          "settled"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/react/components.tsx",
+      "owner": "Launcher",
+      "field": "phase",
+      "edges": [
+        [
+          "ready",
+          "going"
+        ],
+        [
+          "going",
+          "ready"
+        ]
+      ]
+    },
+    {
+      "file": "test/fixtures/react/fetcher.tsx",
+      "owner": "Fetcher",
+      "field": "phase",
+      "edges": [
+        [
+          "idle",
+          "loading"
+        ],
+        [
+          "loading",
+          "shown"
+        ],
+        [
+          "shown",
+          "loading"
+        ],
+        [
+          "idle",
+          "shown"
+        ],
+        [
+          "loading",
+          "idle"
+        ],
+        [
+          "shown",
+          "idle"
+        ]
+      ],
+      "note": "`sloppy` and `cancel` run in any state"
+    }
+  ]
+}
