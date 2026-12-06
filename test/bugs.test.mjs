@@ -160,6 +160,7 @@ test('spec 21.5: one handler run twice with nothing to tell its answers apart, a
     assert.deepEqual(found.sort(), [
       'sm/late-answer|races-store.ts|List.fetchResults|isFetching:overlap',
       'sm/late-answer|races-store.ts|Issues.fetchIssues|issues:overlap',
+      'sm/late-answer|races-store.ts|Board.fetchRows|onFetched:overlap',
       'sm/late-answer|races.tsx|Search.onChange|results:overlap',
       'sm/late-answer|races.tsx|Lookup.fetchPeople|isFetching:overlap',
       'sm/late-answer|races.tsx|Mentions|people:overlap',
@@ -171,5 +172,8 @@ test('spec 21.5: one handler run twice with nothing to tell its answers apart, a
     assert.match(by('Search.onChange').message, /^Running `onChange` again while its request on line \d+ is out leaves two answers on the way, and nothing tells them apart/);
     assert.match(by('List.fetchResults').message, /the first to land puts `isFetching` back to `false`/);
     assert.match(by('Subscribe.handleSubscription').message, /nothing in the component sets it back/);
+    // measured on seven apps (spec 21.5): the new shapes are advice, the request-like double submit stays an error
+    const level = (/** @type {string} */ key) => by(key).level;
+    assert.deepEqual(['Search.onChange', 'List.fetchResults', 'races.tsx|Results|hits', 'Subscribe.handleSubscription', 'module.Invite'].map(level), ['advice', 'advice', 'advice', 'advice', 'error']);
   } finally { remove(root); }
 });

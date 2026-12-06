@@ -150,7 +150,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       if (!open || !open.asked) continue;
       if (!(SEARCHY.test(labels.join(' ')) || ASKED.test(open.asked))) continue;
       const mine = writes.filter(r => inFunction(r, h) && r.node.start > open.wait.end && used.get(r.field) && !bound.has(r.field) && !r.parents.some(p => p.type === 'CatchClause'));
-      const data = mine.find(r => !literal(r.value) && !!r.value && mentions(r.value, open.answer) && !guardedByRun(r, h));
+      const data = mine.find(r => !literal(r.value) && !!r.value && mentions(r.value, open.answer) && !keyed(r.value, open.varies) && !guardedByRun(r, h));
       // a busy value the handler sets before the request and puts back after it, whichever answer that is
       const busy = data ? null : mine.find(r => BUSY.test(r.field) && literal(r.value) && !isSet(r.value) && !guardedByRun(r, h)
         && writes.some(b => b.fn === h && b.field === r.field && isSet(b.value) && b.node.end <= open.wait.start));
@@ -173,9 +173,9 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       if (!call || leavesAfter(w.fn, w.node.end)) continue;
       waited.add(w);
       for (const r of writes) if (r.field === w.field) waited.add(r);
-      report('sm/stuck-wait', w, w.field,
-        `\`${label.replace('()', '')}().${w.field}\` is set to \`true\` before \`${callText(call)}\` on line ${at(call)} and nothing in the component sets it back: once the call answers, or fails, \`${w.field}\` stays \`true\` until the component remounts.`,
-        `Await the call and put it back in a \`finally\`: \`try { await … } finally { ${setterOf(w.field)}(false) }\`.`);
+      out.push(finding({ rule: 'sm/stuck-wait', level: NEVER_BACK_LEVEL, file, lines: parsed.lines, node: w.node, machine: null, scope: scopeOf(ctx, w.parents), detail: w.field,
+        message: `\`${label.replace('()', '')}().${w.field}\` is set to \`true\` before \`${callText(call)}\` on line ${at(call)} and nothing in the component sets it back: once the call answers, or fails, \`${w.field}\` stays \`true\` until the component remounts.`,
+        fix: `Await the call and put it back in a \`finally\`: \`try { await … } finally { ${setterOf(w.field)}(false) }\`.` }));
     }
 
     // ── effect-race: per effect that re-runs on a change
@@ -183,7 +183,8 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       if (n.type !== 'CallExpression' || !EFFECTS.has(calleeName(n) ?? '')) return;
       const [cb, deps] = n.arguments.map(a => unwrap(a));
       if (!cb || !isFunction(cb) || deps?.type !== 'ArrayExpression' || !deps.elements.length) return;
-      if (cleansUp(cb)) return;
+      const cleanup = cleansUp(cb);
+      if (cleanup === 'stops') return;
       // only a value taken from the answer can be the old one; `setReady(true)` is the same from every run
       const late = writes.find(w => w.parents.includes(cb) && used.get(w.field) && !literal(w.value) && afterAnswer(w, cb) && !guardedByRun(w, cb));
       if (!late) return;
@@ -193,9 +194,11 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       const asked = askedWith(cb, names.map(n => n.split('.')[0]));
       if (!asked) return;
       const dep = `\`${asked}\``;
-      report('sm/effect-race', late, late.field,
-        `When ${dep} changes while this effect's request is out, the effect runs again and both answers land; the older one can land last, and \`${late.field}\` then shows the answer for the old ${dep}.`,
-        `Ignore the answer once the effect has re-run: \`let ignore = false; … if (!ignore) ${setterOf(late.field)}(…); return () => { ignore = true }\` (or abort the request in the cleanup).`);
+      // a cleanup that only takes down a timer or a listener does not stop the answer: reported as advice until it has
+      // held on more real code (3 findings in 7 apps, spec 21.5)
+      out.push(finding({ rule: 'sm/effect-race', level: cleanup === 'other' ? 'advice' : 'error', file, lines: parsed.lines, node: late.node, machine: null, scope: scopeOf(ctx, late.parents), detail: late.field, message:
+        `When ${dep} changes while this effect's request is out, the effect runs again and both answers land; the older one can land last, and \`${late.field}\` then shows the answer for the old ${dep}.${cleanup === 'other' ? ' The cleanup this effect returns takes down something else, and leaves the request to answer.' : ''}`,
+        fix: `Ignore the answer once the effect has re-run: \`let ignore = false; … if (!ignore) ${setterOf(late.field)}(…); return () => { ignore = true }\` (or abort the request in the cleanup).` }));
       void parents;
     });
 
@@ -1308,10 +1311,11 @@ function handlerName(w) {
  * An effect cleanup that stops old work: it sets a flag, aborts, unsubscribes. A cleanup that can be read and only takes
  * down something else (`clearTimeout`, `removeEventListener`) leaves the request's answer free to land, and does not
  * count; one that cannot be read (`return stop`, `return subscribe(…)`) is taken at its word.
- * @param {Node} cb
+ * @param {Node} cb @returns {'stops' | 'other' | null} `other`: a cleanup that takes down something else
  */
 function cleansUp(cb) {
-  let found = false;
+  /** @type {'stops' | 'other' | null} */
+  let found = null;
   const body = cb.body;
   const returns = body?.type === 'BlockStatement' ? body.body.filter((/** @type {Node} */ s) => s.type === 'ReturnStatement' && s.argument) : [];
   for (const r of returns) {
@@ -1323,8 +1327,8 @@ function cleansUp(cb) {
       if (n.type === 'FunctionDeclaration' && n.id?.name === f.name) fn = n;
       if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.id.name === f.name && n.init && isFunction(unwrap(n.init))) fn = unwrap(n.init);
     });
-    if (fn) { if (stopsWork(fn)) found = true; }
-    else if (f?.type === 'Identifier' || f?.type === 'CallExpression') found = true;
+    if (fn) { if (stopsWork(fn)) found = 'stops'; else found ??= 'other'; }
+    else if (f?.type === 'Identifier' || f?.type === 'CallExpression') found = 'stops';
   }
   return found;
 }
@@ -1450,6 +1454,8 @@ function guardedBy(w, field, ctx) {
 
 /** The level the one-handler late answer is reported at: `error` only once it held on real apps (spec 21.5). @type {'error' | 'advice'} */
 const OVERLAP_LEVEL = 'advice';
+/** The level of a busy value never put back: 1 finding in 7 apps, so advice (spec 21.5). @type {'error' | 'advice'} */
+const NEVER_BACK_LEVEL = 'advice';
 /** A name that tells one run from another, or stops the older one. */
 const TELLS = /abort|signal|cancel|controller|latest|stale|ignore|outdated|superseded|(request|req|fetch|call|run|query|search)(Id|Count|Counter|Seq|Number|Token|Ref|Key)$|^(seq|token|counter|generation|epoch|version|nonce|takeLatest|switchMap)$/i;
 /** A handler that is run again as its input changes: a search, a load, a field's change, a tab. */
@@ -1480,6 +1486,15 @@ function mentioned(expr, names) {
     if (n.type === 'Identifier' && names.has(n.name) && !(up?.type === 'MemberExpression' && up.property === n && !up.computed) && !(up?.type === 'Property' && up.key === n && !up.shorthand && !up.computed)) found = n.name;
   });
   return found;
+}
+/** The value is kept under what was asked (`{ ...this.details, [issueId]: … }`): each answer has its own place, and none replaces another. @param {Node} value @param {Set<string>} asked */
+function keyed(value, asked) {
+  let yes = false;
+  walk(value, (n) => {
+    if (yes) return false;
+    if (n.type === 'Property' && n.computed && mentions(n.key, asked)) yes = true;
+  });
+  return yes;
 }
 /** @param {Node} expr @param {Set<string>} names */
 function mentions(expr, names) { return mentioned(expr, names) != null; }
@@ -1522,7 +1537,7 @@ function depsOf(h, chain) {
  * no return on a busy value before the request. `asked` is what the request is asked with that differs from run to run
  * (a parameter, or what `useCallback` says the handler is made from); `answer` is every name the answer is kept under.
  * @param {Node} h @param {string[]} made @param {string[]} labels
- * @returns {{ wait: Node, asked: string | null, answer: Set<string> } | null}
+ * @returns {{ wait: Node, asked: string | null, answer: Set<string>, varies: Set<string> } | null}
  */
 function openRequest(h, made, labels) {
   if (labels.some(l => SENDS.test(l.replace(/^(handle|on|do)(?=[A-Z])/, '')))) return null;
@@ -1547,7 +1562,12 @@ function openRequest(h, made, labels) {
   if (told) return null;
   /** @type {Set<string>} */
   const varies = new Set(made);
-  for (const p of h.params ?? []) bindings(p.type === 'TSParameterProperty' ? p.parameter : p, varies);
+  for (const p of h.params ?? []) {
+    // a switch with a default (`bustCache = false`) asks for the same thing either way
+    const q = p.type === 'TSParameterProperty' ? p.parameter : p;
+    if (q.type === 'AssignmentPattern' && unwrap(q.right)?.type === 'Literal' && typeof unwrap(q.right).value === 'boolean') continue;
+    bindings(q, varies);
+  }
   /** @type {Set<string>} */
   const answer = new Set();
   walk(h, (n) => {
@@ -1568,7 +1588,7 @@ function openRequest(h, made, labels) {
     }
   });
   if (compared) return null;
-  return { wait, asked: asked ?? null, answer };
+  return { wait, asked: asked ?? null, answer, varies };
 }
 
 /**
@@ -1604,11 +1624,19 @@ function classOverlap(file, parsed, out, cls, writes, scope) {
     if (m.type !== 'MethodDefinition' && m.type !== 'PropertyDefinition') continue;
     const k = keyName(m.key, m.computed);
     const h = unwrap(m.value);
-    if (!k || !h || !isFunction(h) || !/^(search|fetch|load|query|filter|suggest|lookup|refresh)/i.test(k)) continue;
+    if (!k || !h || !isFunction(h) || !/^(search|fetch|load|query|filter|suggest|lookup)/i.test(k)) continue;
     const open = openRequest(h, [], [k]);
     if (!open) continue;
     const mine = writes.filter(r => inFunction(r, h) && r.node.start > open.wait.end && !r.parents.some(p => p.type === 'CatchClause'));
-    const data = open.asked ? mine.find(r => !literal(r.value) && !!r.value && mentions(r.value, open.answer) && r.node.type === 'AssignmentExpression' && r.node.operator === '=') : undefined;
+    const data = open.asked ? mine.find(r => !literal(r.value) && !!r.value && mentions(r.value, open.answer) && !keyed(r.value, open.varies) && r.node.type === 'AssignmentExpression' && r.node.operator === '=') : undefined;
+    // the answer handed to the class's own method, which keeps it (`this.onfetchIssues(response, …)`, plane 060fe8e)
+    /** @type {Node | null} */
+    let handed = null;
+    if (open.asked && !data) walk(h, (n, parents) => {
+      if (handed) return false;
+      if (n.type !== 'CallExpression' || n.start < open.wait.end || !thisMember(n.callee) || parents.some(p => p.type === 'CatchClause')) return;
+      if (n.arguments.some((/** @type {Node} */ a) => unwrap(a)?.type === 'Identifier' && open.answer.has(unwrap(a).name))) handed = n;
+    });
     let callers = 0, onUpdate = false;
     walk(cls.node, (n, parents) => {
       if (n.type !== 'CallExpression' || thisMember(n.callee) !== k) return;
@@ -1617,6 +1645,13 @@ function classOverlap(file, parsed, out, cls, writes, scope) {
     });
     const busy = data || !(onUpdate || callers >= 2) ? undefined : mine.find(r => BUSY.test(r.field) && literal(r.value) && !isSet(r.value)
       && writes.some(b => inFunction(b, h) && b.field === r.field && isSet(b.value) && b.node.end <= open.wait.start));
+    if (handed && !busy) {
+      const to = thisMember(/** @type {Node} */ (handed).callee);
+      out.push(finding({ rule: 'sm/late-answer', level: OVERLAP_LEVEL, file, lines: parsed.lines, node: handed, machine: null, scope: `${cls.name}.${k}`, detail: `${to}:overlap`,
+        message: `Running \`${cls.name}.${k}\` again while its request on line ${at(open.wait)} is out leaves two answers on the way, and nothing tells them apart (no run number, no abort, no busy check): the older one can land last, and \`this.${to}(…)\` then keeps the answer for the old \`${open.asked}\`.`,
+        fix: `Count the runs and let only the latest one write: \`const mine = ++this.runs; … if (mine !== this.runs) return\`, or abort the earlier request with an \`AbortController\`.` }));
+      continue;
+    }
     const late = data ?? busy;
     if (!late) continue;
     out.push(finding({ rule: 'sm/late-answer', level: OVERLAP_LEVEL, file, lines: parsed.lines, node: late.node, machine: null, scope: scope(late), detail: `${late.field}:overlap`,

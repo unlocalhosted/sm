@@ -48,3 +48,31 @@ export class IssuesAbort {
     this.issues = response.items;
   };
 }
+
+// the answer handed to the class's own method, which keeps it
+export class Board {
+  rows: string[] = [];
+  onFetched(response: { items: string[] }) { this.rows = response.items; }
+  fetchRows = async (projectId: string) => {
+    const response = await api.getIssues(projectId);
+    this.onFetched(response);
+  };
+}
+
+// each answer kept under what it was asked with: none replaces another
+export class Details {
+  details: Record<string, object> = {};
+  fetchDetails = async (issueId: string) => {
+    const response = await api.getIssue(issueId);
+    this.details = { ...this.details, [issueId]: response };
+  };
+}
+
+// a switch with a default asks for the same thing either way
+export class Settings {
+  data: object | undefined = undefined;
+  fetchSettings = async (bustCache: boolean = false) => {
+    const settings = await api.currentUserSettings(bustCache);
+    this.data = settings;
+  };
+}
