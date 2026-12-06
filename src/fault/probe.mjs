@@ -6,6 +6,8 @@
 export function initScript() {
   const w = /** @type {any} */ (window);
   if (w.__smFault) return;
+  // React Plumber's dev overlay answers requests in the page; under a fault run Playwright must be the only one that does.
+  w.__plumbInterceptOff = true;
   const state = w.__smFault = { changed: performance.now(), errors: /** @type {string[]} */ ([]), rejections: /** @type {string[]} */ ([]) };
   new MutationObserver(() => { state.changed = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   window.addEventListener('error', e => { state.errors.push(String(e.message)); });

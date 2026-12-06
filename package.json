@@ -32,6 +32,14 @@
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "bench": "node src/bench/cli.mjs"
   },
+  "peerDependencies": {
+    "playwright": ">=1.45"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
+  },
   "dependencies": {
     "oxc-parser": "0.153.0",
     "picomatch": "4.0.7",

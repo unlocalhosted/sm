@@ -111,6 +111,7 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
     }
     return { t0, mid, end, second: /** @type {any} */ (second), settled, records: ctl.records.filter(r => r.armed), unmatched: ctl.unmatched };
   } catch (error) {
+    if (process.env.SM_FAULT_DEBUG) console.error('[sm fault debug] steps failed', JSON.stringify({ snap: await snap().catch(() => null), records: ctl.records, unmatched: ctl.unmatched }, null, 1));
     return { t0, mid, end: empty, second: null, settled: false, records: ctl.records.filter(r => r.armed), unmatched: ctl.unmatched, failed: String(/** @type {Error} */ (error).message).split('\n')[0] };
   } finally {
     ctl.release();
@@ -141,6 +142,7 @@ export async function runPlan(plan, { cwd, only = null, headed = false, traceDir
       for (const u of base.unmatched) unmatched.add(u);
       if (base.failed) { probes.push({ name, kind: probe.kind, ms: Date.now() - t, findings: 0, note: `the steps did not run with no fault: ${base.failed}` }); continue; }
       const run = await runOnce(browser, plan, probe, true);
+      if (process.env.SM_FAULT_DEBUG) console.error('[sm fault debug]', name, JSON.stringify({ base: { t0: base.t0, end: base.end, records: base.records }, run: { t0: run.t0, mid: run.mid, end: run.end, records: run.records, second: run.second, failed: run.failed } }, null, 1));
       const first = run.failed ? { detections: [], note: `the steps did not run under the fault: ${run.failed}` } : judge(probe, base, run);
       let kept = 0;
       if (first.detections.length) {
