@@ -31,7 +31,10 @@ export function openCache(root, config, on) {
   const mode = config.mode ?? 'both';
   const calls = config.calls ?? {};
   // `calls` joins the hash only when it says something, so a config without it keeps the entries it had
-  const configHash = sha1(JSON.stringify(Object.keys(calls).length ? [config.include, config.exclude, mode, calls] : [config.include, config.exclude, mode]));
+  // the experimental switch changes which findings a file gives, so a cached answer from the other setting can't be reused
+  const experimental = (process.env.SM_EXPERIMENTAL ?? '').split(',').filter(Boolean).sort();
+  const parts = Object.keys(calls).length ? [config.include, config.exclude, mode, calls] : [config.include, config.exclude, mode];
+  const configHash = sha1(JSON.stringify(experimental.length ? [...parts, experimental] : parts));
   return /** @type {Cache} */ ({ root, on, version: VERSION, configHash, dir: join(root, '.state', 'cache'), mode, calls, facts: null, hashes: new Map() });
 }
 
