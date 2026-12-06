@@ -6,6 +6,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { analyzeFile } from './analyze.mjs';
 import { cmp } from './findings.mjs';
+
+// the usage index serves only prop findings, which are off unless asked for (spec 21.4)
+const PROPS = (process.env.SM_EXPERIMENTAL ?? '').split(',').includes('props');
 import { position } from './machine.mjs';
 
 /**
@@ -83,7 +86,7 @@ export async function analyzeCached(cache, file, text, lint, extra = {}) {
   /** @type {{ lint: boolean, mode: string, sidecars: import('./machine.mjs').Machine[], facts?: any, usages?: any, deps?: string[] }} */
   const options = { lint, mode: extra.mode ?? cache.mode, sidecars: extra.sidecars ?? [] };
   if (!cache.on) {
-    if (lint) { options.facts = await factsOf(cache); options.usages = await usagesOf(cache); }
+    if (lint) { options.facts = await factsOf(cache); if (PROPS) options.usages = await usagesOf(cache); }
     const r = await analyzeFile(file, text, options);
     return { machines: r.machines.map(slim), findings: finish(r.findings), entry: null };
   }
@@ -97,7 +100,7 @@ export async function analyzeCached(cache, file, text, lint, extra = {}) {
     const fresh = !hit?.deps || Object.entries(hit.deps).every(([rel, h]) => hashNow(cache, rel) === h);
     if (hit && hit.hash === key && (hit.lint || !lint) && fresh) return { machines: hit.machines, findings: hit.findings, entry: key };
   }
-  if (lint) { options.facts = await factsOf(cache); options.usages = await usagesOf(cache); }
+  if (lint) { options.facts = await factsOf(cache); if (PROPS) options.usages = await usagesOf(cache); }
   const r = await analyzeFile(file, text, options);
   /** @type {{ findings: any[], hash: string, lint: boolean, machines: Slim[], deps?: Record<string, string | null> }} */
   const value = { findings: finish(r.findings), hash: key, lint, machines: r.machines.map(slim) };
