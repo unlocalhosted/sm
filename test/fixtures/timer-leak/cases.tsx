@@ -217,3 +217,16 @@ export function Hover() {
   useEffect(() => clearTimers, []);
   return <span onMouseEnter={scheduleOpen}>{String(open)}</span>;
 }
+
+// look-alike: a timer in a ref that only puts a note away; fired late, it changes nothing
+export function Copied({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const copy = () => {
+    navigator.clipboard.writeText(text);
+    setCopied(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 2000);
+  };
+  return <button onClick={copy}>{copied ? 'copied' : 'copy'}</button>;
+}

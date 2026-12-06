@@ -8,10 +8,10 @@
 //             it while a request is out, and the answer starts the next round (Supabase LiveButton, 8bebf82)
 //   spinner   a timer that shows a waiting state after a delay, started before an await that the same function puts
 //             back after: it is not cleared on every way out, so it can fire after the work is done
-//   unmount   a timer kept in a ref that no effect's cleanup clears (Outline useIdle, 3cc39e6)
+//   unmount   a timer kept in a ref that no effect's cleanup clears, when it turns a state on (Outline useIdle, 3cc39e6)
 import { finding } from '../findings.mjs';
 import { walk, unwrap, isFunction, position, keyName } from '../parse.mjs';
-import { topLevelFunctions } from '../machine.mjs';
+import { topLevelFunctions, reactFields } from '../machine.mjs';
 import { nameOf } from '../pins.mjs';
 
 /** @typedef {import('../parse.mjs').Node} Node */
@@ -125,6 +125,9 @@ export function timerLeak(file, parsed) {
       if (timer) timers.push({ call: n, parents: [...parents], timer, handle: handleOf(n, parents), effect: null });
     });
     if (!hooks || !timers.length) continue;
+    /** @type {Map<string, unknown>} */
+    const starts = new Map();
+    for (const st of reactFields(owner)?.state.values() ?? []) if (st.setter && unwrap(st.init)?.type === 'Literal') starts.set(st.setter, unwrap(st.init).value);
 
     // each effect's cleanup: the function it returns, and what that function names (one call deep)
     for (const e of effects) {
@@ -212,7 +215,7 @@ export function timerLeak(file, parsed) {
         continue;
       }
       // ── unmount: a timer kept in a ref that no cleanup clears
-      if (t.handle?.endsWith('.current') && !t.handle.startsWith('this.') && !cleared(t) && (t.timer === 'setInterval' || setsState(t.call.arguments[0]))) {
+      if (t.handle?.endsWith('.current') && !t.handle.startsWith('this.') && !cleared(t) && (t.timer === 'setInterval' || setsState(t.call.arguments[0], starts))) {
         report(t.call, name, `unmount:${root(t.handle)}`,
           `The \`${t.timer}\` on line ${at(t.call)} is kept in \`${t.handle}\`, and no effect's cleanup clears it: it can fire after the component is gone${t.timer === 'setInterval' ? ', and keeps ticking' : ''}.`,
           `Clear it when the component goes: \`useEffect(() => () => ${clear}(${t.handle}), [])\`.`);
@@ -335,9 +338,18 @@ function leavesWhenGone(fn, call, flags) {
   return hit;
 }
 
-/** True when a timer's callback sets state (`setIdle(true)`): firing late then shows on screen. @param {Node | undefined} cb */
-function setsState(cb) {
+/**
+ * True when a timer's callback turns something on or moves it (`setIdle(true)`, `setHovered(el)`). One that only puts
+ * a state back off or where it started (`setCopied(false)`, `setLabel(null)`, `setState('idle')`) ends a note it
+ * showed; fired late, it changes nothing.
+ * @param {Node | undefined} cb @param {Map<string, unknown>} starts a setter's name → the literal its state starts with
+ */
+function setsState(cb, starts) {
   let hit = false;
-  if (cb) walk(cb, (u) => { if (u.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && /^set[A-Z]/.test(unwrap(u.callee).name)) hit = true; });
+  const off = (/** @type {string} */ setter, /** @type {Node | undefined} */ a) => {
+    const v = unwrap(a);
+    return !v || (v.type === 'Identifier' && v.name === 'undefined') || (v.type === 'Literal' && (!v.value || (starts.has(setter) && starts.get(setter) === v.value)));
+  };
+  if (cb) walk(cb, (u) => { if (u.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && /^set[A-Z]/.test(unwrap(u.callee).name) && !off(unwrap(u.callee).name, u.arguments[0])) hit = true; });
   return hit;
 }
