@@ -82,3 +82,28 @@ export function Secrets2({ ready, loadSecrets }: { ready: boolean; loadSecrets: 
   };
   return <button disabled={loadingSecrets} onClick={load}>Show</button>;
 }
+// stuck-wait: yes (the answer says it failed, and that branch ends with the wait still on)
+export function Downgrade({ patch, notify }: { patch: () => Promise<{ error?: string }>; notify: (m: string) => void }) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submit = async () => {
+    try {
+      setIsSubmitting(true);
+      const res = await patch();
+      if (res.error) { notify(res.error); } else { notify('done'); setIsSubmitting(false); }
+    } catch (e) { setIsSubmitting(false); }
+  };
+  return <button disabled={isSubmitting} onClick={submit}>Downgrade</button>;
+}
+// stuck-wait: no (both branches put it back)
+export function Downgrade2({ patch, notify }: { patch: () => Promise<{ error?: string }>; notify: (m: string) => void }) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submit = async () => {
+    try {
+      setIsSubmitting(true);
+      const res = await patch();
+      if (res.error) { notify(res.error); } else { notify('done'); }
+      setIsSubmitting(false);
+    } catch (e) { setIsSubmitting(false); }
+  };
+  return <button disabled={isSubmitting} onClick={submit}>Downgrade</button>;
+}

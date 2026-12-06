@@ -113,6 +113,15 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
             `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(wait)} and put back only in the \`catch\` on line ${at(all[0].node)}: when the work succeeds, \`${w.field}\` stays ${v}, and the next time this is shown it is still waiting.`,
             `Put it back in a \`finally\`, so success and failure both put it back.`);
         }
+        // one arm of an `if`/`else` after the wait puts it back, and the other ends without it
+        const arm = waited.has(w) ? null : bareArm(fn, wait, all);
+        if (arm) {
+          waited.add(w);
+          const v = show(w.value);
+          report('sm/stuck-wait', w, w.field,
+            `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(wait)} and put back on line ${at(arm.release.node)}, in one branch of the \`if\` on line ${at(arm.test)}: the other branch (line ${at(arm.bare)}) ends without putting it back, and \`${w.field}\` stays ${v} until the component remounts.`,
+            `Put it back in a \`finally\` around the work, so every branch puts it back.`);
+        }
         if (releases.length) {
           // late-answer: another handler moves the value out of its wait while the answer is out
           const answer = bound.has(w.field) ? undefined : releases.find(r => !guardedByRun(r, w.fn));
@@ -199,6 +208,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
     };
     // a private field can be tested by its own class only: its name alone does not make it a wait someone shows
     const hidden = new Set(cls.node.body.body.filter((/** @type {Node} */ m) => m.type === 'PropertyDefinition' && (m.accessibility === 'private' || m.key?.type === 'PrivateIdentifier')).map((/** @type {Node} */ m) => keyName(m.key, m.computed)));
+    promiseCache(file, parsed, out, cls);
     fieldWaits(file, parsed, out, { name: cls.name, root: cls.node, writes, tested, hidden, scope: method, life: 'for the life of the object, and every test of it after that takes the wrong branch',
       back: (f, v) => writes.some(w => w.field === f && w.node.type === 'CallExpression') ? `this.setState({ ${f}: ${v} })` : `this.${f} = ${v}` });
   }
@@ -383,6 +393,91 @@ function staysOrLeaves(fn, w, writes, component) {
     if (GOES.test(name) || (!kept && CLOSES.test(name))) out = true;
   });
   return out;
+}
+
+/**
+ * A release after the wait that sits in one arm of an `if … else`, where the other arm has no release, does not leave
+ * the function or the page, and nothing after the `if` (or a `finally` around it) puts the value back: the answer came,
+ * and one of its two outcomes keeps the wait (`if (res.error) { notify(…) } else { setSubmitting(false) }`).
+ * @param {Node} fn @param {Node} wait @param {Write[]} releases every release of the value in the function after the set
+ * @returns {{ test: Node, bare: Node, release: Write } | null}
+ */
+function bareArm(fn, wait, releases) {
+  const inside = (/** @type {Node | null | undefined} */ node, /** @type {Write} */ r) => !!node && r.node.start >= node.start && r.node.end <= node.end;
+  for (const r of releases) {
+    if (r.node.start < wait.end || r.parents.some(p => p.type === 'CatchClause')) continue;
+    const k = r.parents.indexOf(fn);
+    for (let i = r.parents.length - 1; i > k; i--) {
+      const t = r.parents[i];
+      if (isFunction(t)) break;
+      if (t.type !== 'IfStatement' || !t.alternate || t.start < wait.end) continue;
+      const bare = inside(t.consequent, r) ? t.alternate : inside(t.alternate, r) ? t.consequent : null;
+      if (!bare || bare.type === 'IfStatement') continue;
+      // a release in a `catch` further down is not on this branch's way: the branch does not throw
+      if (releases.some(o => inside(bare, o) || (o.node.start > t.end && !o.parents.some(p => p.type === 'CatchClause' && p.start > t.end)))) continue;
+      // a `finally` around the `if` that releases
+      if (r.parents.slice(k, i).some(p => p.type === 'TryStatement' && p.finalizer && releases.some(o => inside(p.finalizer, o)))) continue;
+      let out = false;
+      walk(bare, (n) => {
+        if (out) return false;
+        if (n.type === 'ReturnStatement' || n.type === 'ThrowStatement') out = true;
+        if (n.type === 'CallExpression' && (GOES.test(calleeName(n) ?? '') || CLOSES.test(calleeName(n) ?? ''))) out = true;
+      });
+      if (!out) return { test: t, bare, release: r };
+    }
+  }
+  return null;
+}
+
+/** A field that says by its name that it holds work in progress. */
+const IN_PROGRESS = /^_?#?(loading|pending|fetching|inflight|inFlight|ongoing|running)[A-Z_]\w*$/;
+/**
+ * A promise kept in a field so that a second caller gets the same one (`if (this.loadingX) return this.loadingX; …
+ * this.loadingX = request()`), and not cleared when it fails: every later call is handed the same failure. Reported
+ * when the field is cleared, but nowhere a failure reaches (no `finally`, no `catch`); or never cleared at all while
+ * its name says it holds work in progress (`loadingRelations`). A promise kept for good under a name like
+ * `initPromise` is a choice, and left alone.
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {any[]} out @param {{ name: string, node: Node }} cls
+ */
+function promiseCache(file, parsed, out, cls) {
+  const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
+  /** @type {{ field: string, node: Node, parents: Node[], value: Node }[]} */
+  const sets = [], clears = [];
+  walk(cls.node, (n, parents) => {
+    if (n.type !== 'AssignmentExpression' || n.operator !== '=') return;
+    const f = thisMember(n.left), v = unwrap(n.right);
+    if (!f || !v) return;
+    if (v.type === 'CallExpression' || v.type === 'NewExpression') sets.push({ field: f, node: n, parents: [...parents], value: v });
+    else if (literal(v)) clears.push({ field: f, node: n, parents: [...parents], value: v });
+  });
+  const done = new Set();
+  for (const s of sets) {
+    if (done.has(s.field)) continue;
+    const fn = [...s.parents].reverse().find(p => isFunction(p));
+    if (!fn) continue;
+    // the guard that makes it a cache: `if (this.x) return this.x` before the assignment
+    let guard = false;
+    walk(fn, (n) => {
+      if (guard) return false;
+      if (n !== fn && isFunction(n)) return false;
+      if (n.type !== 'IfStatement' || n.end > s.node.start) return;
+      const ret = n.consequent.type === 'ReturnStatement' ? n.consequent : n.consequent.type === 'BlockStatement' ? n.consequent.body.find((/** @type {Node} */ x) => x.type === 'ReturnStatement') : null;
+      if (ret?.argument && thisMember(ret.argument) === s.field) guard = true;
+    });
+    if (!guard) continue;
+    const mine = clears.filter(c => c.field === s.field);
+    const onFailure = mine.some(c => c.parents.some((p, i) => p.type === 'CatchClause' || (p.type === 'TryStatement' && c.parents[i + 1] === p.finalizer)
+      || (isFunction(p) && c.parents[i - 1]?.type === 'CallExpression' && ['catch', 'finally'].includes(calleeName(c.parents[i - 1]) ?? '') )
+      || (isFunction(p) && c.parents[i - 1]?.type === 'CallExpression' && calleeName(c.parents[i - 1]) === 'then' && c.parents[i - 1].arguments[1] && unwrap(c.parents[i - 1].arguments[1]) === p)));
+    if (onFailure) continue;
+    if (!mine.length && !IN_PROGRESS.test(s.field)) continue;
+    done.add(s.field);
+    const m = s.parents.find(p => p.type === 'MethodDefinition' || p.type === 'PropertyDefinition');
+    const k = m ? keyName(m.key, m.computed) : null;
+    out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: s.node, machine: null, scope: k ? `${cls.name}.${k}` : cls.name, detail: s.field,
+      message: `\`${cls.name}.${s.field}\` keeps the promise of \`${callText(s.value)}\` and is handed to every caller while it is set; ${mine.length ? `it is cleared on line ${at(mine[0].node)}, which a failure never reaches` : 'nothing clears it'}: if the promise fails, every later call gets the same failure for the life of the object.`,
+      fix: `Clear it in a \`finally\`: \`try { return await this.${s.field} } finally { this.${s.field} = undefined }\`.` }));
+  }
 }
 
 /** Spec 21.2: what the calls of this file do, where it can be read. @type {((wait: Node) => import('./facts.mjs').CallFact) | null} */
