@@ -132,7 +132,7 @@ export async function runPlan(plan, { cwd, only = null, headed = false, traceDir
   const browser = await chromium.launch({ headless: !headed, executablePath: process.env.SM_CHROMIUM || undefined });
   /** @type {{ probe: Probe, index: number, detection: import('./oracle.mjs').Detection, trace: string | null }[]} */
   const confirmed = [];
-  /** @type {Record<string, unknown>[]} */
+  /** @type {Record<string, any>[]} */
   const probes = [];
   const unmatched = new Set();
   let flakySuppressed = 0;
@@ -143,10 +143,15 @@ export async function runPlan(plan, { cwd, only = null, headed = false, traceDir
       const name = probe.name ?? `${probe.kind} ${index + 1}`;
       const base = await runOnce(browser, plan, probe, false);
       for (const u of base.unmatched) unmatched.add(u);
-      if (base.failed) { probes.push({ name, kind: probe.kind, ms: Date.now() - t, findings: 0, note: `the steps did not run with no fault: ${base.failed}` }); continue; }
+      // Steps that did not run prove nothing: the probe is `not-run`, with why, and never reads as a pass (23.3).
+      /** @param {string} reason @param {import('./oracle.mjs').Run} at */
+      const notRun = (reason, at) => { probes.push({ name, kind: probe.kind, status: 'not-run', ms: Date.now() - t, findings: 0, reason, note: reason, unmatched: at.unmatched }); };
+      if (base.failed) { notRun(`the steps did not run with no fault: ${base.failed}`, base); continue; }
       const run = await runOnce(browser, plan, probe, true);
+      for (const u of run.unmatched) unmatched.add(u);
       if (process.env.SM_FAULT_DEBUG) console.error('[sm fault debug]', name, JSON.stringify({ base: { t0: base.t0, end: base.end, records: base.records }, run: { t0: run.t0, mid: run.mid, end: run.end, records: run.records, second: run.second, failed: run.failed } }, null, 1));
-      const first = run.failed ? { detections: [], note: `the steps did not run under the fault: ${run.failed}` } : judge(probe, base, run);
+      if (run.failed) { notRun(`the steps ran with no fault and did not run under the fault: ${run.failed}`, run); continue; }
+      const first = judge(probe, base, run);
       let kept = 0;
       if (first.detections.length) {
         const trace = traceDir ? join(traceDir, `probe-${index + 1}.trace.zip`) : null;
@@ -156,7 +161,7 @@ export async function runPlan(plan, { cwd, only = null, headed = false, traceDir
           if (second.some(s => s.rule === d.rule && s.endpoint === d.endpoint)) { confirmed.push({ probe, index, detection: d, trace }); kept++; } else flakySuppressed++;
         }
       }
-      probes.push({ name, kind: probe.kind, ms: Date.now() - t, findings: kept, note: first.note, requests: run.records.length, secondPress: run.second, settled: run.settled });
+      probes.push({ name, kind: probe.kind, status: 'ran', ms: Date.now() - t, findings: kept, note: first.note, requests: run.records.length, secondPress: run.second, settled: run.settled });
     }
   } finally {
     await browser.close();
@@ -175,5 +180,9 @@ export function readPlan(raw, cwd) {
     if (!Array.isArray(p.trigger) || !p.trigger.length) throw bad(`probes[${i}] has no \`trigger\` steps.`);
   }
   for (const [i, r] of (raw.routes ?? []).entries()) if (typeof r?.match !== 'string') throw bad(`routes[${i}] has no \`match\` ("GET /api/items").`);
+  for (const [i, r] of (raw.routes ?? []).entries()) {
+    if (r.op !== undefined && typeof r.op !== 'string') throw bad(`routes[${i}].op is the name of one GraphQL operation ("CreateOneTask").`);
+    if (r.vars !== undefined && (!r.vars || typeof r.vars !== 'object' || Array.isArray(r.vars))) throw bad(`routes[${i}].vars is an object of the variables a request must carry ({ "id": 7 }).`);
+  }
   return /** @type {Plan} */ ({ ...raw, routes: raw.routes ?? [], dir: raw.dir ? resolve(cwd, raw.dir) : undefined });
 }

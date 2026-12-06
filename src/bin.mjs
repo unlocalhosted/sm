@@ -590,8 +590,13 @@ async function faultCommand(args, flags, cwd) {
   const findings = answer.findings;
   if (format === 'text') {
     const shown = findings.map((/** @type {any} */ f) => ({ ...f, fix: `${f.fix}\n  Replay: ${f.runtime.replay}` }));
-    process.stdout.write(shown.length ? textOf(shown, `sm fault: ${shown.length} finding${shown.length > 1 ? 's' : ''} from ${answer.probes.length} probe${answer.probes.length > 1 ? 's' : ''}:`) : `sm fault: no findings from ${answer.probes.length} probe${answer.probes.length > 1 ? 's' : ''}.\n`);
-  } else if (format === 'github') process.stdout.write(github(findings, { prefix: repoPrefix(cwd), list: `${RUN} fault run --format text` }));
+    const idle = answer.probes.filter((/** @type {any} */ p) => p.status === 'not-run'), ran = answer.probes.length - idle.length;
+    if (idle.length) process.stdout.write(`sm fault: ${idle.length} of ${answer.probes.length} probe${answer.probes.length > 1 ? 's' : ''} did not run, so ${idle.length > 1 ? 'they were' : 'it was'} not checked:\n${idle.map((/** @type {any} */ p) => `  not-run  ${p.name}: ${p.reason}\n`).join('')}\n`);
+    process.stdout.write(shown.length ? textOf(shown, `sm fault: ${shown.length} finding${shown.length > 1 ? 's' : ''} from ${answer.probes.length} probe${answer.probes.length > 1 ? 's' : ''}:`) : `sm fault: no findings from ${ran} probe${ran === 1 ? '' : 's'}${idle.length ? ' that ran' : ''}.\n`);
+  } else if (format === 'github') {
+    for (const p of answer.probes) if (p.status === 'not-run') process.stdout.write(`::error title=sm fault: a probe did not run::${String(`${p.name}: ${p.reason}`).replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}\n`);
+    process.stdout.write(github(findings, { prefix: repoPrefix(cwd), list: `${RUN} fault run --format text` }));
+  }
   else if (format === 'sarif') emit(sarif(findings, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, { prefix: repoPrefix(cwd) }));
   else emit(answer);
   return code;

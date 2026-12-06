@@ -8,9 +8,9 @@ import { extname, join, normalize } from 'node:path';
 import picomatch from 'picomatch';
 
 /**
- * @typedef {{ match: string, query?: Record<string, string>, status?: number, json?: unknown, body?: string, headers?: Record<string, string>, delayMs?: number }} Route
+ * @typedef {{ match: string, op?: string, vars?: Record<string, unknown>, query?: Record<string, string>, status?: number, json?: unknown, body?: string, headers?: Record<string, string>, delayMs?: number }} Route
  * @typedef {{ kind: 'fail-once' | 'slow' | 'reverse-order' | 'double-trigger', endpoint?: string, status?: number, transport?: 'http' | 'abort', delayMs?: number, after?: 'response' }} Fault
- * @typedef {{ seq: number, method: string, url: string, endpoint: string, mutation: boolean, bodyHash: string, idempotencyKey: string | null,
+ * @typedef {{ seq: number, method: string, url: string, endpoint: string, path: string, op: string | null, mutation: boolean, bodyHash: string, idempotencyKey: string | null,
  *   armed: boolean, status: number | 'aborted' | null, held: boolean, faulted: boolean, answer: unknown, tStart: number, tEnd: number | null }} Recorded
  */
 
@@ -18,9 +18,88 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
-/** `GET /orgs/:id/invoices`: the method and the path, with numbers and ids replaced, so two calls for different rows are one endpoint. @param {string} method @param {string} pathname */
-export function endpointKey(method, pathname) {
-  return `${method} ${pathname.split('/').map(s => (/^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(s) ? ':id' : s)).join('/')}`;
+/**
+ * `GET /orgs/:id/invoices`: the method and the path, with numbers and ids replaced, so two calls for different rows are one
+ * endpoint. A GraphQL request adds its operation, `POST /graphql CreateOneTask`, so one path is as many endpoints as it has operations.
+ * @param {string} method @param {string} pathname @param {string | null} [op]
+ */
+export function endpointKey(method, pathname, op = null) {
+  return `${method} ${pathname.split('/').map(s => (/^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(s) ? ':id' : s)).join('/')}${op ? ` ${op}` : ''}`;
+}
+
+/**
+ * The operations a GraphQL document defines, in order: `[{ type: 'query', name: 'Tasks' }]`. Only what stands outside every
+ * brace is read, so a field called `query` or a word in a string is not an operation. A document that opens with `{` is one
+ * unnamed query.
+ * @param {string} doc @returns {{ type: 'query' | 'mutation' | 'subscription', name: string | null }[]}
+ */
+export function graphqlOperations(doc) {
+  /** @type {{ type: 'query' | 'mutation' | 'subscription', name: string | null }[]} */
+  const ops = [];
+  let depth = 0, shorthand = true;   // `shorthand`: the next `{` outside every brace opens an unnamed query
+  for (let i = 0; i < doc.length;) {
+    const c = doc[i];
+    if (c === '#') { while (i < doc.length && doc[i] !== '\n') i++; continue; }
+    if (c === '"') {
+      const block = doc.startsWith('"""', i);
+      i += block ? 3 : 1;
+      while (i < doc.length && !(block ? doc.startsWith('"""', i) : doc[i] === '"')) i += doc[i] === '\\' ? 2 : 1;
+      i += block ? 3 : 1;
+      continue;
+    }
+    if (c === '{') { if (depth === 0 && shorthand) ops.push({ type: 'query', name: null }); depth++; i++; continue; }
+    if (c === '}') { depth--; if (depth === 0) shorthand = true; i++; continue; }
+    const word = depth === 0 ? /^[A-Za-z_]\w*/.exec(doc.slice(i, i + 80))?.[0] : null;
+    if (word) {
+      i += word.length;
+      if (word === 'query' || word === 'mutation' || word === 'subscription') {
+        const name = /^\s*([A-Za-z_]\w*)/.exec(doc.slice(i, i + 200))?.[1] ?? null;
+        ops.push({ type: word, name });
+        shorthand = false;
+      } else if (word === 'fragment') shorthand = false;
+      continue;
+    }
+    i++;
+  }
+  return ops;
+}
+
+/**
+ * What a request body says when it is one GraphQL operation (spec 23.9): its name (`operationName`, else the first named
+ * operation in `query`), its kind, and its variables. `batch` when the body is an array of them; null for any other body.
+ * A body with a name and no query text (a persisted query) has no kind: `type` is null.
+ * @param {string | null | undefined} body
+ * @returns {{ op: string | null, type: 'query' | 'mutation' | 'subscription' | null, vars: Record<string, unknown>, batch: boolean } | null}
+ */
+export function graphqlOf(body) {
+  if (!body || !/^\s*[[{]/.test(body)) return null;
+  let parsed;
+  try { parsed = JSON.parse(body); } catch { return null; }
+  /** @param {any} b */
+  const one = b => {
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+    const hasQuery = typeof b.query === 'string', named = typeof b.operationName === 'string' && b.operationName !== '';
+    if (!hasQuery && !(named && ('variables' in b || 'extensions' in b))) return null;
+    const ops = hasQuery ? graphqlOperations(b.query) : [];
+    if (hasQuery && !ops.length) return null;   // `{ "query": "shoes" }` is a search, not a document
+    const op = named ? b.operationName : ops.find(o => o.name)?.name ?? null;
+    const type = (ops.find(o => o.name === op) ?? ops[0])?.type ?? null;
+    return { op, type, vars: b.variables && typeof b.variables === 'object' ? b.variables : {}, batch: false };
+  };
+  if (Array.isArray(parsed)) {
+    const all = parsed.map(one);
+    if (!all.length || all.some(g => !g)) return null;
+    return { op: null, type: all.some(g => g?.type === 'mutation') ? 'mutation' : all.every(g => g?.type) ? 'query' : null, vars: {}, batch: true };
+  }
+  return one(parsed);
+}
+
+/** True when every variable a route gives is in the request, deep-equal. @param {unknown} want @param {unknown} got @returns {boolean} */
+function deepEqual(want, got) {
+  if (want === got) return true;
+  if (!want || !got || typeof want !== 'object' || typeof got !== 'object' || Array.isArray(want) !== Array.isArray(got)) return false;
+  const a = Object.keys(want), b = Object.keys(got);
+  return a.length === b.length && a.every(k => deepEqual(/** @type {any} */ (want)[k], /** @type {any} */ (got)[k]));
 }
 
 /** A hash of a request body that two presses of one button share: keys sorted, random ids and clock times replaced. @param {string | null} body */
@@ -41,8 +120,14 @@ export function createController({ origin, dir = null, routes }) {
   const compiled = routes.map(r => {
     const [method, ...rest] = r.match.trim().split(/\s+/);
     const glob = rest.length ? rest.join(' ') : method;
-    return { route: r, method: rest.length ? method.toUpperCase() : null, is: picomatch(glob, { dot: true }) };
+    // a `match` may carry the operation after the path, as an endpoint key does: `POST /graphql CreateOneTask`
+    const [path, opInMatch] = glob.split(' ');
+    const op = r.op ?? opInMatch ?? null;
+    return { route: r, method: rest.length ? method.toUpperCase() : null, is: picomatch(path, { dot: true }), op,
+      group: JSON.stringify([rest.length ? method.toUpperCase() : null, path, op, r.query ?? null]) };
   });
+  /** How many requests each group of routes with one match and op (and no `vars`) has answered. @type {Map<string, number>} */
+  const answered = new Map();
   /** @type {Recorded[]} */
   const records = [];
   /** @type {string[]} */
@@ -58,12 +143,30 @@ export function createController({ origin, dir = null, routes }) {
   /** @type {(() => void)[]} */
   let heldWaiters = [];
 
-  /** @param {URL} url @param {string} method */
-  const routeFor = (url, method) => compiled.find(c => (!c.method || c.method === method) && c.is(url.pathname)
-    && Object.entries(c.route.query ?? {}).every(([k, v]) => url.searchParams.get(k) === v))?.route;
+  /**
+   * The route that answers a request (spec 23.9). Among the routes its method, path, query and operation fit: the first
+   * whose `vars` are all in the request; else the first with no `vars`, and when several of those share its match and op
+   * they answer in order, one per request, the last one again after that. `peek` (a preflight) takes no turn.
+   * @param {URL} url @param {string} method @param {ReturnType<typeof graphqlOf>} gql @param {boolean} [peek]
+   */
+  const routeFor = (url, method, gql, peek = false) => {
+    const fits = compiled.filter(c => (!c.method || c.method === method) && c.is(url.pathname)
+      && Object.entries(c.route.query ?? {}).every(([k, v]) => url.searchParams.get(k) === v));
+    if (peek) return fits[0]?.route;
+    // a route with an `op` or `vars` answers one operation: never a batch, never a body that is not GraphQL
+    const ok = fits.filter(c => (c.op === null || (!gql?.batch && gql?.op === c.op)) && (!c.route.vars || (gql && !gql.batch)));
+    const byVars = ok.find(c => c.route.vars && Object.entries(c.route.vars).every(([k, v]) => deepEqual(v, gql?.vars[k])));
+    if (byVars) return byVars.route;
+    const first = ok.find(c => !c.route.vars);
+    if (!first) return undefined;
+    const turns = ok.filter(c => !c.route.vars && c.group === first.group);
+    const n = answered.get(first.group) ?? 0;
+    answered.set(first.group, n + 1);
+    return turns[Math.min(n, turns.length - 1)].route;
+  };
 
-  /** @param {Recorded} record */
-  const targets = record => !fault?.endpoint || fault.endpoint === record.endpoint;
+  /** A probe's `endpoint` names one operation (`POST /graphql CreateOneTask`) or every request to the path (`POST /graphql`). @param {Recorded} record */
+  const targets = record => !fault?.endpoint || fault.endpoint === record.endpoint || fault.endpoint === record.path;
 
   /** @param {import('playwright').Route} route */
   async function handle(route) {
@@ -74,20 +177,23 @@ export function createController({ origin, dir = null, routes }) {
     // An API on another origin is answered with the headers a browser asks for, credentials included, so the app's own fetch wrapper runs as written.
     const cors = { 'access-control-allow-origin': headers.origin ?? '*', 'access-control-allow-credentials': 'true',
       'access-control-allow-headers': headers['access-control-request-headers'] ?? '*', 'access-control-allow-methods': headers['access-control-request-method'] ?? '*' };
-    const found = routeFor(url, method === 'OPTIONS' ? headers['access-control-request-method'] ?? 'GET' : method);
+    const gql = method === 'OPTIONS' || method === 'GET' ? null : graphqlOf(request.postData());
+    const found = method === 'OPTIONS' ? routeFor(url, headers['access-control-request-method'] ?? 'GET', null, true) : routeFor(url, method, gql);
     if (!found) {
       if (url.origin === origin && dir) {
         const file = join(dir, normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''));
         const path = existsSync(file) && statSync(file).isDirectory() ? join(file, 'index.html') : file;
         if (existsSync(path)) return route.fulfill({ status: 200, contentType: TYPES[/** @type {keyof typeof TYPES} */ (extname(path))] ?? 'application/octet-stream', body: readFileSync(path) });
       } else if (url.origin === origin) return route.continue();
-      if (!url.pathname.endsWith('/favicon.ico')) unmatched.push(`${method} ${url.origin === origin ? '' : url.origin}${url.pathname}`);
+      if (!url.pathname.endsWith('/favicon.ico')) unmatched.push(`${method} ${url.origin === origin ? '' : url.origin}${url.pathname}${gql?.op ? ` ${gql.op}` : gql?.batch ? ' (a GraphQL batch)' : ''}`);
       return route.abort('failed');
     }
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     /** @type {Recorded} */
     const record = {
-      seq: records.length + 1, method, url: url.pathname + url.search, endpoint: endpointKey(method, url.pathname), mutation: MUTATING.has(method),
+      seq: records.length + 1, method, url: url.pathname + url.search, endpoint: endpointKey(method, url.pathname, gql?.op), path: endpointKey(method, url.pathname), op: gql?.op ?? null,
+      // a GraphQL request changes something only when its operation is a mutation; with no query text to read, the method decides
+      mutation: gql?.type ? gql.type === 'mutation' : MUTATING.has(method),
       bodyHash: bodyHash(request.postData()), idempotencyKey: headers['idempotency-key'] ?? headers['x-idempotency-key'] ?? null,
       armed, status: null, held: false, faulted: false, answer: found.json ?? found.body ?? null, tStart: Date.now(), tEnd: null,
     };

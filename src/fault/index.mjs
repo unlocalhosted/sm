@@ -42,9 +42,11 @@ export async function fault(args, flags, cwd) {
     if (!result.confirmed.length) rmSync(out, { recursive: true, force: true });
   }
   const errors = findings.filter(f => f.level === 'error').length;
+  // A probe that did not run was not checked. That is exit 2, whatever the others found: a run with one is not a pass.
+  const notRun = result.probes.filter(p => p.status === 'not-run').length;
   return {
-    code: errors ? 1 : 0,
-    answer: { command: `fault ${sub}`, findings, flakySuppressed: result.flakySuppressed, ms: result.ms, probes: result.probes, unmatched: result.unmatched, schema: 1 },
+    code: notRun ? 2 : errors ? 1 : 0,
+    answer: { command: `fault ${sub}`, findings, flakySuppressed: result.flakySuppressed, ms: result.ms, notRun, probes: result.probes, unmatched: result.unmatched, schema: 1 },
   };
 }
 
@@ -62,6 +64,8 @@ function scrub(target, flags, cwd) {
   const before = leaksIn(raw);
   const { plan, receipt } = scrubPlan(raw);
   const leaks = flags.check ? before : leaksIn(plan);
+  // what the scrub takes out or replaces: 0 on a plan that was scrubbed before, so a second pass and `--check` agree it is safe
+  const changes = receipt.headersDropped + receipt.fieldsRedacted + receipt.queryDropped + Object.values(receipt.valuesRedacted).reduce((a, b) => a + b, 0);
   if (!flags.check) writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
-  return { code: leaks.length ? 1 : 0, answer: { command: 'fault scrub', findings: [], leaks, plan: relative(cwd, planPath).split('\\').join('/'), receipt, said: receiptText(receipt), written: !flags.check, schema: 1 } };
+  return { code: leaks.length || (flags.check && changes) ? 1 : 0, answer: { command: 'fault scrub', changes, findings: [], leaks, plan: relative(cwd, planPath).split('\\').join('/'), receipt, said: receiptText(receipt), written: !flags.check, schema: 1 } };
 }
