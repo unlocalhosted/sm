@@ -10,6 +10,7 @@ import { resolveImport } from './resolve.mjs';
 import { scan, withPath } from './summary.mjs';
 import { clientFact } from './clients.mjs';
 import { walk, unwrap, isFunction } from './parse.mjs';
+import { MOBX, observableFields } from './rules/not-observed.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./summary.mjs').Ref} Ref */
@@ -26,6 +27,8 @@ import { walk, unwrap, isFunction } from './parse.mjs';
 const HOPS = 3;
 /** Larger files (a generated client, a bundle) are not read for a summary. */
 const TOO_BIG = 1 << 20;
+/** How many files one question about a store may read (spec 21.6.2). */
+const REACH = 200;
 /** @type {CallFact} */
 const UNKNOWN = { leaves: null, fails: null, changes: null, why: [] };
 
@@ -301,6 +304,49 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
             });
           });
           return yes;
+        });
+      } catch (error) { if (process.env.SM_DEBUG) throw error; return null; } finally { recorders.pop(); }
+    };
+
+    /**
+     * The observable field names of the MobX classes an import of this file leads to (spec 21.6.2): `own` in the
+     * imported file itself, `near` also one import further (a hook's file names its store's file), `far` up to three
+     * imports on (a root store's parts and their models). `null` when the file cannot be found or leads to none.
+     * @param {string} source the import's specifier @returns {{ own: string[], near: string[], far: string[] } | null}
+     */
+    at.observed = (source) => {
+      recorders.push(deps);
+      try {
+        const rel = resolveImport(io, memo, file, source);
+        if (typeof rel !== 'string') return null;
+        return memo.get(`mobx\0${rel}`, () => {
+          /** @type {Set<string>[]} */
+          const at = [new Set(), new Set(), new Set(), new Set()];
+          const seen = new Set([rel]);
+          let level = [rel];
+          for (let depth = 0; depth <= HOPS && level.length && seen.size <= REACH; depth++) {
+            /** @type {string[]} */
+            const next = [];
+            for (const f of level) {
+              const text = io.read(f);
+              if (text == null || text.length > TOO_BIG) continue;
+              if (MOBX.test(text)) {
+                const fields = memo.get(`mobxf\0${f}`, () => {
+                  const result = parseSync(f, text);
+                  return result.errors.length ? [] : observableFields(/** @type {Node} */ (result.program));
+                });
+                for (const k of fields) at[depth].add(k);
+              }
+              if (depth === HOPS) continue;
+              for (const m of text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g)) {
+                const to = resolveImport(io, memo, f, m[1]);
+                if (typeof to === 'string' && !seen.has(to) && !to.includes('node_modules/') && seen.size <= REACH) { seen.add(to); next.push(to); }
+              }
+            }
+            level = next;
+          }
+          const own = [...at[0]], near = [...new Set([...own, ...at[1]])], far = [...new Set([...near, ...at[2], ...at[3]])];
+          return far.length ? { own: own.sort(), near: near.sort(), far: far.sort() } : null;
         });
       } catch (error) { if (process.env.SM_DEBUG) throw error; return null; } finally { recorders.pop(); }
     };

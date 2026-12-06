@@ -5,8 +5,9 @@ import { notReady } from './not-ready.mjs';
 import { timerLeak } from './timer-leak.mjs';
 import { noRollback } from './no-rollback.mjs';
 import { noFailureAction } from './no-failure-action.mjs';
+import { notObserved } from './not-observed.mjs';
 
-const RULES = [copiedOnce, staleAfterAwait, notReady, timerLeak, noRollback, noFailureAction];
+const RULES = [copiedOnce, staleAfterAwait, notReady, timerLeak, noRollback, noFailureAction, notObserved];
 
 /**
  * @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts

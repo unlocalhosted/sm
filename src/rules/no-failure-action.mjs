@@ -100,6 +100,9 @@ export function noFailureAction(file, parsed, _machines, facts) {
     // a `try` around the wait whose `catch` or `finally` dispatches, or a `.catch(…)` on what is awaited that does
     const guarded = wait.parents.some((p, i) => p.type === 'TryStatement' && wait.parents[i + 1] === p.block && (dispatches(p.handler) || dispatches(p.finalizer)));
     if (guarded) return;
+    // a `catch` that lets the function go on, and a dispatch past the `try`: the end is told on both ways
+    const tried = wait.parents.find((p, i) => p.type === 'TryStatement' && wait.parents[i + 1] === p.block && p.handler);
+    if (tried && sent.some(s => s.node.start > tried.end)) return;
     let caught = false;
     walk(wait.node, (u) => { if (u.type === 'CallExpression' && ['catch', 'finally'].includes(keyName(unwrap(u.callee)?.property) ?? '') ) caught = true; });
     if (caught) return;

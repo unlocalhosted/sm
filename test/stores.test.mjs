@@ -37,3 +37,20 @@ test('no-failure-action: a thunk dispatches a request action before an await and
     assert.match(again.message, /the `catch` dispatches nothing/);
   } finally { remove(root); }
 });
+
+test('not-observed: a component reads a MobX store\'s observable field in render with no observer; an observer, a read in a click handler, an action handed on and a hook with no store are clean', () => {
+  const dir = (/** @type {string} */ name) => fixture('stores', 'mobx', name);
+  const root = repo(Object.fromEntries(['store.ts', 'useStores.ts', 'useTodos.ts', 'theme.ts', 'views.tsx'].map(n => [`app/${n}`, dir(n)])), { config });
+  try {
+    const r = sm(root, ['check', 'app/views.tsx']);
+    assert.deepEqual(keys(r.json, 'sm/not-observed', 'app/views.tsx'), [
+      'Sidebar|useStores:sidebarOpen',
+      'TodoCount|useTodos:count',
+      'TodoList|useStores:todos',
+      'SettingsBadge|settings:sidebarOpen',
+    ]);
+    const first = r.json.findings.find((/** @type {any} */ f) => f.rule === 'sm/not-observed');
+    assert.match(first.message, /is not wrapped in `observer\(…\)`/);
+    assert.match(first.fix, /observer\(function Sidebar/);
+  } finally { remove(root); }
+});

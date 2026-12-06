@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 /** A bug class whose rule has another name. */
 export const RULE_OF = { 'missing-reset': 'copied-once', 'order-race': 'not-ready', 'optimistic-no-rollback': 'no-rollback' };
-export const RULES = ['stuck-wait', 'effect-race', 'double-submit', 'late-answer', 'stale-answer', 'timer-overlap', 'stale-read', 'stale-closure', 'copied-once', 'not-ready', 'timer-leak', 'no-rollback', 'no-failure-action'];
+export const RULES = ['stuck-wait', 'effect-race', 'double-submit', 'late-answer', 'stale-answer', 'timer-overlap', 'stale-read', 'stale-closure', 'copied-once', 'not-ready', 'timer-leak', 'no-rollback', 'no-failure-action', 'not-observed'];
 const BIN = fileURLToPath(new URL('../../src/bin.mjs', import.meta.url));
 const CONFIG = { schema: 1, mode: 'both', include: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs'], exclude: ['**/*.d.ts'] };
 
