@@ -62,3 +62,18 @@ test('sm init does not hide a bug: a generated table binds the flag, and the stu
     assert.equal(base.keys.filter((/** @type {string} */ k) => k.startsWith('sm/stuck-wait')).length, 2, 'the baseline records them as known, not as gone');
   } finally { remove(root); }
 });
+
+test('a component behind a wrapper is read like any other: observer, connect(…)(…), with*(…), and a default export with no name', () => {
+  const root = repo({ 'wrapped.tsx': fixture('bugs', 'wrapped.tsx'), 'default-fn.tsx': fixture('bugs', 'default-fn.tsx'), 'default-wrapped.tsx': fixture('bugs', 'default-wrapped.tsx') }, { config });
+  try {
+    const r = sm(root, ['check']);
+    assert.deepEqual(r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stuck-wait').map((/** @type {any} */ f) => f.key).sort(), [
+      'sm/stuck-wait|default-fn.tsx|default.onClick|saving|1',
+      'sm/stuck-wait|default-wrapped.tsx|default.onClick|saving|1',
+      'sm/stuck-wait|wrapped.tsx|A.onClick|saving|1',
+      'sm/stuck-wait|wrapped.tsx|B.onClick|saving|1',
+      'sm/stuck-wait|wrapped.tsx|C.onClick|saving|1',
+      'sm/stuck-wait|wrapped.tsx|D.onClick|saving|1',
+    ]);
+  } finally { remove(root); }
+});

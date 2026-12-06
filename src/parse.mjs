@@ -124,6 +124,8 @@ export function topLevelClass(stmt) {
   if (s.type === 'ExportNamedDeclaration' || s.type === 'ExportDefaultDeclaration') s = s.declaration;
   if (!s) return null;
   if (s.type === 'ClassDeclaration' && s.id) return { name: s.id.name, node: s };
+  // `export default class extends Component {}` goes by `default`
+  if (s.type === 'ClassDeclaration' && stmt.type === 'ExportDefaultDeclaration') return { name: 'default', node: s };
   if (s.type === 'VariableDeclaration') {
     for (const d of s.declarations) {
       const init = unwrap(d.init);

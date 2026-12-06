@@ -708,20 +708,31 @@ function namedFunctions(root, skip) {
   return methods;
 }
 
-/** A function, or a function wrapped in `memo(…)`/`forwardRef(…)` (spec 18.1). @param {Node | null | undefined} node @returns {Node | null} */
+/**
+ * A function, or a function wrapped in a component wrapper (spec 18.1): `memo(…)`, `forwardRef(…)`, MobX's
+ * `observer(…)`, a `withRouter(…)`-style `with*(…)`, or a curried one, `connect(…)(…)`.
+ * @param {Node | null | undefined} node @returns {Node | null}
+ */
 function functionIn(node) {
   const n = unwrap(node);
   if (!n) return null;
   if (isFunction(n)) return n;
-  if (n.type === 'CallExpression') {
-    const c = unwrap(n.callee);
+  if (n.type === 'CallExpression' && n.arguments.length) {
+    let c = unwrap(n.callee);
+    // `connect(mapState)(View)`, `withStyles(styles)(View)`: the wrapper is made by a call
+    if (c?.type === 'CallExpression') c = unwrap(c.callee);
     const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
-    if ((name === 'memo' || name === 'forwardRef') && n.arguments.length) return functionIn(n.arguments[0]);
+    if (name && WRAPPER.test(name)) return functionIn(n.arguments[0]);
   }
   return null;
 }
+const WRAPPER = /^(memo|forwardRef|observer|connect|inject|with[A-Z]\w*)$/;
 
-/** Every top-level function statement, by name, in source order (spec 14.2, 18.1). @param {Node} program @returns {[string, Node][]} */
+/**
+ * Every top-level function statement, by name, in source order (spec 14.2, 18.1). A default export with no name
+ * (`export default function () {}`, `export default observer(() => …)`) goes by `default`.
+ * @param {Node} program @returns {[string, Node][]}
+ */
 export function topLevelFunctions(program) {
   /** @type {[string, Node][]} */
   const out = [];
@@ -729,6 +740,10 @@ export function topLevelFunctions(program) {
     const s = stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration' ? stmt.declaration : stmt;
     if (!s) continue;
     if (s.type === 'FunctionDeclaration' && s.id?.name) out.push([s.id.name, s]);
+    else if (stmt.type === 'ExportDefaultDeclaration') {
+      const fn = functionIn(s);
+      if (fn) out.push([fn.id?.name ?? 'default', fn]);
+    }
     if (s.type === 'VariableDeclaration') {
       for (const d of s.declarations) {
         const fn = functionIn(d.init);
