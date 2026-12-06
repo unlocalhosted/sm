@@ -135,20 +135,31 @@ export function createController({ origin, dir = null, routes }) {
   /** @type {Fault | null} */
   let fault = null;
   let armed = false;
-  let open = 0;            // requests being answered that no fault holds
+  /** Requests being answered that no fault holds, with when each began. @type {Set<{ t: number }>} */
+  const open = new Set();
+  let armedAt = Infinity;
+  /** The endpoints the page asked for before the trigger: its own loading and polling (23.4). @type {Set<string>} */
+  const before = new Set();
+  /** A request out for this long is a stream or a long poll: it is not waited for. */
+  const STREAM_MS = 5000;
+  /** True for a request that began at `t` and is still worth waiting for: not a stream, and not one that was already out when the trigger began. @param {number} t */
+  const waitedFor = t => (armed ? t >= armedAt : true) && Date.now() - t < STREAM_MS;
   let lastActivity = Date.now();
   let slowed = false;
   /** How many times `fail-once` has failed each endpoint: it fails `times` in a row (1), then the endpoint answers. @type {Map<string, number>} */
   const failed = new Map();
-  // Every request the page starts, answered here or passed to its own server (23.4). A stream that never ends is not waited for.
-  /** @type {Set<import('playwright').Request>} */
-  const flying = new Set();
+  // Every request sm answers or passes to the page's own server, with when it began (23.4). A request sm refuses (no
+  // route has it) is not here: an app sends those again for ever, and nothing will come of them.
+  /** @type {Map<import('playwright').Request, number>} */
+  const flying = new Map();
   let started = 0;
   let lastRequest = Date.now();
   /** @type {{ record: Recorded, release: () => void }[]} */
   let held = [];
   /** @type {(() => void)[]} */
   let heldWaiters = [];
+  /** The delays still running. @type {Set<() => void>} */
+  const waits = new Set();
 
   /**
    * The route that answers a request (spec 23.9). Among the routes its method, path, query and operation fit: the first
@@ -190,11 +201,23 @@ export function createController({ origin, dir = null, routes }) {
       if (url.origin === origin && dir) {
         const file = join(dir, normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''));
         const path = existsSync(file) && statSync(file).isDirectory() ? join(file, 'index.html') : file;
+        if (existsSync(path)) { flying.set(request, Date.now()); started++; lastRequest = Date.now(); }
         if (existsSync(path)) return route.fulfill({ status: 200, contentType: TYPES[/** @type {keyof typeof TYPES} */ (extname(path))] ?? 'application/octet-stream', body: readFileSync(path) });
-      } else if (url.origin === origin) return route.continue();
+      } else if (url.origin === origin) {
+        const key = endpointKey(method, url.pathname, gql?.op);
+        if (!armed) before.add(key);
+        if (!before.has(key)) { flying.set(request, Date.now()); started++; lastRequest = Date.now(); }
+        return route.continue();
+      }
       if (!url.pathname.endsWith('/favicon.ico')) unmatched.push(`${method} ${url.origin === origin ? '' : url.origin}${url.pathname}${gql?.op ? ` ${gql.op}` : gql?.batch ? ' (a GraphQL batch)' : ''}`);
       return route.abort('failed');
     }
+    // After the trigger a request restarts the wait only when it is new: to an endpoint the page had not asked for before
+    // (its loading and polling had), or to the one the fault is for.
+    const key = endpointKey(method, url.pathname, gql?.op);
+    if (!armed) before.add(key);
+    const own = !before.has(key) || failed.has(key) || (!!fault?.endpoint && (fault.endpoint === key || fault.endpoint === endpointKey(method, url.pathname)));
+    if (method !== 'OPTIONS' && own) { flying.set(request, Date.now()); started++; lastRequest = Date.now(); }
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     /** @type {Recorded} */
     const record = {
@@ -215,8 +238,8 @@ export function createController({ origin, dir = null, routes }) {
         body: found.json !== undefined ? JSON.stringify(found.json) : found.body ?? '',
       }).catch(() => {});
     };
-    /** @param {number} ms */
-    const sleep = ms => new Promise(done => setTimeout(done, ms));
+    /** Ends early when the run is over (`dispose`), so a route that answers in a minute does not keep the command alive. @param {number} ms */
+    const sleep = ms => new Promise(done => { const wake = () => { clearTimeout(timer); waits.delete(wake); done(undefined); }; const timer = setTimeout(wake, ms); waits.add(wake); });
     /** Keeps the answer back until `release()`. */
     const hold = async () => {
       record.held = true;
@@ -230,6 +253,7 @@ export function createController({ origin, dir = null, routes }) {
     if (hit && fault?.kind === 'fail-once' && (failed.get(record.endpoint) ?? 0) < (fault.times ?? 1)) {
       failed.set(record.endpoint, (failed.get(record.endpoint) ?? 0) + 1);
       record.faulted = true;
+      if (!own) { flying.set(request, Date.now()); started++; lastRequest = Date.now(); }
       record.tEnd = lastActivity = Date.now();
       if (fault.transport === 'abort') { record.status = 'aborted'; return route.abort('failed').catch(() => {}); }
       record.status = fault.status ?? 500;
@@ -240,34 +264,36 @@ export function createController({ origin, dir = null, routes }) {
       record.faulted = true;
       if (fault.after !== 'response') { await hold(); return answer(); }   // `after: response`: the first answer goes straight back, the second press comes after it
     }
-    open++;
+    const mine = { t: record.tStart };
+    open.add(mine);
     try {
       if (hit && fault?.kind === 'slow' && !slowed) { slowed = record.faulted = true; await sleep(fault.delayMs ?? 1200); }
       if (found.delayMs) await sleep(found.delayMs);
       await answer();
-    } finally { open--; }
+    } finally { open.delete(mine); }
   }
 
   return {
     records, unmatched,
     /** @param {import('playwright').BrowserContext} context */
     attach: context => {
-      context.on('request', r => { if (['eventsource', 'websocket'].includes(r.resourceType())) return; flying.add(r); started++; lastRequest = Date.now(); });
       const done = (/** @type {import('playwright').Request} */ r) => { if (flying.delete(r)) lastRequest = Date.now(); };
       context.on('requestfinished', done);
       context.on('requestfailed', done);
       return context.route('**/*', handle);
     },
-    /** How many requests the page has started. */
+    /** How many requests the page has started that are waited for. */
     started: () => started,
-    /** True when no request is in flight and none has started or ended for `quietMs`. @param {number} quietMs */
-    netQuiet: quietMs => flying.size === 0 && Date.now() - lastRequest >= quietMs,
+    /** True when no request that is waited for is in flight and none has started or ended for `quietMs`. @param {number} quietMs */
+    netQuiet: quietMs => ![...flying.values()].some(waitedFor) && Date.now() - lastRequest >= quietMs,
     /** From here on requests count as the trigger's, and `f` (when given) is applied to them. @param {Fault | null} f */
-    arm(f) { armed = true; fault = f; },
+    arm(f) { armed = true; armedAt = Date.now(); fault = f; },
+    /** Ends every delay that is still running: the run is over. */
+    dispose() { for (const wake of [...waits]) wake(); },
     /** Lets every held answer go, oldest first. */
     release() { for (const h of held.splice(0)) h.release(); },
     /** True when no answer is on its way (held ones aside) and none has been for `quietMs`. @param {number} quietMs */
-    quiet: quietMs => open === 0 && Date.now() - lastActivity >= quietMs,
+    quiet: quietMs => ![...open].some(o => waitedFor(o.t)) && Date.now() - lastActivity >= quietMs,
     heldCount: () => held.length,
     /** Resolves true once a fault holds a request, false after `ms`. @param {number} ms */
     waitHeld: ms => (held.length ? Promise.resolve(true) : new Promise(done => {

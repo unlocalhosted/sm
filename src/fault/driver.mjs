@@ -13,7 +13,7 @@ import { judge } from './oracle.mjs';
  * @typedef {{ click?: string, fill?: string, type?: string, press?: string, wait?: number, value?: string, timeout?: number }} Step
  * @typedef {{ name?: string, kind: 'fail-once' | 'slow' | 'reverse-order' | 'double-trigger', prep?: Step[], trigger: Step[], endpoint?: string, status?: number,
  *   transport?: 'http' | 'abort', delayMs?: number, after?: 'response', gapMs?: number, times?: number, url?: string, ready?: string, label?: string, file?: string, line?: number }} Probe
- * @typedef {{ url?: string, dir?: string, ready?: string, file?: string, line?: number, busyHoldMs?: number, stepTimeoutMs?: number, quietMs?: number, judgeMaxMs?: number, routes: import('./controller.mjs').Route[], probes: Probe[] }} Plan
+ * @typedef {{ url?: string, dir?: string, ready?: string, file?: string, line?: number, busyHoldMs?: number, stepTimeoutMs?: number, loadTimeoutMs?: number, quietMs?: number, judgeMaxMs?: number, routes: import('./controller.mjs').Route[], probes: Probe[] }} Plan
  */
 
 export const KINDS = ['fail-once', 'slow', 'reverse-order', 'double-trigger'];
@@ -96,13 +96,16 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
   const empty = { text: '', busy: [], alerts: [], errors: [], rejections: [] };
   let t0 = empty, mid = null, second = null;
   try {
-    await page.goto(url, { waitUntil: 'load' });
+    await page.goto(url, { waitUntil: 'load', timeout: plan.loadTimeoutMs ?? 30000 });
     // The page is drawn when `ready` shows; with no `ready`, when it has asked for nothing for a second (23.4).
     if (ready) await page.locator(ready).first().waitFor({ timeout: 30000 });
     else await networkQuiet(ctl, 1000, Date.now() + 30000);
     await settle(page, ctl);
     for (const s of probe.prep ?? []) { await step(s); await settle(page, ctl); }
     t0 = await snap();
+    // An error the page threw while it drew means it is not the page the probe was written for (a `ResizeObserver` notice is not one).
+    const broke = t0.errors.find((/** @type {string} */ e) => !/ResizeObserver loop/.test(e));
+    if (broke) throw new Error(`the page threw an error before the first step, so it was not drawn as the probe expects: ${JSON.stringify(broke.slice(0, 160))}`);
     ctl.arm(faulted ? probe : null);
     if (probe.kind === 'double-trigger') {
       for (const s of probe.trigger) await step(s);
@@ -136,7 +139,9 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
       // time starts the wait again. `judgeMaxMs` ends it either way (23.4).
       const quietMs = plan.quietMs ?? 1500, hold = plan.busyHoldMs ?? 6000, deadline = Date.now() + (plan.judgeMaxMs ?? 15000);
       const busyNow = () => end.busy.some(b => !t0.busy.some((/** @type {any} */ x) => x.at === b.at));
-      const look = async () => { const quiet = await networkQuiet(ctl, quietMs, deadline); settled = (await settle(page, ctl)) && quiet && ctl.netQuiet(0); end = await snap(); };
+      // The page may keep moving (a toast that counts down for 6 s): it is given 1.5 s to draw, and the verdict rests on
+      // the network and on the control, not on a still document.
+      const look = async () => { const quiet = await networkQuiet(ctl, quietMs, deadline); await settle(page, ctl, 250, 1500); settled = quiet && ctl.netQuiet(0); end = await snap(); };
       await look();
       let seen = ctl.started(), until = Date.now() + hold;
       while (busyNow() && Date.now() < Math.min(until, deadline)) {
@@ -151,6 +156,7 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
     return { t0, mid, end: empty, second: null, settled: false, records: ctl.records.filter(r => r.armed), unmatched: ctl.unmatched, failed: String(/** @type {Error} */ (error).message).split('\n')[0] };
   } finally {
     ctl.release();
+    ctl.dispose();
     if (traceTo) await context.tracing.stop({ path: traceTo }).catch(() => {});
     await context.close();
   }
@@ -185,6 +191,13 @@ export async function runPlan(plan, { cwd, only = null, headed = false, traceDir
       for (const u of run.unmatched) unmatched.add(u);
       if (process.env.SM_FAULT_DEBUG) console.error('[sm fault debug]', name, JSON.stringify({ base: { t0: base.t0, end: base.end, records: base.records }, run: { t0: run.t0, mid: run.mid, end: run.end, records: run.records, second: run.second, failed: run.failed } }, null, 1));
       if (run.failed) { notRun(`the steps ran with no fault and did not run under the fault: ${run.failed}`, run); continue; }
+      // A fault that met no request tested nothing: the page did not send what the probe is for (an answer missing from
+      // the plan, a page that drew an error instead). Not a pass. A second press that sent only a query did run: it has nothing to repeat.
+      const aimed = run.records.some(r => !probe.endpoint || probe.endpoint === r.endpoint || probe.endpoint === r.path);
+      if (!run.records.some(r => r.faulted) && !(probe.kind === 'double-trigger' && aimed)) {
+        notRun(`no request met the fault: the steps sent ${probe.endpoint ? `no \`${probe.endpoint}\`` : 'no request'}${run.records.length ? ` (they sent ${[...new Set(run.records.map(r => r.endpoint))].slice(0, 4).map(e => `\`${e}\``).join(', ')})` : ''}. The page may not be drawn as it was when the probe was recorded${run.unmatched.length ? `: ${run.unmatched.length} request${run.unmatched.length > 1 ? 's' : ''} had no route` : ''}.`, run);
+        continue;
+      }
       const first = judge(probe, base, run);
       let kept = 0;
       if (first.detections.length) {
@@ -212,7 +225,7 @@ export function readPlan(raw, cwd) {
   if (!raw.url && !raw.dir && !raw.probes.every((/** @type {any} */ p) => full(p?.url))) throw bad('The fault plan needs `dir` (a folder of built files) or `url` (a local server that is running).');
   if (raw.url !== undefined && !full(raw.url)) throw bad('The plan\'s `url` is a full URL ("http://localhost:5173/tasks").');
   const ms = (/** @type {string} */ name, /** @type {unknown} */ v) => { if (v !== undefined && !(typeof v === 'number' && v >= 0)) throw bad(`\`${name}\` is a number of milliseconds.`); };
-  for (const name of ['stepTimeoutMs', 'quietMs', 'judgeMaxMs', 'busyHoldMs']) ms(name, raw[name]);
+  for (const name of ['stepTimeoutMs', 'loadTimeoutMs', 'quietMs', 'judgeMaxMs', 'busyHoldMs']) ms(name, raw[name]);
   for (const [i, p] of raw.probes.entries()) {
     if (!KINDS.includes(p?.kind)) throw bad(`probes[${i}].kind is ${JSON.stringify(p?.kind)}; it is one of ${KINDS.join(', ')}.`);
     if (!Array.isArray(p.trigger) || !p.trigger.length) throw bad(`probes[${i}] has no \`trigger\` steps.`);

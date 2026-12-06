@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tasks, on a page that never goes quiet</title>
+<h1>Tasks</h1>
+<button id="new" aria-label="Create new Task">New Task</button>
+<ul id="list"></ul>
+<div id="toast" role="status" hidden><span id="said"></span><div id="left" style="height:2px;background:#888;width:100%"></div></div>
+<script>
+  // A tasks page that is never quiet, as a real app is: an event stream no route answers that it opens again every
+  // 300 ms, a poll every 500 ms, and a long poll that is out for a minute. A failed create is sent once more 800 ms
+  // later; after the second failure the page shows a toast that counts down for 8 s, so the document keeps changing,
+  // and gives up with its button disabled (the bug).
+  // `?fixed` frees the button. `?throw` is a page that breaks while it draws.
+  const params = new URLSearchParams(location.search);
+  const FIXED = params.has('fixed');
+  const button = document.getElementById('new'), list = document.getElementById('list'), toast = document.getElementById('toast');
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  let loaded = false;
+  const draw = tasks => { list.innerHTML = ''; for (const t of tasks) list.appendChild(Object.assign(document.createElement('li'), { textContent: t.title })); };
+  fetch('/api/tasks').then(r => r.json()).then(body => { draw(body.tasks); loaded = true; }).catch(error => { list.textContent = error.message; });
+  (async () => { for (;;) { await fetch('/api/events', { method: 'POST', body: '{"subscribe":"tasks"}' }).catch(() => {}); await wait(300); } })();
+  setInterval(() => { fetch('/api/health').catch(() => {}); }, 500);
+  (async () => { for (;;) { await fetch('/api/inbox').catch(() => {}); await wait(300); } })();
+  if (params.has('throw')) setTimeout(() => { throw new Error('tasks is not iterable'); }, 0);
+  button.addEventListener('click', async () => {
+    if (!loaded) return;                    // the list never came: the press does nothing
+    button.disabled = true;
+    button.textContent = 'New Task...';
+    for (let i = 0; i < 2; i++) {
+      if (i) await wait(800);
+      const r = await fetch('/api/tasks', { method: 'POST', body: JSON.stringify({ title: 'Untitled' }) }).catch(() => null);
+      if (r?.ok) { list.appendChild(Object.assign(document.createElement('li'), { textContent: (await r.json()).title })); button.disabled = false; button.textContent = 'New Task'; return; }
+    }
+    document.getElementById('said').textContent = 'Response not successful: Received status code 500';
+    toast.hidden = false;
+    const shown = performance.now(), left = document.getElementById('left');
+    const tick = setInterval(() => { left.style.width = `${Math.max(0, 100 - (performance.now() - shown) / 80)}%`; }, 50);
+    setTimeout(() => { clearInterval(tick); toast.hidden = true; }, 8000);
+    if (FIXED) { button.disabled = false; button.textContent = 'New Task'; }
+  });
+</script>

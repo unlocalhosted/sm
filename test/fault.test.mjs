@@ -159,6 +159,62 @@ test('fault: `times` fails the endpoint that many times in a row, so a page whos
   assert.deepEqual(json(fixed).findings, []);
 });
 
+// A page like a real app's: an event stream that no route answers and that the page opens again for ever, a poll, and a long poll that stays out
+const STREAM_ROUTES = [
+  { match: 'GET /api/tasks', json: { tasks: [{ title: 'Call Priya' }] } },
+  { match: 'POST /api/tasks', json: { title: 'Untitled' } },
+  { match: 'GET /api/health', json: { ok: true } },
+  { match: 'GET /api/inbox', json: { items: [] }, delayMs: 60000 },
+];
+const NEW_TASK = { kind: 'fail-once', name: 'create fails', endpoint: 'POST /api/tasks', ready: 'role=button[name="Create new Task"]', label: 'Create new Task', trigger: [{ click: 'role=button[name="Create new Task"]' }] };
+/** @param {string} query @param {Record<string, any>} [probe] @param {any[]} [routes] @param {string[]} [more] */
+const stream = (query, probe = {}, routes = STREAM_ROUTES, more = []) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'sm-fault-'));
+  writeFileSync(join(cwd, 'plan.json'), JSON.stringify({ dir: fixture('fault'), url: `http://sm-fault.localhost/stream.html${query}`, file: 'src/tasks.js', line: 12, busyHoldMs: 400, routes, probes: [{ ...NEW_TASK, ...probe }] }));
+  const r = spawnSync(process.execPath, [BIN, 'fault', 'run', '--plan', 'plan.json', ...more], { cwd, encoding: 'utf8' });
+  rmSync(cwd, { recursive: true, force: true });
+  return { cwd, status: r.status, stdout: r.stdout, stderr: r.stderr };
+};
+
+test('fault: a page that never goes quiet (a stream no route answers, a poll, a long poll, a toast that counts down) is still judged stuck when its retries run out', { skip }, () => {
+  const stuck = stream('', { times: 2 }), fixed = stream('?fixed', { times: 2 }), once = stream('');
+  const s = json(stuck);
+  assert.equal(stuck.status, 1, stuck.stdout);
+  const busy = s.findings.filter((/** @type {any} */ f) => f.rule === 'sm/runtime-stuck-busy');
+  assert.equal(busy.length, 1, stuck.stdout);
+  assert.equal(busy[0].level, 'error');
+  assert.match(busy[0].message, /^"Create new Task": After `POST \/api\/tasks` failed 2 times in a row, the button "New Task\.\.\." \(button#new\) stayed disabled/);
+  assert.equal(s.probes[0].status, 'ran');
+  assert.equal(s.probes[0].settled, true);
+  // the stream has no route: it is named, and neither it nor the toast's countdown holds the verdict back
+  assert.deepEqual(s.unmatched, ['POST /api/events']);
+  // the same page after its fix, and the page as it is when the one failure is followed by an answer: nothing
+  assert.equal(fixed.status, 0, fixed.stdout);
+  assert.deepEqual(json(fixed).findings, []);
+  assert.equal(once.status, 0, once.stdout);
+  assert.deepEqual(json(once).findings, []);
+});
+
+test('fault: a probe whose fault met no request, or whose page broke while it drew, is not-run and the run exits 2', { skip }, () => {
+  // the plan has no answer for the list, so the page shows "Failed to fetch" and the press sends nothing: the fault met nothing
+  const routes = STREAM_ROUTES.filter(r => r.match !== 'GET /api/tasks');
+  const blind = stream('', { times: 2 }, routes), text = stream('', { times: 2 }, routes, ['--format', 'text']), broke = stream('?throw', { times: 2 });
+  const b = json(blind);
+  assert.equal(blind.status, 2, blind.stdout);
+  assert.equal(b.notRun, 1);
+  assert.deepEqual(b.findings, []);
+  assert.equal(b.probes[0].status, 'not-run');
+  assert.match(b.probes[0].reason, /^no request met the fault: the steps sent no `POST \/api\/tasks`\. The page may not be drawn as it was when the probe was recorded: \d+ requests had no route\.$/);
+  assert.ok(b.unmatched.includes('GET /api/tasks'), blind.stdout);
+  assert.equal(text.status, 2);
+  assert.match(text.stdout, /^sm fault: 1 of 1 probe did not run, so it was not checked:\n {2}not-run {2}create fails: no request met the fault/);
+  assert.doesNotMatch(text.stdout, /no findings/);
+  const k = json(broke);
+  assert.equal(broke.status, 2, broke.stdout);
+  assert.equal(k.probes[0].status, 'not-run');
+  assert.match(k.probes[0].reason, /the page threw an error before the first step, so it was not drawn as the probe expects: ".*tasks is not iterable"/);
+});
+
 test('fault: a probe field of the wrong kind is a usage error', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'sm-fault-'));
   try {
@@ -212,6 +268,7 @@ test('fault: a GraphQL page is drawn from routes named by operation, and each fa
     assert.deepEqual(fail.faulted, ['POST /graphql CreateOneTask']);
     assert.deepEqual(of('the mutation fails'), [['sm/runtime-stuck-busy', 'POST /graphql CreateOneTask']]);
     // a query is not a mutation: pressing Refresh twice holds nothing and reports nothing
+    assert.equal(refresh.status, 'ran');
     assert.deepEqual(refresh.faulted, []);
     assert.match(refresh.note, /no request met the fault/);
     assert.deepEqual(of('refresh twice'), []);
