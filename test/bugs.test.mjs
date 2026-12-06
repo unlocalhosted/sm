@@ -62,3 +62,23 @@ test('sm init does not hide a bug: a generated table binds the flag, and the stu
     assert.equal(base.keys.filter((/** @type {string} */ k) => k.startsWith('sm/stuck-wait')).length, 2, 'the baseline records them as known, not as gone');
   } finally { remove(root); }
 });
+
+test('double-submit on real shapes: a mutation hook whose pending flag the control never uses, a wrapped form submit, a validation return; fixed twins and look-alikes are clean', () => {
+  const root = repo({ 'submit.tsx': fixture('bugs', 'submit.tsx') }, { config });
+  try {
+    const r = sm(root, ['check', 'submit.tsx']);
+    const found = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/double-submit').map((/** @type {any} */ f) => f.key.replace(/^sm\/double-submit\|submit\.tsx\|/, '').replace(/\|1$/, ''));
+    assert.deepEqual(found.sort(), [
+      'module.DeleteDialog|onConfirm:deleteMutation.mutate(…)',
+      'module.CreateTeam|handleSubmit:createTeamMutation.mutate(…)',
+      'module.AddTodo|onClick:addTodo(…)',
+      'module.Invite|onPress:trigger(…)',
+      'module.NewProject|onSubmit:createProject(…)',
+      'AddItem|onClick:createItem(…)',
+      'Title|onSubmit:onSubmit(…)',
+    ].sort());
+    const del = r.json.findings.find((/** @type {any} */ f) => /DeleteDialog\|/.test(f.key));
+    assert.match(del.message, /^Pressing `<ConfirmDialog>` again before `deleteMutation\.mutate\(…\)` answers sends it again/);
+    assert.match(del.fix, /deleteMutation\.isPending/);
+  } finally { remove(root); }
+});
