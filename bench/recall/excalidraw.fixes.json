@@ -859,9 +859,9 @@
   "fn": "FilledButton",
   "class": "timer-leak",
   "where": "useState",
-  "is": "state-bug",
+  "is": "not",
   "by": "model",
-  "note": "a pending spinner timer was not cleared when the work finished, so it could fire after; cleared in finally"
+  "note": "not a fix: the commit adds the delayed spinner and its clearTimeout together (relabelled 2026-12-06)"
  },
  {
   "sha": "a289c42830ea6b458a520c861dc5aaa95299c726",
