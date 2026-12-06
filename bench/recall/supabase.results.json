@@ -1,6 +1,6 @@
 {
- "repo": "repos/supabase",
- "labels": "labels/supabase.fixes.json",
+ "repo": "r-supabase",
+ "labels": "sm/bench/recall/supabase.fixes.json",
  "results": [
   {
    "sha": "7739b7a540f079363291a4dda0b93ed867cf45ef",
@@ -26,6 +26,7 @@
    "flaggedBefore": false,
    "flaggedAfter": false,
    "otherBefore": [
+    "sm/stale-closure",
     "sm/double-submit",
     "sm/double-submit"
    ],
@@ -65,10 +66,12 @@
    "where": "useState",
    "sample": "words",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stuck-wait|apps/studio/components/interfaces/Organization/TeamSettings/UpdateRolesPanel/UpdateRolesConfirmationModal.tsx|UpdateRolesConfirmationModal.onConfirmUpdateMemberRoles|saving|1"
+   ]
   },
   {
    "sha": "065468f8ac62f5d6f8a7eda6703285b86cc2db51",
@@ -163,10 +166,12 @@
    "where": "other",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/timer-leak|apps/studio/components/ui/DataTable/LiveButton.tsx|LiveButton|again:fetchData|1"
+   ]
   },
   {
    "sha": "b6abae6abe089c43f95b8192d1c3f42ef6eed4b9",
@@ -178,7 +183,9 @@
    "checked": true,
    "flaggedBefore": false,
    "flaggedAfter": false,
-   "otherBefore": [],
+   "otherBefore": [
+    "sm/stuck-wait"
+   ],
    "keysBefore": []
   },
   {
@@ -243,10 +250,12 @@
    "where": "useState",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stuck-wait|studio/components/interfaces/Billing/ExitSurvey/ExitSurvey.tsx|ExitSurvey.downgradeProject|isSubmitting|1"
+   ]
   },
   {
    "sha": "1bd15e474809f059f038048bc47a9263202a5467",
@@ -297,7 +306,7 @@
    "share": null,
    "cleanAfter": 0,
    "stillAfter": 0,
-   "otherRuleBefore": 0
+   "otherRuleBefore": 1
   },
   {
    "sample": "shape",
@@ -317,21 +326,21 @@
    "rule": true,
    "fixes": 3,
    "checked": 3,
-   "flaggedBefore": 1,
+   "flaggedBefore": 2,
    "share": null,
-   "cleanAfter": 1,
+   "cleanAfter": 2,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },
   {
    "sample": "shape",
    "class": "timer-leak",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
-   "flaggedBefore": 0,
+   "flaggedBefore": 1,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 1,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },
@@ -377,9 +386,9 @@
    "rule": true,
    "fixes": 1,
    "checked": 1,
-   "flaggedBefore": 0,
+   "flaggedBefore": 1,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 1,
    "stillAfter": 0,
    "otherRuleBefore": 0
   }

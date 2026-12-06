@@ -1,6 +1,6 @@
 {
- "repo": "repos/outline",
- "labels": "labels/outline.fixes.json",
+ "repo": "r-outline",
+ "labels": "sm/bench/recall/outline.fixes.json",
  "results": [
   {
    "sha": "6660cd67462d3b7725c482deae5229ec6e7fb46e",
@@ -23,10 +23,12 @@
    "where": "store",
    "sample": "words",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/late-answer|app/editor/components/MentionMenu.tsx|MentionMenu|familiarity:overlap|1"
+   ]
   },
   {
    "sha": "265f2721f8013a98fac6d72303f3a595e8cb5310",
@@ -326,10 +328,12 @@
    "where": "store",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/late-answer|app/editor/components/MentionMenu.tsx|MentionMenu|familiarity:overlap|1"
+   ]
   },
   {
    "sha": "3cc39e61c0c7fb86f2aa09fab71ed301d70e5bba",
@@ -339,10 +343,12 @@
    "where": "useState",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/timer-leak|app/hooks/useIdle.ts|useIdle|unmount:timeout|1"
+   ]
   },
   {
    "sha": "c9076b0be0e132565a77eff67cbbfc17f12a3153",
@@ -419,10 +425,12 @@
    "where": "class",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stuck-wait|app/models/base/Model.ts|Model.loadRelations|loadingRelations|1"
+   ]
   },
   {
    "sha": "7be71fda614eabd6c1e99c58ca07813fd9075132",
@@ -486,12 +494,14 @@
    "where": "class",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [
     "sm/stuck-wait"
    ],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/late-answer|app/components/PaginatedList.tsx|PaginatedList.fetchResults|isFetching:overlap|1"
+   ]
   }
  ],
  "table": [
@@ -525,11 +535,11 @@
    "rule": true,
    "fixes": 2,
    "checked": 2,
-   "flaggedBefore": 0,
+   "flaggedBefore": 2,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 2,
    "stillAfter": 0,
-   "otherRuleBefore": 1
+   "otherRuleBefore": 0
   },
   {
    "sample": "shape",
@@ -561,21 +571,21 @@
    "rule": true,
    "fixes": 2,
    "checked": 2,
-   "flaggedBefore": 1,
+   "flaggedBefore": 2,
    "share": null,
-   "cleanAfter": 1,
+   "cleanAfter": 2,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },
   {
    "sample": "shape",
    "class": "timer-leak",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
-   "flaggedBefore": 0,
+   "flaggedBefore": 1,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 1,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },
@@ -597,9 +607,9 @@
    "rule": true,
    "fixes": 1,
    "checked": 1,
-   "flaggedBefore": 0,
+   "flaggedBefore": 1,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 1,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },

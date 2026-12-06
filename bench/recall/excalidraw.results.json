@@ -1,6 +1,6 @@
 {
- "repo": "repos/excalidraw",
- "labels": "labels/excalidraw.fixes.json",
+ "repo": "r-excalidraw",
+ "labels": "sm/bench/recall/excalidraw.fixes.json",
  "results": [
   {
    "sha": "db2859530241bf188a06cb55d28eb9980a5bcef5",
@@ -25,7 +25,9 @@
    "checked": true,
    "flaggedBefore": false,
    "flaggedAfter": false,
-   "otherBefore": [],
+   "otherBefore": [
+    "sm/stale-closure"
+   ],
    "keysBefore": []
   },
   {
@@ -130,19 +132,6 @@
    "keysBefore": []
   },
   {
-   "sha": "26d22965785e0b307efaa6dc3b7e9c65f1e84a6b",
-   "file": "packages/excalidraw/components/FilledButton.tsx",
-   "fn": "FilledButton",
-   "class": "timer-leak",
-   "where": "useState",
-   "sample": "shape",
-   "checked": true,
-   "flaggedBefore": false,
-   "flaggedAfter": false,
-   "otherBefore": [],
-   "keysBefore": []
-  },
-  {
    "sha": "d53ac2a61e2350cde751f4f986defc365803a7d1",
    "file": "src/components/App.tsx",
    "fn": "App.importLibraryFromUrl",
@@ -160,19 +149,7 @@
   {
    "sample": "shape",
    "class": "order-race",
-   "rule": false,
-   "fixes": 1,
-   "checked": 1,
-   "flaggedBefore": 0,
-   "share": null,
-   "cleanAfter": 0,
-   "stillAfter": 0,
-   "otherRuleBefore": 0
-  },
-  {
-   "sample": "shape",
-   "class": "timer-leak",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
    "flaggedBefore": 0,
@@ -184,7 +161,7 @@
   {
    "sample": "words",
    "class": "missing-reset",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
    "flaggedBefore": 0,
@@ -196,7 +173,7 @@
   {
    "sample": "words",
    "class": "order-race",
-   "rule": false,
+   "rule": true,
    "fixes": 2,
    "checked": 2,
    "flaggedBefore": 0,
@@ -215,12 +192,12 @@
    "share": null,
    "cleanAfter": 0,
    "stillAfter": 0,
-   "otherRuleBefore": 0
+   "otherRuleBefore": 1
   },
   {
    "sample": "words",
    "class": "stale-closure",
-   "rule": false,
+   "rule": true,
    "fixes": 2,
    "checked": 2,
    "flaggedBefore": 0,

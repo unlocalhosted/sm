@@ -1,6 +1,6 @@
 {
- "repo": "repos/calcom",
- "labels": "labels/calcom.fixes.json",
+ "repo": "r-calcom",
+ "labels": "sm/bench/recall/calcom.fixes.json",
  "results": [
   {
    "sha": "75b93cebdb22e727bc8241bf25cd19301d587425",

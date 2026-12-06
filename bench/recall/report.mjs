@@ -6,17 +6,19 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = process.argv[2] ?? dirname(fileURLToPath(import.meta.url));
-const RULES = ['stuck-wait', 'effect-race', 'double-submit', 'late-answer', 'timer-overlap', 'stale-read'];
+import { RULES, ruleOf } from './rules.mjs';
+const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 const repos = readdirSync(dir).filter(f => f.endsWith('.fixes.json')).map(f => f.replace('.fixes.json', '')).sort();
 const labels = repos.flatMap(r => JSON.parse(readFileSync(join(dir, `${r}.fixes.json`), 'utf8')).map(l => ({ ...l, repo: r })));
 const results = repos.flatMap(r => existsSync(join(dir, `${r}.results.json`)) ? JSON.parse(readFileSync(join(dir, `${r}.results.json`), 'utf8')).results.map(x => ({ ...x, repo: r })) : []);
 const pct = (a, b) => (b >= 10 ? `${Math.round((100 * a) / b)}%` : 'n < 10');
 
-console.log('## Recall per rule (file alone, sm 0.13.1)\n');
+console.log(`## Recall per rule (file alone, sm ${VERSION})\n`);
+console.log('A bug class is scored by the rule named after it, except missing-reset (`sm/copied-once`) and order-race (`sm/not-ready`).\n');
 console.log('| Rule | Sample | Fixes | Checked | Flagged before | Recall | Clean after | Still flagged after | Another rule fired |');
 console.log('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 for (const rule of RULES) for (const sample of ['shape', 'words']) {
-  const list = results.filter(r => r.class === rule && r.sample === sample);
+  const list = results.filter(r => ruleOf(r.class) === rule && r.sample === sample);
   if (!list.length) { console.log(`| \`sm/${rule}\` | ${sample} | 0 | | | | | | |`); continue; }
   const ok = list.filter(r => r.checked), hit = ok.filter(r => r.flaggedBefore);
   console.log(`| \`sm/${rule}\` | ${sample} | ${list.length} | ${ok.length} | ${hit.length} | ${pct(hit.length, ok.length)} | ${hit.filter(r => !r.flaggedAfter).length} | ${hit.filter(r => r.flaggedAfter).length} | ${ok.filter(r => !r.flaggedBefore && r.otherBefore?.length).length} |`);
@@ -29,7 +31,7 @@ for (const sample of ['words', 'shape']) {
   console.log('| Class | sm has a rule | Fixes | Share of state bugs |');
   console.log('| --- | --- | --- | --- |');
   const byClass = Map.groupBy(bugs, l => l.class);
-  for (const [cls, list] of [...byClass].sort((a, b) => b[1].length - a[1].length)) console.log(`| ${cls} | ${RULES.includes(cls) ? 'yes' : 'no'} | ${list.length} | ${pct(list.length, bugs.length)} |`);
+  for (const [cls, list] of [...byClass].sort((a, b) => b[1].length - a[1].length)) console.log(`| ${cls} | ${ruleOf(cls) ? 'yes' : 'no'} | ${list.length} | ${pct(list.length, bugs.length)} |`);
   console.log(`\n## Where the state lived, ${sample} sample\n`);
   console.log('| Where | Fixes | Share | Classes |');
   console.log('| --- | --- | --- | --- |');

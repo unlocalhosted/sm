@@ -1,6 +1,6 @@
 {
- "repo": "repos/plane",
- "labels": "labels/plane.fixes.json",
+ "repo": "r-plane",
+ "labels": "sm/bench/recall/plane.fixes.json",
  "results": [
   {
    "sha": "7a47ce9d1d2cfc940e8e59df709e4db701cc3803",
@@ -59,10 +59,12 @@
    "where": "useState",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stuck-wait|apps/web/core/components/exporter/prev-exports.tsx|PrevExports.handleRefresh|refreshing|1"
+   ]
   },
   {
    "sha": "101994840a57f36c7c2fa307c00f4a32c71dd734",
@@ -72,10 +74,12 @@
    "where": "useState",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
-   "flaggedAfter": false,
+   "flaggedBefore": true,
+   "flaggedAfter": true,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stuck-wait|web/core/components/core/image-picker-popover.tsx|ImagePickerPopover.handleSubmit|isImageUploading|1"
+   ]
   },
   {
    "sha": "34d114a4c535ce1240603d786f4b876dd59c9300",
@@ -98,10 +102,12 @@
    "where": "store",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stuck-wait|web/core/store/workspace/index.ts|WorkspaceRootStore.fetchWorkspaces|loader|1"
+   ]
   },
   {
    "sha": "15c7deb2db3622873d5f99f55519b4ce30594bbb",
@@ -126,10 +132,12 @@
    "where": "other",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/double-submit|web/components/views/form.tsx|module.ProjectViewForm|onSubmit:handleFormSubmit(…)|1"
+   ]
   },
   {
    "sha": "2cd5dbcd02aaffd79094e643c3c0e67ae6b07521",
@@ -139,10 +147,12 @@
    "where": "useState",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stuck-wait|web/components/issues/issue-detail/subscription.tsx|IssueSubscription.handleSubscription|loading|1"
+   ]
   },
   {
    "sha": "ae2e1a4b64a57099c66d87c24b377ac568935cbd",
@@ -165,9 +175,9 @@
    "rule": true,
    "fixes": 1,
    "checked": 1,
-   "flaggedBefore": 0,
+   "flaggedBefore": 1,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 1,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },
@@ -189,10 +199,10 @@
    "rule": true,
    "fixes": 6,
    "checked": 6,
-   "flaggedBefore": 0,
+   "flaggedBefore": 4,
    "share": null,
-   "cleanAfter": 0,
-   "stillAfter": 0,
+   "cleanAfter": 3,
+   "stillAfter": 1,
    "otherRuleBefore": 0
   },
   {

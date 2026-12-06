@@ -75,7 +75,98 @@ editor plugin state).
 
 ## Results
 
-RESULTS
+Scored 2026-12-06 on sm 0.14.0, on vm-agent, with only each labelled commit and its parent fetched (`git fetch --depth=2
+--filter=blob:none origin <sha>`). Each file is checked alone (see above). The class tables count labels, so they
+do not change between versions; only the recall table does.
+
+### Recall per rule (file alone, sm 0.14.0)
+
+A bug class is scored by the rule named after it, except missing-reset (`sm/copied-once`) and order-race (`sm/not-ready`).
+
+| Rule | Sample | Fixes | Checked | Flagged before | Recall | Clean after | Still flagged after | Another rule fired |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `sm/stuck-wait` | shape | 12 | 12 | 8 | 67% | 7 | 1 | 0 |
+| `sm/stuck-wait` | words | 1 | 1 | 1 | n < 10 | 1 | 0 | 0 |
+| `sm/effect-race` | shape | 1 | 1 | 0 | n < 10 | 0 | 0 | 0 |
+| `sm/effect-race` | words | 1 | 1 | 1 | n < 10 | 1 | 0 | 0 |
+| `sm/double-submit` | shape | 12 | 12 | 6 | 50% | 6 | 0 | 0 |
+| `sm/double-submit` | words | 1 | 1 | 0 | n < 10 | 0 | 0 | 0 |
+| `sm/late-answer` | shape | 2 | 2 | 2 | n < 10 | 2 | 0 | 0 |
+| `sm/late-answer` | words | 2 | 1 | 1 | n < 10 | 1 | 0 | 0 |
+| `sm/stale-answer` | shape | 0 | | | | | | |
+| `sm/stale-answer` | words | 0 | | | | | | |
+| `sm/timer-overlap` | shape | 1 | 1 | 0 | n < 10 | 0 | 0 | 0 |
+| `sm/timer-overlap` | words | 0 | | | | | | |
+| `sm/stale-read` | shape | 0 | | | | | | |
+| `sm/stale-read` | words | 0 | | | | | | |
+| `sm/stale-closure` | shape | 0 | | | | | | |
+| `sm/stale-closure` | words | 6 | 6 | 1 | n < 10 | 1 | 0 | 0 |
+| `sm/copied-once` | shape | 0 | | | | | | |
+| `sm/copied-once` | words | 10 | 9 | 0 | n < 10 | 0 | 0 | 0 |
+| `sm/not-ready` | shape | 5 | 5 | 0 | n < 10 | 0 | 0 | 1 |
+| `sm/not-ready` | words | 13 | 13 | 0 | 0% | 0 | 0 | 1 |
+| `sm/timer-leak` | shape | 2 | 2 | 2 | n < 10 | 2 | 0 | 0 |
+| `sm/timer-leak` | words | 0 | | | | | | |
+| `sm/not-observed` | shape | 0 | | | | | | |
+| `sm/not-observed` | words | 0 | | | | | | |
+
+### State bugs by class, words sample (55 state bugs of 439 commits labelled)
+
+| Class | sm has a rule | Fixes | Share of state bugs |
+| --- | --- | --- | --- |
+| other | no | 21 | 38% |
+| order-race | yes | 13 | 24% |
+| missing-reset | yes | 10 | 18% |
+| stale-closure | yes | 6 | 11% |
+| late-answer | yes | 2 | 4% |
+| double-submit | yes | 1 | 2% |
+| effect-race | yes | 1 | 2% |
+| stuck-wait | yes | 1 | 2% |
+
+### Where the state lived, words sample
+
+| Where | Fixes | Share | Classes |
+| --- | --- | --- | --- |
+| store | 19 | 35% | other 8, order-race 5, missing-reset 3, late-answer 2, stale-closure 1 |
+| other | 15 | 27% | order-race 5, other 5, missing-reset 4, stale-closure 1 |
+| class | 13 | 24% | other 7, stale-closure 2, order-race 2, missing-reset 1, double-submit 1 |
+| useState | 7 | 13% | stale-closure 2, missing-reset 2, effect-race 1, other 1, stuck-wait 1 |
+| zustand | 1 | 2% | order-race 1 |
+
+### State bugs by class, shape sample (42 state bugs of 895 commits labelled)
+
+| Class | sm has a rule | Fixes | Share of state bugs |
+| --- | --- | --- | --- |
+| double-submit | yes | 12 | 29% |
+| stuck-wait | yes | 12 | 29% |
+| order-race | yes | 5 | 12% |
+| other | no | 4 | 10% |
+| late-answer | yes | 2 | 5% |
+| timer-leak | yes | 2 | 5% |
+| fail-path | no | 2 | 5% |
+| timer-overlap | yes | 1 | 2% |
+| optimistic-no-rollback | no | 1 | 2% |
+| effect-race | yes | 1 | 2% |
+
+### Where the state lived, shape sample
+
+| Where | Fixes | Share | Classes |
+| --- | --- | --- | --- |
+| useState | 17 | 40% | stuck-wait 7, double-submit 4, other 3, timer-leak 1, order-race 1, effect-race 1 |
+| store | 15 | 36% | double-submit 7, stuck-wait 3, order-race 3, optimistic-no-rollback 1, late-answer 1 |
+| class | 5 | 12% | stuck-wait 2, order-race 1, timer-overlap 1, late-answer 1 |
+| other | 5 | 12% | fail-path 2, other 1, double-submit 1, timer-leak 1 |
+
+### Repositories
+
+| Repository | Words: labelled / state bugs | Shape: labelled / state bugs |
+| --- | --- | --- |
+| calcom | 100 / 2 | 140 / 8 |
+| excalidraw | 61 / 10 | 21 / 1 |
+| mattermost | 24 / 4 | 17 / 3 |
+| outline | 78 / 24 | 63 / 13 |
+| plane | 76 / 4 | 163 / 8 |
+| supabase | 100 / 11 | 491 / 9 |
 
 ## Rerun
 
@@ -91,7 +182,8 @@ node bench/recall/score.mjs repos/outline bench/recall/outline.fixes.json --out 
 node bench/recall/report.mjs
 ```
 
-REPOS
+To score again without the full history, fetch only the labelled commits and their parents (see `rescore` in the
+project notes); `score.mjs` needs nothing else.
 
 The candidate files are in `candidates/`, so the labels can be checked against exactly what was sampled. After LLD 1
 (facts from other files) the scorer should check out the whole tree at each commit instead of the file alone; that

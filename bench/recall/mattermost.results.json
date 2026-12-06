@@ -1,6 +1,6 @@
 {
- "repo": "repos/mattermost",
- "labels": "labels/mattermost.fixes.json",
+ "repo": "r-mattermost",
+ "labels": "sm/bench/recall/mattermost.fixes.json",
  "results": [
   {
    "sha": "b83f65496eb995edcd77008eab6e3c9da9cf8621",
