@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { resolveImport } from './resolve.mjs';
 import { scan, withPath } from './summary.mjs';
 import { clientFact } from './clients.mjs';
+import { walk, unwrap, isFunction } from './parse.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./summary.mjs').Ref} Ref */
@@ -267,6 +268,40 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
     };
     // `analyze.mjs` hands the checks `at`; the second question rides on it
     at.step = step;
+    /**
+     * Whether the component a file exports keeps a busy state of its own around a handler it is handed: the function
+     * that calls the prop also calls a state setter (Supabase's ConfirmationModal: `onConfirm(); setLoading(true)`).
+     * `null` when the file cannot be found or read. @param {string} source the import's specifier @param {string} prop
+     * @returns {boolean | null}
+     */
+    at.holds = (source, prop) => {
+      recorders.push(deps);
+      try {
+        const rel = resolveImport(io, memo, file, source);
+        if (typeof rel !== 'string') return null;
+        return memo.get(`holds\0${rel}\0${prop}`, () => {
+          const text = io.read(rel);
+          if (text == null || text.length > TOO_BIG) return null;
+          const result = parseSync(rel, text);
+          if (result.errors.length) return null;
+          let yes = false;
+          walk(/** @type {Node} */ (result.program), (n, parents) => {
+            if (yes) return false;
+            if (n.type !== 'CallExpression') return;
+            const c = unwrap(n.callee);
+            const called = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
+            if (called !== prop) return;
+            const fn = [...parents].reverse().find(p => isFunction(p));
+            if (!fn) return;
+            walk(fn, (x) => {
+              const cc = x.type === 'CallExpression' ? unwrap(x.callee) : null;
+              if (cc?.type === 'Identifier' && /^set[A-Z]/.test(cc.name)) yes = true;
+            });
+          });
+          return yes;
+        });
+      } catch (error) { if (process.env.SM_DEBUG) throw error; return null; } finally { recorders.pop(); }
+    };
 
     return { at, step, deps: () => [...deps].filter(d => d !== file).sort() };
   };

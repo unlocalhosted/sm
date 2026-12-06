@@ -581,7 +581,8 @@ function doubleSubmit(file, parsed, root, ctx, out) {
       const where = tagName ? `\`<${tagName}>\`` : 'the element';
       // a component handed a handler that waits for the send (`<ConfirmationDialog onSubmit={async …}>`) can hold its
       // own busy state while the promise is out (Outline's does); one handed `m.mutate(…)` gets nothing to wait on
-      const handsOver = /^[A-Z]/.test(tagName) && !/form$/i.test(tagName) && ['onSubmit', 'onConfirm', 'onAction'].includes(n.name.name);
+      const custom = /^[A-Z]/.test(tagName) && !/form$/i.test(tagName) && ['onSubmit', 'onConfirm', 'onAction'].includes(n.name.name);
+      const handsOver = custom;
       // ── a mutation hook fired from the control, whose "one is out" flag the control never asks for
       const fire = mutations.length ? firstFire(h) : null;
       if (fire && fire.m.twice && !seen.has(fire.call)) {
@@ -602,6 +603,11 @@ function doubleSubmit(file, parsed, root, ctx, out) {
           if (!shown) asked = true;
         });
         if (asked || stops(elem, form, m.flags, root)) return;
+        // a dialog from another file that holds its own busy state once its confirm is pressed
+        if (custom && FACTS?.holds && PROGRAM) {
+          const from = PROGRAM.body.find((/** @type {Node} */ s) => s.type === 'ImportDeclaration' && s.specifiers.some((/** @type {Node} */ sp) => sp.local?.name === tagName));
+          if (from && FACTS.holds(from.source.value, n.name.name) === true) return;
+        }
         const flagName = m.name ? `${m.name}.isPending` : [...m.flags][0] ?? 'isPending';
         out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: call, machine: null, scope: scope(parents), detail: `${n.name.name}:${callText(call)}`,
           message: `Pressing ${where} again before \`${callText(call)}\` answers sends it again: the mutation's pending flag is not used to stop it, and nothing is set before the call.`,

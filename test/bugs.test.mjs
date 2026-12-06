@@ -82,3 +82,12 @@ test('double-submit on real shapes: a mutation hook whose pending flag the contr
     assert.match(del.fix, /deleteMutation\.isPending/);
   } finally { remove(root); }
 });
+
+test('double-submit through a dialog from another file: one that holds its own busy state when confirmed is clean, one that only calls the handler is reported', () => {
+  const root = repo(Object.fromEntries(['holds', 'plain', 'a', 'b'].map(n => [`${n}.tsx`, fixture('bugs', `dialog/${n}.tsx`)])), { config });
+  try {
+    const r = sm(root, ['check', '--no-cache', '--no-log']);
+    assert.deepEqual(r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/double-submit').map((/** @type {any} */ f) => f.key),
+      ['sm/double-submit|b.tsx|module.Remove|onConfirm:deleteMutation.mutate(…)|1']);
+  } finally { remove(root); }
+});
