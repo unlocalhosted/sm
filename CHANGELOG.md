@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (2026-12-06)
 
+Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
+not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
+
+- **`sm/stuck-wait` reads the code real apps are written in.** Components behind `observer(…)`, `connect(…)(…)`,
+  `with*(…)` and unnamed default exports are found, for every rule. A loading flag in a MobX store class, a Zustand
+  `set({…})` or `this.setState({…})` is checked, as is a wait put back only in a `.then` with no `.catch`, only in
+  the `catch`, past an early return, or in one branch of an if/else, and a request kept in a field that is never
+  cleared. Of 13 real stuck-wait fixes mined from open-source apps it now reports 8 before the fix (was 2); of 8 new
+  findings on seven public apps, 6 are real. Eight earlier findings that were false alarms are gone.
 - **`sm/double-submit` finds the shapes people fix.** A mutation hook (`useMutation` of TanStack Query, tRPC and
   Apollo, `useSWRMutation`, a generated `use…Mutation`) that creates or deletes, fired from a button, a dialog's
   confirm or a form, is reported when its pending flag stops nothing. Handlers are read from `onConfirm`, `onAction`,
@@ -12,12 +21,6 @@
   `useMutation` function stays out: no page of its docs says what its promise does on an error.
 - A finding in a component written as an arrow with no state of its own is now keyed `module.<Name>` (was `module`),
   as a function component already was. Such findings show once as new: `sm baseline write --allow-growth`.
-
-## 0.14.0 (2026-12-04)
-
-Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
-not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
-
 - **Calls into other files.** `sm/stuck-wait` and `sm/double-submit` read what an awaited function does, through
   imports, barrels, tsconfig paths, workspace packages, CommonJS and what a hook returns, up to three files away. A
   helper that catches its own failure is no longer reported; one that fetches without a catch is, whatever its name.

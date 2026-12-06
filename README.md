@@ -122,9 +122,9 @@ It works best on React and TypeScript classes. To decide whether a call can fail
 three files away, and knows common clients such as fetch, axios and Supabase. For a client it can't read, list it under
 `calls` in `.state/config.json`.
 
-It misses most state bugs today. Of 25 real stuck-spinner and double-submit fixes mined from six open-source apps, it
-flagged 2 before the fix. Most state bugs in those apps live in stores and classes, or are kinds sm has no check for yet
-(order races, missing resets, stale closures).
+It still misses many state bugs. Of 26 real stuck-spinner and double-submit fixes mined from six open-source apps, it
+flags 13 before the fix and none after. Bugs of other kinds, such as order races and missing resets, mostly depend on
+code in other files or on what the author meant, and sm rarely catches them.
 
 The full numbers and every rule are in
 [`docs/details.md`](docs/details.md) and [`docs/spec.md`](docs/spec.md).
