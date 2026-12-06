@@ -1,0 +1,84 @@
+// A wait that is put back in one place only: the `.then` of a chain with no `.catch`, the `catch` and not the success
+// path, or past a `return` that leaves before the request is made. Each beside the same code done right.
+import { useState } from 'react';
+// stuck-wait: yes (then only)
+export function Refresh({ mutate }: { mutate: (key: string) => Promise<void> }) {
+  const [refreshing, setRefreshing] = useState(false);
+  const onClick = () => { setRefreshing(true); mutate('exports').then(() => setRefreshing(false)); };
+  return <button onClick={onClick}>{refreshing ? 'Refreshing' : 'Refresh'}</button>;
+}
+// stuck-wait: no (then and catch)
+export function Refresh2({ mutate }: { mutate: (key: string) => Promise<void> }) {
+  const [refreshing, setRefreshing] = useState(false);
+  const onClick = () => { setRefreshing(true); mutate('exports').then(() => setRefreshing(false)).catch(() => setRefreshing(false)); };
+  return <button onClick={onClick}>{refreshing ? 'Refreshing' : 'Refresh'}</button>;
+}
+// stuck-wait: no (finally on the chain)
+export function Refresh3({ mutate }: { mutate: (key: string) => Promise<void> }) {
+  const [refreshing, setRefreshing] = useState(false);
+  const onClick = () => { setRefreshing(true); mutate('exports').then(() => console.log('ok')).finally(() => setRefreshing(false)); };
+  return <button onClick={onClick}>{refreshing ? 'Refreshing' : 'Refresh'}</button>;
+}
+// stuck-wait: yes (awaited chain; the release is in a function the `.then` calls)
+export function Cover({ uploadAsset, onChange }: { uploadAsset: (f: File) => Promise<{ url: string }>; onChange: (url: string) => void }) {
+  const [uploading, setUploading] = useState(false);
+  const [image, setImage] = useState<File | null>(null);
+  const submit = async () => {
+    if (!image) return;
+    setUploading(true);
+    const uploadDone = (url: string) => { onChange(url); setUploading(false); setImage(null); };
+    await uploadAsset(image).then((res) => uploadDone(res.url));
+  };
+  return <button disabled={uploading} onClick={submit}>Upload</button>;
+}
+// stuck-wait: yes (put back only in the catch; the dialog stays mounted, hidden, with `saving` on)
+export function RolesDialog({ visible, assignRole, onClose }: { visible: boolean; assignRole: () => Promise<void>; onClose: (done?: boolean) => void }) {
+  const [saving, setSaving] = useState(false);
+  const onConfirm = async () => {
+    setSaving(true);
+    try { await assignRole(); onClose(true); }
+    catch (e) { setSaving(false); }
+  };
+  return visible ? <button disabled={saving} onClick={onConfirm}>Update</button> : null;
+}
+// stuck-wait: no (the same with a finally)
+export function RolesDialog2({ visible, assignRole, onClose }: { visible: boolean; assignRole: () => Promise<void>; onClose: (done?: boolean) => void }) {
+  const [saving, setSaving] = useState(false);
+  const onConfirm = async () => {
+    setSaving(true);
+    try { await assignRole(); onClose(true); }
+    finally { setSaving(false); }
+  };
+  return visible ? <button disabled={saving} onClick={onConfirm}>Update</button> : null;
+}
+// stuck-wait: no (success leaves the page, so the button rightly keeps waiting)
+export function SignIn({ signInWith, router }: { signInWith: () => Promise<void>; router: { push(to: string): void } }) {
+  const [loading, setLoading] = useState(false);
+  const onClick = async () => {
+    setLoading(true);
+    try { await signInWith(); router.push('/home'); }
+    catch (e) { setLoading(false); }
+  };
+  return <button disabled={loading} onClick={onClick}>Sign in</button>;
+}
+// stuck-wait: yes (a return between the set and the request)
+export function Secrets({ ready, loadSecrets }: { ready: boolean; loadSecrets: () => Promise<void> }) {
+  const [loadingSecrets, setLoadingSecrets] = useState(false);
+  const load = async () => {
+    setLoadingSecrets(true);
+    if (!ready) return;
+    await loadSecrets();
+    setLoadingSecrets(false);
+  };
+  return <button disabled={loadingSecrets} onClick={load}>Show</button>;
+}
+// stuck-wait: no (the return comes before the set)
+export function Secrets2({ ready, loadSecrets }: { ready: boolean; loadSecrets: () => Promise<void> }) {
+  const [loadingSecrets, setLoadingSecrets] = useState(false);
+  const load = async () => {
+    if (!ready) return;
+    setLoadingSecrets(true);
+    try { await loadSecrets(); } finally { setLoadingSecrets(false); }
+  };
+  return <button disabled={loadingSecrets} onClick={load}>Show</button>;
+}

@@ -47,6 +47,12 @@ export class ModuleStore {
     catch (e) { this.error = e; this.fetching = false; throw e; }
   };
 }
+// stuck-wait: no (private: nobody outside can show it, and the class never tests it)
+export class TagStore {
+  private saving = false;
+  constructor(private tagService: { save(): Promise<void> }) {}
+  save = async () => { this.saving = true; await this.tagService.save(); this.saving = false; };
+}
 // stuck-wait: no (not a wait by name, and nothing here tests it)
 export class LabelStore {
   dirty = false;

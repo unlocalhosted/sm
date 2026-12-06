@@ -91,3 +91,21 @@ test('a store flag held across a request: a MobX class, a write inside runInActi
     ]);
   } finally { remove(root); }
 });
+
+test('a wait put back in one place only: the `.then` of a chain with no `.catch`, the `catch` alone in a dialog that stays mounted, or past a return before the request; a `.then().catch()` pair, a `.finally`, a success that leaves the page and a return before the set are clean', () => {
+  const root = repo({ 'chains.tsx': fixture('bugs', 'chains.tsx') }, { config });
+  try {
+    const r = sm(root, ['check', 'chains.tsx']);
+    const stuck = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stuck-wait');
+    assert.deepEqual(stuck.map((/** @type {any} */ f) => f.key).sort(), [
+      'sm/stuck-wait|chains.tsx|Cover.submit|uploading|1',
+      'sm/stuck-wait|chains.tsx|Refresh.onClick|refreshing|1',
+      'sm/stuck-wait|chains.tsx|RolesDialog.onConfirm|saving|1',
+      'sm/stuck-wait|chains.tsx|Secrets.load|loadingSecrets|1',
+    ]);
+    const of = (/** @type {string} */ fn) => stuck.find((/** @type {any} */ f) => f.key.includes(fn)).message;
+    assert.match(of('Refresh.onClick'), /put back only in its `\.then`/);
+    assert.match(of('RolesDialog.onConfirm'), /put back only in the `catch`/);
+    assert.match(of('Secrets.load'), /the `return` on line \d+ leaves before it is put back/);
+  } finally { remove(root); }
+});

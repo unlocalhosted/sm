@@ -62,11 +62,22 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
     const report = (/** @type {string} */ rule, /** @type {Write} */ w, /** @type {string} */ detail, /** @type {string} */ message, /** @type {string} */ fix, /** @type {import('./facts.mjs').Why[]} */ evidence = []) =>
       out.push(withEvidence(finding({ rule, file, lines: parsed.lines, node: w.node, machine: null, scope: scopeOf(ctx, w.parents), detail, message, fix }), evidence));
 
+    /** @type {Set<Write>} writes already reported as a stuck wait */
+    const waited = new Set();
     for (const w of writes) {
       if (!w.fn || !used.get(w.field)) continue;
       // ── stuck-wait and late-answer start from a write before an await in the same function
       const wait = awaitAfter(w.fn, w.node.end);
-      if (wait && isSet(w.value)) {
+      // a `.then` with no `.catch` or `.finally`, and the value put back only in it
+      const chain = isSet(w.value) ? thenOnly(w.fn, w, writes) : null;
+      if (chain) {
+        waited.add(w);
+        const v = show(w.value);
+        report('sm/stuck-wait', w, w.field,
+          `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before \`${callText(chain)}\` on line ${at(chain)} and put back only in its \`.then\`: if the call fails, nothing runs and \`${w.field}\` stays ${v} until the component remounts.`,
+          `Put it back in a \`.finally(() => ${setterOf(w.field)}(…))\` on the chain, or in a \`.catch\` as well.`);
+      }
+      if (wait && isSet(w.value) && !chain) {
         // a release puts the value back to one of its states (a literal); a write of the answer's data is no release
         const releases = writes.filter(r => r.field === w.field && r !== w && r.node.start > wait.end && inFunction(r, w.fn) && literal(r.value) && !same(r.value, w.value));
         // the wait that can fail: the first await before the release that leaves the page (`await sleep(200)` first
@@ -76,20 +87,31 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
         const risky = releases.length ? awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, false, () => handlesOwn(owner.node, a))) : undefined;
         const anyWait = releases.length ? awaitsIn(fn, w.node.end, firstRelease)[0] : null;
         const holders = writes.filter(r => r.field === w.field && literal(r.value) && !same(r.value, w.value)).map(r => r.fn);
-        const exit = anyWait ? earlyReturn(fn, anyWait, releases, holders) : null;
+        const exit = anyWait ? earlyReturn(fn, anyWait, releases, holders, w.node.end) : null;
         if (exit) {
+          waited.add(w);
           const v = show(w.value);
           report('sm/stuck-wait', w, w.field,
             `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(anyWait)}, and the \`return\` on line ${at(exit)} leaves before it is put back: on that path \`${w.field}\` stays ${v} until the component remounts.`,
             `Put it back in a \`finally\` around the work, so every way out puts it back.`);
         } else if (risky && releases.length) {
           if (!releasedOnFailure(fn, risky, releases)) {
+            waited.add(w);
             const v = show(w.value);
             const reason = reasonOf(file, risky);
             report('sm/stuck-wait', w, w.field,
               `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails${reason.text}, \`${w.field}\` stays ${v} until the component remounts.`,
               `Put it back in a \`finally\`: \`try { await … } finally { ${setterOf(w.field)}(${show(releases[0].value, true)}) }\`, or in the \`catch\` as well.`, reason.evidence);
           }
+        }
+        // the mirror: put back only in the `catch`, and the success path neither puts it back nor leaves
+        const all = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, fn) && literal(r.value) && !same(r.value, w.value));
+        if (!waited.has(w) && all.length && all.every(r => r.parents.some(p => p.type === 'CatchClause' && p.start > w.node.end)) && !staysOrLeaves(fn, w, writes, owner.node)) {
+          waited.add(w);
+          const v = show(w.value);
+          report('sm/stuck-wait', w, w.field,
+            `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before the await on line ${at(wait)} and put back only in the \`catch\` on line ${at(all[0].node)}: when the work succeeds, \`${w.field}\` stays ${v}, and the next time this is shown it is still waiting.`,
+            `Put it back in a \`finally\`, so success and failure both put it back.`);
         }
         if (releases.length) {
           // late-answer: another handler moves the value out of its wait while the answer is out
@@ -175,7 +197,9 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       const k = m ? keyName(m.key, m.computed) : null;
       return k ? `${cls.name}.${k}` : cls.name;
     };
-    fieldWaits(file, parsed, out, { name: cls.name, root: cls.node, writes, tested, scope: method, life: 'for the life of the object, and every test of it after that takes the wrong branch',
+    // a private field can be tested by its own class only: its name alone does not make it a wait someone shows
+    const hidden = new Set(cls.node.body.body.filter((/** @type {Node} */ m) => m.type === 'PropertyDefinition' && (m.accessibility === 'private' || m.key?.type === 'PrivateIdentifier')).map((/** @type {Node} */ m) => keyName(m.key, m.computed)));
+    fieldWaits(file, parsed, out, { name: cls.name, root: cls.node, writes, tested, hidden, scope: method, life: 'for the life of the object, and every test of it after that takes the wrong branch',
       back: (f, v) => writes.some(w => w.field === f && w.node.type === 'CallExpression') ? `this.setState({ ${f}: ${v} })` : `this.${f} = ${v}` });
   }
   // ── a Zustand store: `create((set) => ({ load: async () => { set({ loading: true }); await …; set({ loading: false }) } }))`
@@ -244,21 +268,29 @@ function literalKeys(arg) {
  * an await and put back only when it succeeds, or left set by an early return. A field is read when its owner tests it,
  * or when its name says it is a wait (`loading`, `isSaving`): a store's flag is tested by the components that show it.
  * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {any[]} out
- * @param {{ name: string, root: Node, writes: Write[], tested: Map<string, number>, scope: (w: Write) => string, life: string, back: (field: string, value: string) => string }} o
+ * @param {{ name: string, root: Node, writes: Write[], tested: Map<string, number>, hidden?: Set<string | null>, scope: (w: Write) => string, life: string, back: (field: string, value: string) => string }} o
  */
 function fieldWaits(file, parsed, out, o) {
   const { writes } = o;
   const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
   for (const w of writes) {
     // a table does not cover the failure path (spec 21.1): the check runs whether a table binds the field or not
-    if (!w.fn || !(o.tested.get(w.field) || BUSY.test(w.field)) || !isSet(w.value)) continue;
+    if (!w.fn || !(o.tested.get(w.field) || (BUSY.test(w.field) && !o.hidden?.has(w.field))) || !isSet(w.value)) continue;
+    const chain = thenOnly(w.fn, w, writes);
+    if (chain) {
+      const v = show(w.value);
+      out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: o.scope(w), detail: w.field,
+        message: `\`${o.name}.${w.field}\` is set to ${v} before \`${callText(chain)}\` on line ${at(chain)} and put back only in its \`.then\`: if the call fails, nothing runs and \`${w.field}\` stays ${v} ${o.life}.`,
+        fix: `Put it back in a \`.finally(() => { ${o.back(w.field, '…')} })\` on the chain, or in a \`.catch\` as well.` }));
+      continue;
+    }
     const releases = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, /** @type {Node} */ (w.fn)) && literal(r.value) && !same(r.value, w.value));
     if (!releases.length) continue;
     const fn = /** @type {Node} */ (w.fn);
     const firstRelease = Math.min(...releases.map(r => r.node.start));
     const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, true, () => handlesOwnMethod(o.root, a)));
     const anyWait = awaitsIn(fn, w.node.end, firstRelease)[0];
-    const exit = anyWait ? earlyReturn(fn, anyWait, releases) : null;
+    const exit = anyWait ? earlyReturn(fn, anyWait, releases, undefined, w.node.end) : null;
     if (exit) {
       const v = show(w.value);
       out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: o.scope(w), detail: w.field,
@@ -273,6 +305,84 @@ function fieldWaits(file, parsed, out, o) {
       message: `\`${o.name}.${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails${reason.text}, \`${w.field}\` stays ${v} ${o.life}.`,
       fix: `Put it back in a \`finally\`: \`try { await … } finally { ${o.back(w.field, show(releases[0].value, true))} }\`.` }), reason.evidence));
   }
+}
+
+/**
+ * A promise chain started after the write whose `.then` is the only place the value is put back: no `.catch`, no
+ * `.finally`, no second argument to `.then`, and no other release in the function. The call the chain hangs on must be
+ * one that leaves the page. A release counts when it is in the `.then` callback, or in a function of this file that the
+ * callback calls (`.then((res) => uploadDone(res.url))`).
+ * @param {Node | null} fn @param {Write} w @param {Write[]} writes @returns {Node | null} the call the chain hangs on
+ */
+function thenOnly(fn, w, writes) {
+  if (!fn) return null;
+  const backs = writes.filter(r => r.field === w.field && r !== w && literal(r.value) && !same(r.value, w.value));
+  if (!backs.length) return null;
+  const within = (/** @type {Node} */ node) => backs.filter(r => r.node.start >= node.start && r.node.end <= node.end);
+  /** @type {Node | null} */
+  let found = null;
+  walk(fn, (n) => {
+    if (found) return false;
+    if (n !== fn && isFunction(n)) return false;
+    if (n.type !== 'CallExpression' || n.start < w.node.end) return;
+    /** @type {{ name: string, call: Node }[]} */
+    const steps = [];
+    let base = n;
+    for (;;) {
+      const c = base?.type === 'CallExpression' ? unwrap(base.callee) : null;
+      if (c?.type !== 'MemberExpression' || c.computed || !['then', 'catch', 'finally'].includes(c.property?.name)) break;
+      steps.push({ name: c.property.name, call: base });
+      base = unwrap(c.object);
+    }
+    if (!steps.length) return;
+    if (steps.some(s => s.name !== 'then' || s.call.arguments.length !== 1) || base?.type !== 'CallExpression' || !leavesPage(base)) return false;
+    /** @type {Set<Write>} */
+    const inThen = new Set();
+    for (const s of steps) {
+      const cb = unwrap(s.call.arguments[0]);
+      const named = (/** @type {Node} */ id) => { const f = id?.type === 'Identifier' ? localFunction(id.name) : null; if (f) for (const r of within(f)) inThen.add(r); };
+      if (cb && isFunction(cb)) {
+        for (const r of within(cb)) inThen.add(r);
+        walk(cb, (u) => { if (u.type === 'CallExpression') named(unwrap(u.callee)); });
+      } else if (cb) named(cb);
+    }
+    // put back somewhere else in the function as well (a `catch` around an awaited chain, a timer): not this shape
+    const others = backs.filter(r => !inThen.has(r) && r.node.start > w.node.end && inFunction(r, fn));
+    if (inThen.size && !others.length) found = base;
+    return false;
+  });
+  return found;
+}
+
+const GOES = /^(navigate\w*|push|replace|redirect\w*|assign|reload|back|goBack|go[A-Z]\w*|signIn|signOut|log(in|out)|open|unmount|remove|destroy)$/;
+const CLOSES = /^(on[A-Z]\w*|close\w*|hide\w*|dismiss\w*|toggle\w*|handle(Close|Cancel|Done|Success)\w*|set(Is)?(Open|Visible|Show|Shown|Step|Stage|Page|View|Mode)\w*)$/;
+/**
+ * After the wait, on the success path, the value's being left set is meant or cannot be seen: the page is left
+ * (`router.push`), the component is closed by whoever shows it (`onClose()`, `onSuccess()`), or other state takes over
+ * (`setSent(true)`). A dialog that stays mounted while hidden (it takes `visible`/`open`) is not closed by `onClose`:
+ * it comes back with the value still set.
+ * @param {Node} fn @param {Write} w @param {Write[]} writes @param {Node} component
+ */
+function staysOrLeaves(fn, w, writes, component) {
+  let kept = false;
+  walk(component, (n, parents) => {
+    if (kept) return false;
+    const up = parents[parents.length - 1];
+    if (n.type === 'Property' && up?.type === 'ObjectPattern' && /^(visible|isVisible|open|isOpen|opened|show|isShown)$/.test(keyName(n.key) ?? '')) kept = true;
+  });
+  const inCatch = (/** @type {Node[]} */ parents) => parents.some(p => p.type === 'CatchClause');
+  // other state set after the write, outside a catch: the screen moves on
+  if (writes.some(r => r.field !== w.field && r.node.start > w.node.end && inFunction(r, fn) && !inCatch(r.parents))) return true;
+  let out = false;
+  walk(fn, (n, parents) => {
+    if (out) return false;
+    if (n.start < w.node.end || inCatch(parents)) return;
+    if (n.type === 'AssignmentExpression' && /(location|href)$/.test(sourceName(n.left) ?? '')) out = true;
+    if (n.type !== 'CallExpression') return;
+    const name = calleeName(n) ?? '';
+    if (GOES.test(name) || (!kept && CLOSES.test(name))) out = true;
+  });
+  return out;
 }
 
 /** Spec 21.2: what the calls of this file do, where it can be read. @type {((wait: Node) => import('./facts.mjs').CallFact) | null} */
@@ -684,14 +794,14 @@ function handlesOwn(root, wait) {
  * value set (`if (token.isCancellationRequested) return;` between the await and the release).
  * @param {Node} fn @param {Node} after @param {Write[]} releases @returns {Node | null}
  */
-function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn)) {
+function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), from = after.end) {
   const first = Math.min(...releases.map(r => r.node.start));
   /** @type {Node | null} */
   let found = null;
   walk(fn, (n, parents) => {
     if (found) return false;
     if (n !== fn && isFunction(n)) return false;
-    if (n.type !== 'ReturnStatement' || n.start < after.end || n.start > first) return;
+    if (n.type !== 'ReturnStatement' || n.start < from || n.start > first) return;
     // a `finally` around it (from the `try` block or its `catch`) that releases
     const covered = parents.some((t, i) => t.type === 'TryStatement' && (parents[i + 1] === t.block || parents[i + 1] === t.handler) && t.finalizer && releases.some(r => r.node.start >= t.finalizer.start && r.node.end <= t.finalizer.end));
     // a return because this run is no longer the current one (`if (this.#flight !== flight) return`): a newer run owns
