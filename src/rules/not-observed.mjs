@@ -15,6 +15,8 @@ import { runsNow } from '../pins.mjs';
 /** @typedef {{ own: string[], near: string[], far: string[] }} Observed */
 
 const RULE = 'sm/not-observed';
+/** Fields that name the thing and do not change while it is the same thing: reading one once is right. */
+const SAME = new Set(['id', 'key', 'uuid']);
 /** Text that says a file may declare observables: read before parsing. */
 export const MOBX = /makeObservable|makeAutoObservable|@observable|@computed/;
 
@@ -84,6 +86,13 @@ function rootName(node) {
   return c?.type === 'Identifier' ? c.name : null;
 }
 
+/** `a`, `a.b`, `a.b.c`: names only, no call and no computed key. @param {Node | undefined} node */
+function plainChain(node) {
+  let c = unwrap(/** @type {Node} */ (node));
+  while (c?.type === 'MemberExpression' && !c.computed) c = unwrap(c.object);
+  return c?.type === 'Identifier';
+}
+
 /**
  * @param {string} file @param {any} parsed @param {any[]} _machines
  * @param {any} [facts] `facts.observed(source)`: the observable names a file leads to
@@ -149,7 +158,8 @@ export function notObserved(file, parsed, _machines, facts) {
         if (!from) {
           const root = rootName(init);
           const known = root && init !== undefined ? stores.get(root) : null;
-          if (known && (init.type === 'Identifier' || init.type === 'MemberExpression' || init.type === 'CallExpression')) from = { o: known.o, via: known.via, top: false };
+          // a part of a store taken by name (`const ui = stores.ui`); what a call hands back is not followed
+          if (known && plainChain(init)) from = { o: known.o, via: known.via, top: false };
         }
         if (!from) return;
         if (n.id.type === 'Identifier') stores.set(n.id.name, from);
@@ -157,7 +167,7 @@ export function notObserved(file, parsed, _machines, facts) {
           if (p.type !== 'Property') continue;
           const k = keyName(p.key, p.computed);
           const local = p.value?.type === 'Identifier' ? p.value.name : null;
-          if (!k) continue;
+          if (!k || SAME.has(k)) continue;
           // straight off a hook, a name is a field of what the hook hands back: only that class's own names count
           if ((from.top ? from.o.near : from.o.far).includes(k)) read(p, k, from.via);
           else if (local) stores.set(local, { ...from, top: false });
@@ -169,7 +179,7 @@ export function notObserved(file, parsed, _machines, facts) {
       const obj = unwrap(n.object);
       // `store.field`, `store.part.field`, and an imported store object's own `store.field`
       const base = obj?.type === 'Identifier' ? obj.name : obj?.type === 'MemberExpression' && !obj.computed && unwrap(obj.object)?.type === 'Identifier' ? unwrap(obj.object).name : null;
-      if (!field || !base) return;
+      if (!field || !base || SAME.has(field)) return;
       let known = stores.get(base);
       if (!known && obj?.type === 'Identifier' && /^[a-z]/.test(base) && imports.has(base)) {
         const o = observed(base);

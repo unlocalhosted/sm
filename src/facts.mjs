@@ -29,6 +29,8 @@ const HOPS = 3;
 const TOO_BIG = 1 << 20;
 /** How many files one question about a store may read (spec 21.6.2). */
 const REACH = 200;
+/** How many imports on from a hook's file a class still counts as its store's (spec 21.6.2). */
+const FAR = 2;
 /** @type {CallFact} */
 const UNKNOWN = { leaves: null, fails: null, changes: null, why: [] };
 
@@ -310,8 +312,8 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
 
     /**
      * The observable field names of the MobX classes an import of this file leads to (spec 21.6.2): `own` in the
-     * imported file itself, `near` also one import further (a hook's file names its store's file), `far` up to three
-     * imports on (a root store's parts and their models). `null` when the file cannot be found or leads to none.
+     * imported file itself, `near` also one import further (a hook's file names its store's file), `far` two imports on
+     * (a root store's parts; further on, names belong to things that are not the store). `null` when the file cannot be found or leads to none.
      * @param {string} source the import's specifier @returns {{ own: string[], near: string[], far: string[] } | null}
      */
     at.observed = (source) => {
@@ -321,10 +323,10 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
         if (typeof rel !== 'string') return null;
         return memo.get(`mobx\0${rel}`, () => {
           /** @type {Set<string>[]} */
-          const at = [new Set(), new Set(), new Set(), new Set()];
+          const at = [new Set(), new Set(), new Set()];
           const seen = new Set([rel]);
           let level = [rel];
-          for (let depth = 0; depth <= HOPS && level.length && seen.size <= REACH; depth++) {
+          for (let depth = 0; depth <= FAR && level.length && seen.size <= REACH; depth++) {
             /** @type {string[]} */
             const next = [];
             for (const f of level) {
@@ -337,7 +339,7 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
                 });
                 for (const k of fields) at[depth].add(k);
               }
-              if (depth === HOPS) continue;
+              if (depth === FAR) continue;
               for (const m of text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g)) {
                 const to = resolveImport(io, memo, f, m[1]);
                 if (typeof to === 'string' && !seen.has(to) && !to.includes('node_modules/') && seen.size <= REACH) { seen.add(to); next.push(to); }
@@ -345,7 +347,7 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
             }
             level = next;
           }
-          const own = [...at[0]], near = [...new Set([...own, ...at[1]])], far = [...new Set([...near, ...at[2], ...at[3]])];
+          const own = [...at[0]], near = [...new Set([...own, ...at[1]])], far = [...new Set([...near, ...at[2]])];
           return far.length ? { own: own.sort(), near: near.sort(), far: far.sort() } : null;
         });
       } catch (error) { if (process.env.SM_DEBUG) throw error; return null; } finally { recorders.pop(); }
