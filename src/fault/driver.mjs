@@ -98,7 +98,7 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
   try {
     await page.goto(url, { waitUntil: 'load', timeout: plan.loadTimeoutMs ?? 30000 });
     // The page is drawn when `ready` shows; with no `ready`, when it has asked for nothing for a second (23.4).
-    if (ready) await page.locator(ready).first().waitFor({ timeout: 30000 });
+    if (ready) await page.locator(ready).first().waitFor({ timeout: plan.loadTimeoutMs ?? 30000 });
     else await networkQuiet(ctl, 1000, Date.now() + 30000);
     await settle(page, ctl);
     for (const s of probe.prep ?? []) { await step(s); await settle(page, ctl); }
@@ -203,7 +203,12 @@ export async function runPlan(plan, { cwd, only = null, headed = false, traceDir
       if (first.detections.length) {
         const trace = traceDir ? join(traceDir, `probe-${index + 1}.trace.zip`) : null;
         const again = await runOnce(browser, plan, probe, true, trace);
-        const second = again.failed ? [] : judge(probe, base, again).detections;
+        // The second look has to happen. When its steps did not run (a slow load) or its fault met nothing, what the first
+        // look showed is neither confirmed nor a flake: the probe is `not-run`, and the reason says what was seen once.
+        const once = `the fault showed ${first.detections.map(d => d.rule).join(', ')} once, and the second run could not confirm it`;
+        if (again.failed) { notRun(`${once}: its steps did not run: ${again.failed}`, again); continue; }
+        if (!again.records.some(r => r.faulted)) { notRun(`${once}: no request met the fault that time`, again); continue; }
+        const second = judge(probe, base, again).detections;
         for (const d of first.detections) {
           if (second.some(s => s.rule === d.rule && s.endpoint === d.endpoint)) { confirmed.push({ probe, index, detection: d, trace }); kept++; } else flakySuppressed++;
         }

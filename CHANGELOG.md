@@ -27,7 +27,8 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
 - **A fault that met no request is not a pass.** A plan with one answer missing drew an error page, the press sent
   nothing, and `sm fault run` said "no findings from 2 probes" with exit 0. That probe is now `not-run` with the
   reason (`no request met the fault: the steps sent no \`POST /graphql CreateOneTask\``) and the run exits 2. A page
-  that throws an error before the first step is `not-run` too.
+  that throws an error before the first step is `not-run` too. So is a probe whose first faulted run showed
+  something and whose second run could not be made (a slow load): it used to be dropped as a flake.
 - **`sm fault` replays a GraphQL app.** Every request to `/graphql` used to be one endpoint with one answer, so a plan
   recorded on a real app drew the wrong data and crashed. An endpoint is now `POST /graphql CreateOneTask`. A route
   takes `"op"` (one operation) and `"vars"` (the variables a request must carry), and routes with the same match

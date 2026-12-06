@@ -3272,6 +3272,9 @@ Two more cases are `not-run`, because the fault tested nothing (23.11):
   \`POST /graphql CreateOneTask\`. The page may not be drawn as it was when the probe was recorded: 14 requests had
   no route.` One exception: a `double-trigger` whose press sent only a query to its endpoint ran, and has nothing to
   repeat.
+- **The second look did not happen.** The first faulted run showed something, and in the run that should confirm it
+  the steps did not run or no request met the fault. That is not a flake to drop: the reason starts `the fault showed
+  sm/runtime-stuck-busy once, and the second run could not confirm it`.
 - **The page threw before the first step.** An uncaught error while the page drew means it is not the page the probe
   was written for. A `ResizeObserver loop` notice is not counted.
 
@@ -3283,7 +3286,7 @@ unhandled rejections. It answers nothing and replaces nothing. It also sets `glo
 before the page's scripts run, so React Plumber's dev overlay leaves the requests to Playwright.
 
 **Before the first step** the page must be drawn. It has `loadTimeoutMs` (30 s) to load; a dev server that hands
-out thousands of modules to each fresh context on a busy machine needs more (23.11). With `ready`, sm waits up to 30 s for it to show; if it never does
+out thousands of modules to each fresh context on a busy machine needs more (23.11). With `ready`, sm waits as long again for it to show; if it never does
 the probe is `not-run`. With no `ready`, sm waits until the page has no request in flight and has started none for
 1000 ms, up to 30 s, then goes on. This count is every request sm answers, from a route, a file or the page's own
 server; an event stream or a web socket is not counted. A page that polls never goes quiet: give it `ready`.
