@@ -182,8 +182,16 @@ node bench/recall/score.mjs repos/outline bench/recall/outline.fixes.json --out 
 node bench/recall/report.mjs
 ```
 
-To score again without the full history, fetch only the labelled commits and their parents (see `rescore` in the
-project notes); `score.mjs` needs nothing else.
+To score again without the full history, fetch only the labelled commits and their parents; `score.mjs` needs
+nothing else:
+
+```sh
+git init -q repos/outline && git -C repos/outline remote add origin https://github.com/outline/outline
+for s in $(node -e 'console.log([...new Set(require("./bench/recall/outline.fixes.json").filter(x => x.is === "state-bug" && x.file).map(x => x.sha))].join(" "))'); do
+  git -C repos/outline fetch -q --depth=2 --filter=blob:none origin $s
+done
+node bench/recall/score.mjs repos/outline bench/recall/outline.fixes.json --out bench/recall/outline.results.json
+```
 
 The candidate files are in `candidates/`, so the labels can be checked against exactly what was sampled. After LLD 1
 (facts from other files) the scorer should check out the whole tree at each commit instead of the file alone; that
