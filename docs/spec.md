@@ -3197,7 +3197,8 @@ normal run. It needs no backend, no database and no login. Design: `docs/lld/fau
 is built (phase 1).
 
 Playwright is an optional peer dependency. Only `sm fault` loads it, by dynamic `import()`; without it the command is
-a usage error (`no-playwright`, exit 2). `sm fault` needs no `.state/config.json`.
+a usage error (`no-playwright`, exit 2). `sm fault` needs no `.state/config.json`. `SM_CHROMIUM` names a Chromium to run
+instead of the one Playwright downloaded.
 
 ### 23.1 The plan
 

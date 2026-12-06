@@ -6,6 +6,8 @@
   can record one) loses its auth and cookie headers, the values of fields named like a secret, and anything that looks
   like a JWT, an API key, a private key or an email. What replaces a value has the same type, so the page still reads
   the answer. `--check` writes nothing and exits 1 when a plan is not safe to commit. Spec section 23.8.
+- **`SM_CHROMIUM` picks the browser `sm fault` runs.** Set it to a Chromium's path on a machine that keeps a build
+  other than the one Playwright downloaded.
 
 ## 0.14.0 (2026-12-06)
 

@@ -128,7 +128,8 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
 export async function runPlan(plan, { cwd, only = null, headed = false, traceDir = null }) {
   const { chromium } = await loadPlaywright(cwd);
   const started = Date.now();
-  const browser = await chromium.launch({ headless: !headed });
+  // SM_CHROMIUM names a Chromium to run instead of the one Playwright downloaded (a machine that keeps another build)
+  const browser = await chromium.launch({ headless: !headed, executablePath: process.env.SM_CHROMIUM || undefined });
   /** @type {{ probe: Probe, index: number, detection: import('./oracle.mjs').Detection, trace: string | null }[]} */
   const confirmed = [];
   /** @type {Record<string, unknown>[]} */
