@@ -2698,8 +2698,37 @@ handler) is overwritten.`` Fix: the functional form. Read: ``\`snippetId\` is re
 wait is out, the code after the wait still acts on the old \`snippetId\`, not the one on screen.`` Fix: a ref kept
 current, or the value taken before the wait and passed on as an argument.
 
+**Wider set shape (2026-12-06).** The set shape is also reported in these forms, each read the same way (a wait, then
+the old value carried into the new one):
+
+- **One step away.** The value handed to the setter is a `const` made after the wait in the same function, and the
+  old state is merged in where the `const` is made: `const next = [...files, url]; setFiles(next)`. A `const` made
+  before the wait is not followed: it was sent with the request, and the answer is filed as the same value.
+- **A toggle.** `setOpen(!open)`, where `!open` is the whole value.
+- **A copy.** `new Set(picked)` and `new Map(byId)` count as merging, like a spread.
+- **A listener.** A function handed to `addEventListener`, `.subscribe(…)` or `.on(…)`, written in the call or given
+  by name, inside an effect that has a dependency list. It waits for as long as the listener stays. Silent when the
+  list names the state or the function (the listener is made again), and when the effect has no list (it runs after
+  every render). A listener added outside an effect is not read.
+- **A class.** `const { items } = this.state` (or `const items = this.state.items`) before the wait, then
+  `this.setState({ items: [...items, x] })` after it: an error, `set:items`, scope `Class.method`. With
+  `this.state.items` written in the call the state is read at that moment, so only a change not applied yet is lost
+  (two answers in one tick). That form is advice, with `detail` `class:<state>`. The updater form
+  (`this.setState(state => …)`) is never reported.
+- **A Zustand action.** Inside the function given to `create` (parameters named `set` and `get`), a local taken from
+  `get()` before the wait (`const { items } = get()`, `const items = get().items`) and merged into `set({ items: … })`
+  after it, under the same key: `set:items`, scope `<store>.<action>`. `set(state => …)` and a `get()` after the wait
+  are not reported.
+
+Numbers for the wider forms, on the seven public apps of 21.4 (57,000 files): 7 new findings, all read. The four in
+function components and hooks are real (cal.com `FileUploader`, Supabase `useSupabaseUpload` and the realtime demo's
+`Chat`, Twenty `useUpdateWorkspaceMemberRole`). The three in classes all read `this.state` in the call and none is
+real, which is why that form is advice. With the earlier 10 of 12, the error-level set shape stands at 14 real of 16.
+None of the mined fixes moved: the five the rule misses are a state set and read in one tick, a value read at render,
+a handler called by a child, a hook value that is not state, and a plain read.
+
 A prop read after a wait is reported when a parent passes its own state for it (21.4). Not read yet: values from
-hooks that are not state (`useParams`, a selector); a listener's callback; a state
+hooks that are not state (`useParams`, a selector); a listener added outside an effect; a state
 set and then read in the same tick (`setTool(next); cursorFor(tool)`, Excalidraw f2d2f97); a handler called by a child
 right after the child set the state (Outline dd2e8f2). Of the six mined `stale-closure` fixes, the rule reports one
 before its fix and none after; the other five are these shapes.
@@ -2745,6 +2774,65 @@ the store (Outline `AuthStore.fetch`, `DocumentsStore.update`), a step of anothe
 another file (Mattermost `WorkTemplateModal`). Reaching them needs two things this version does not have: what a
 function writes kept in the file summaries (21.2 keeps only what it awaits), and a reader found across files (a
 component that reads a store field with no "is it loaded" guard).
+
+#### 21.3.4 `sm/timer-leak`: a timer a component starts and nothing stops (2026-12-06)
+
+A component or hook (a top-level function named like one, that calls a hook) starts a timer, and no path ends it.
+The rule lives in `src/rules/timer-leak.mjs` and needs no table. It reads `setTimeout` and `setInterval`, bare or on
+`window`, `globalThis` or `self`. The handle is the name the call is assigned to (`const id = …`, `id = …`,
+`timer.current = …`); a call written as a statement drops it. A handle that is returned, or handed to another call
+(`timers.set(index, id)`, `ids.push(id)`), is cleared from somewhere the rule does not follow, and is left alone.
+
+An effect's **cleanup** is the function it returns, or the expression of `useEffect(() => stop, [])`. A handle counts
+as cleared when the cleanup names it, or calls a function of the component that names it. A handle kept in a ref
+counts as cleared when any effect's cleanup of the component does so.
+
+Four shapes, each with its `detail` in the key:
+
+1. **`interval:<handle>`** (`interval:dropped` when the handle is dropped). A `setInterval` inside an effect whose
+   cleanup does not clear it, or that has no cleanup. Not reported: an interval whose own callback clears it (a
+   count-up that stops at its last frame); an effect that returns something the rule cannot read (`return stop`
+   where `stop` is not a function of the component, `return subscribe(…)`).
+2. **`again:<function>`**. A `setTimeout` that starts the function it sits in (`setTimeout(tick, n)` or
+   `setTimeout(() => tick(), n)` inside `tick`), where the function is in an effect or an effect uses it. Reported
+   when the cleanup does not clear the handle. Also reported when it does, but the function waits before it starts
+   the timer again (an `await`, or a `.then` callback): while the request is out there is no timer to clear, and the
+   answer starts the next round (Supabase `LiveButton`, 8bebf82). Silent when the restart sits under a test, or
+   after an early return, that asks whether the run is still wanted: a name the cleanup assigns (`isActive = false`),
+   an aborted signal, or a name that reads like one (`mounted`, `cancelled`, `disposed`, `stopped`).
+3. **`spinner:<setter>`**. In an async function, a `setTimeout` whose callback calls a setter, started before an
+   `await` of the same function, where the same setter is called again after the await. Reported unless
+   `clearTimeout(handle)` is on every way out: in a `finally`, after a `try` that catches, or both in the `catch` and
+   on the way through. Otherwise the timer can fire after the work is over, and its value is the last one.
+4. **`unmount:<ref>`**. A timer kept in a ref's `.current` that no effect's cleanup clears, when it is a
+   `setInterval`, or a `setTimeout` whose callback sets state (Outline `useIdle`, 3cc39e6).
+
+All four are advice. Numbers, on the seven public apps (57,000 files), every finding read:
+
+| Shape | First run | Real | What changed | Now |
+| --- | --- | --- | --- | --- |
+| interval | 6 | 1 | five were count-ups that clear themselves at the last frame: no longer reported | 0 |
+| again | 2 | 0 | both put their handles in a map the cleanup clears: no longer reported | 0 |
+| spinner | 1 | 0 | the awaited call catches its own failure, so it cannot throw | 1 |
+| unmount | 21 | 2 | seven had a cleanup given by name (`useEffect(() => clearTimers, [])`): now read | 14 |
+
+The 14 `unmount` findings left are all what the rule says, a timer no cleanup clears. In 12 the late timer only sets
+the state of a component that is gone, which React ignores. Two do more: Mattermost's user search sends its filter to
+the store after the page is left, and Plane's `useAutoScroller` leaves an interval running. No shape reaches 10
+findings at three real in four, so none is an error.
+
+Of the three mined `timer-leak` fixes the rule reports two before the fix and none after: Outline `useIdle`
+(`unmount`) and Supabase `LiveButton` (`again`). The third label, Excalidraw 26d2296, is not a fix: that commit adds
+the delayed spinner and its `clearTimeout` together, and the file before it has no timer.
+
+Messages: interval, ``The `setInterval` on line 20 is started in an effect, and the effect's cleanup does not clear
+`id`: it keeps ticking after the component is gone, and each new run of the effect starts one more.`` Again, after a
+wait: ``\`fetchData\` starts itself again with `setTimeout` on line 56, after the await on line 55. The effect's
+cleanup clears `timeoutId`, but while that wait is out there is no timer to clear: when the answer comes, line 56
+starts the next round, and it goes on after the effect has ended.`` Fix: a flag the cleanup sets, asked before
+starting again.
+
+Not read yet: `requestAnimationFrame` loops; a timer started in a class component; a handle kept in a map or list.
 
 ### 21.4 How a component is used by the files that render it (2026-12-04)
 

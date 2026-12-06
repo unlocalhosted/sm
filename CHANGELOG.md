@@ -17,6 +17,18 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
   `onPress` and `<Form handleSubmit>` too, and through `form.handleSubmit(onSave)`. A validation return, `setError(null)`,
   `disabled={!name}` and a disabled field inside the form no longer count as stopping a second press. Of 13 real
   double-submit fixes mined from open-source apps it now reports 5 before the fix (was 0), and none after.
+- **`sm/stale-closure` reads more ways of writing the same mistake.** A setter after a wait is now also reported when
+  the old value goes through a local first (`const next = [...items, x]; setItems(next)`), is flipped
+  (`setOpen(!open)`) or copied (`new Set(picked)`), in a listener an effect adds once (`addEventListener`,
+  `.subscribe`, `.on`), in a class that took the value from `this.state` before the wait, and in a Zustand action
+  that took it from `get()` before the wait. On seven public apps this adds 7 findings: the 4 in function components
+  and hooks are real; the 3 in classes read `this.state` at the moment of the call and are not, so that form is
+  advice (`class:<state>`). The error-level shape now stands at 14 real of 16 read.
+- **New rule `sm/timer-leak`**, advice: an interval an effect starts and its cleanup does not clear, a `setTimeout`
+  loop that survives the cleanup, a delayed spinner whose timer is not cleared on every way out, and a timer kept in
+  a ref that no cleanup clears. It reports 2 of the 3 mined timer fixes before the fix and none after (the third
+  commit is not a fix). On seven public apps it reports 15 findings; 2 do harm, the rest are timers that only set the
+  state of a component that is gone. It stays advice until a shape is real three times in four on ten findings.
 - Known clients: tRPC's `mutateAsync` (its hooks wrap TanStack Query's, so it throws on an error). Apollo's
   `useMutation` function stays out: no page of its docs says what its promise does on an error.
 - A finding in a component written as an arrow with no state of its own is now keyed `module.<Name>` (was `module`),
