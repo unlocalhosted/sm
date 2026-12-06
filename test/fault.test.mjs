@@ -22,7 +22,7 @@ const ROUTES = [
 const PROBES = {
   stuck: { kind: 'fail-once', name: 'save fails', trigger: [{ click: '#save' }] },
   double: { kind: 'double-trigger', name: 'invite twice', trigger: [{ click: '#invite' }] },
-  race: { kind: 'reverse-order', name: 'two searches', trigger: [{ type: '#q', value: 'pa' }, { type: '#q', value: 'r' }] },
+  race: { kind: 'reverse-order', name: 'two searches', trigger: [{ fill: '#q', value: 'pa' }, { type: '#q', value: 'r' }] },
   slow: { kind: 'slow', name: 'total before load', delayMs: 600, trigger: [{ click: '#load' }, { click: '#total' }] },
 };
 
