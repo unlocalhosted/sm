@@ -1,11 +1,28 @@
 {
   "file": "web/components/issues/delete-issue-modal.tsx",
   "line": 30,
-  "ready": "text=Are you sure you want to delete issue",
+  "ready": "text=PLN-12 Fix login redirect",
   "routes": [
-    { "match": "DELETE /api/workspaces/acme/projects/7/issues/12/", "status": 204, "body": "" }
+    {
+      "match": "DELETE /api/workspaces/acme/projects/7/issues/12/",
+      "status": 204,
+      "body": ""
+    }
   ],
   "probes": [
-    { "kind": "fail-once", "name": "delete fails", "trigger": [{ "click": "button:has-text(\"Delete Issue\")" }] }
+    {
+      "kind": "fail-once",
+      "name": "delete fails",
+      "trigger": [
+        {
+          "click": "button:has-text(\"Delete Issue\")"
+        }
+      ],
+      "prep": [
+        {
+          "click": "li >> button:has-text(\"Delete\")"
+        }
+      ]
+    }
   ]
 }

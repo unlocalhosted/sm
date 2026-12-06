@@ -9,7 +9,7 @@ import { DeleteIssueModal } from '@target'
 import { ToastContextProvider } from '@repo/web/contexts/toast.context'
 
 function Page() {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const [gone, setGone] = useState(false)
   const remove = async () => {
     const r = await fetch('/api/workspaces/acme/projects/7/issues/12/', { method: 'DELETE' })
