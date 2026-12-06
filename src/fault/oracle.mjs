@@ -23,7 +23,7 @@ export function leaves(value, into = new Set()) {
 }
 
 /**
- * @param {{ kind: string }} probe @param {Run} base the steps with no fault @param {Run} run the same steps with the fault
+ * @param {{ kind: string, times?: number }} probe @param {Run} base the steps with no fault @param {Run} run the same steps with the fault
  * @returns {{ detections: Detection[], note: string | null }}
  */
 export function judge(probe, base, run) {
@@ -44,8 +44,12 @@ export function judge(probe, base, run) {
     const stuck = run.end.busy.filter(b => !run.t0.busy.some(x => x.at === b.at) && !base.end.busy.some(x => x.at === b.at));
     if (stuck.length && run.settled) {
       const b = stuck[0];
+      const times = faulted.filter(r => r.endpoint === endpoint).length;
+      // the control by its own words; its place in the page only when that starts at an id, which a person can search for
+      const tag = (b.at.split('>').at(-1) ?? '').replace(/[#:].*$/, '');
+      const what = b.text ? `the ${tag === 'button' || tag === 'input' ? 'button' : `\`${tag}\``} ${quote(b.text, 40)}${b.at.includes('#') ? ` (${b.at})` : ''}` : b.at;
       out.push({ rule: 'sm/runtime-stuck-busy', level: 'error', endpoint,
-        message: `After \`${endpoint}\` failed, ${b.at} ${b.text ? `(${quote(b.text, 40)}) ` : ''}stayed ${b.why === 'disabled' ? 'disabled' : `busy (${b.why})`} with no request left to wait for. With no failure the same steps leave it free.`,
+        message: `After \`${endpoint}\` failed${times > 1 ? ` ${times} times in a row` : ''}, ${what} stayed ${b.why === 'disabled' ? 'disabled' : `busy (${b.why})`} with no request left to wait for. With no failure the same steps leave it free.`,
         fix: 'Put the waiting flag back when the request fails too: reset it in `finally`, or in the `catch` as well as after the `await`.' });
     }
     const uncaught = run.end.rejections.filter(e => !base.end.rejections.includes(e));

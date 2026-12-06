@@ -94,6 +94,84 @@ test('fault: a plan with a typo is a usage error, before any browser starts', ()
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
+/** Runs the real command on a plan. @param {Record<string, any>} plan @param {string[]} [more] */
+function runPlan(plan, more = []) {
+  const cwd = mkdtempSync(join(tmpdir(), 'sm-fault-'));
+  writeFileSync(join(cwd, 'plan.json'), JSON.stringify({ dir: fixture('fault'), routes: ROUTES, ...plan }));
+  const r = spawnSync(process.execPath, [BIN, 'fault', 'run', '--plan', 'plan.json', ...more], { cwd, encoding: 'utf8' });
+  rmSync(cwd, { recursive: true, force: true });
+  return { cwd, status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+test('fault: a page that is drawn 5 s after it loads is probed once it is ready, with `ready` and without it', { skip }, () => {
+  // the button is on the page at once and does nothing until the first answer is back, 5 s later: a press before that sends no request
+  const routes = [...ROUTES, { match: 'GET /api/boot', json: { ok: true }, delayMs: 5000 }];
+  const plan = { url: 'http://sm-fault.localhost/late.html', file: 'src/late.js', line: 4, busyHoldMs: 400, routes, probes: [PROBES.stuck] };
+  for (const [how, r] of /** @type {const} */ ([['ready', runPlan({ ...plan, probes: [{ ...PROBES.stuck, ready: 'text=Ready' }] })], ['quiet', runPlan(plan)]])) {
+    const answer = json(r);
+    assert.equal(r.status, 1, `${how}: ${r.stdout}`);
+    assert.equal(answer.probes[0].status, 'ran', how);
+    assert.deepEqual(answer.probes[0].faulted, ['POST /api/project'], how);
+    assert.deepEqual(answer.findings.map((/** @type {any} */ f) => f.rule), ['sm/runtime-stuck-busy'], how);
+  }
+});
+
+test('fault: each probe starts on its own page, and its finding is at its own file and line under its label', { skip }, () => {
+  const r = runPlan({ url: 'http://sm-fault.localhost/stuck.html', file: 'src/stuck.js', line: 7, busyHoldMs: 400, probes: [
+    PROBES.stuck,
+    { ...PROBES.double, url: '/double.html', ready: 'text=Invite a teammate', label: 'Send invite', file: 'src/Invite.tsx', line: 31 },
+    { ...PROBES.stuck, name: 'save fails, by its full address', url: 'http://sm-fault.localhost/stuck.html?again', label: 'Save', file: 'src/Rename.tsx' },
+  ] });
+  const answer = json(r);
+  assert.equal(r.status, 1, r.stdout);
+  assert.deepEqual(answer.probes.map((/** @type {any} */ p) => p.status), ['ran', 'ran', 'ran']);
+  const at = answer.findings.map((/** @type {any} */ f) => `${f.file}:${f.line} ${f.rule}`);
+  // sorted by file: the probe's own file and line where it has them (a file with no line is line 1), the plan's where it has none
+  assert.deepEqual(at, ['src/Invite.tsx:31 sm/runtime-duplicate-mutation', 'src/Rename.tsx:1 sm/runtime-stuck-busy', 'src/stuck.js:7 sm/runtime-stuck-busy']);
+  assert.match(answer.findings[0].message, /^"Send invite": A second press /);
+  assert.match(answer.findings[1].message, /^"Save": After `POST \/api\/project` failed, the button "Saving\.\.\." \(button#save\) stayed disabled/);
+  assert.doesNotMatch(answer.findings[2].message, /^"/);
+});
+
+test('fault: a failed request the page sends again and gets answered is handled, not stuck', { skip }, () => {
+  // one 500, then the page's own retry is answered: 1 s later (inside the quiet wait) and 3 s later (inside the watch on a busy control)
+  for (const gap of [1000, 3000]) {
+    const r = runPlan({ url: `http://sm-fault.localhost/retry.html?gap=${gap}`, file: 'src/retry.js', line: 9, probes: [PROBES.stuck] });
+    const answer = json(r);
+    assert.equal(r.status, 0, `${gap}: ${r.stdout}`);
+    assert.deepEqual(answer.findings, [], String(gap));
+    assert.equal(answer.probes[0].requests, 2, String(gap));
+    assert.deepEqual(answer.probes[0].faulted, ['POST /api/project'], String(gap));
+  }
+});
+
+test('fault: `times` fails the endpoint that many times in a row, so a page whose retries run out is seen', { skip }, () => {
+  // the page tries three times. Failed twice, the third try is answered; failed three times, it gives up with its button disabled
+  const plan = (/** @type {number} */ times, fixed = false) => ({ url: `http://sm-fault.localhost/retry.html?gap=300${fixed ? '&fixed' : ''}`, file: 'src/retry.js', line: 9, busyHoldMs: 400, probes: [{ ...PROBES.stuck, times }] });
+  const twice = runPlan(plan(2)), thrice = runPlan(plan(3)), fixed = runPlan(plan(3, true));
+  assert.equal(twice.status, 0, twice.stdout);
+  assert.equal(json(twice).probes[0].requests, 3);
+  assert.equal(thrice.status, 1, thrice.stdout);
+  assert.deepEqual(json(thrice).findings.map((/** @type {any} */ f) => f.rule), ['sm/runtime-stuck-busy']);
+  assert.match(json(thrice).findings[0].message, /failed 3 times in a row, the button "Saving\.\.\." \(button#save\) stayed disabled/);
+  assert.equal(json(thrice).probes[0].requests, 3);
+  assert.equal(fixed.status, 0, fixed.stdout);
+  assert.deepEqual(json(fixed).findings, []);
+});
+
+test('fault: a probe field of the wrong kind is a usage error', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'sm-fault-'));
+  try {
+    const ok = { kind: 'fail-once', trigger: [{ click: '#x' }] };
+    for (const plan of [{ probes: [{ ...ok, times: 0 }] }, { probes: [{ ...ok, kind: 'slow', times: 2 }] }, { probes: [{ ...ok, url: 7 }] }, { probes: [{ ...ok, label: '' }] }, { stepTimeoutMs: '15s', probes: [ok] }, { url: '/tasks', probes: [ok] }]) {
+      writeFileSync(join(cwd, 'plan.json'), JSON.stringify({ dir: '.', ...plan }));
+      const r = spawnSync(process.execPath, [BIN, 'fault', 'run', '--plan', 'plan.json'], { cwd, encoding: 'utf8' });
+      assert.equal(r.status, 2, JSON.stringify(plan));
+      assert.equal(JSON.parse(r.stdout).error.code, 'bad-plan', JSON.stringify(plan));
+    }
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
 // One `/graphql` endpoint, three operations (spec 23.9): the queries `Viewer` and `Tasks`, the mutation `CreateOneTask`.
 // The plan answers each by name; `Tasks` twice in order (before and after the new task) and twice more by its variables.
 const GQL_ROUTES = [

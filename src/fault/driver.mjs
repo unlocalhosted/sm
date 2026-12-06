@@ -12,8 +12,8 @@ import { judge } from './oracle.mjs';
 /**
  * @typedef {{ click?: string, fill?: string, type?: string, press?: string, wait?: number, value?: string, timeout?: number }} Step
  * @typedef {{ name?: string, kind: 'fail-once' | 'slow' | 'reverse-order' | 'double-trigger', prep?: Step[], trigger: Step[], endpoint?: string, status?: number,
- *   transport?: 'http' | 'abort', delayMs?: number, after?: 'response', gapMs?: number, file?: string, line?: number }} Probe
- * @typedef {{ url?: string, dir?: string, ready?: string, file?: string, line?: number, busyHoldMs?: number, routes: import('./controller.mjs').Route[], probes: Probe[] }} Plan
+ *   transport?: 'http' | 'abort', delayMs?: number, after?: 'response', gapMs?: number, times?: number, url?: string, ready?: string, label?: string, file?: string, line?: number }} Probe
+ * @typedef {{ url?: string, dir?: string, ready?: string, file?: string, line?: number, busyHoldMs?: number, stepTimeoutMs?: number, quietMs?: number, judgeMaxMs?: number, routes: import('./controller.mjs').Route[], probes: Probe[] }} Plan
  */
 
 export const KINDS = ['fail-once', 'slow', 'reverse-order', 'double-trigger'];
@@ -32,9 +32,15 @@ export async function loadPlaywright(cwd) {
 /** @param {number} ms */
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
-/** @param {import('playwright').Page} page @param {Step} step */
-async function act(page, step) {
-  const timeout = step.timeout ?? 3000;
+/** The page every request is answered on when a plan names no server. */
+const HOME = 'http://sm-fault.localhost/';
+
+/** The page a probe starts on: its own `url` (a path is read against the plan's), else the plan's. @param {Plan} plan @param {Probe} probe */
+export const pageOf = (plan, probe) => new URL(probe.url ?? plan.url ?? HOME, plan.url ?? HOME).href;
+
+/** @param {import('playwright').Page} page @param {Step} step @param {number} [stepTimeoutMs] */
+async function act(page, step, stepTimeoutMs = 15000) {
+  const timeout = step.timeout ?? stepTimeoutMs;
   if (step.click) await page.locator(step.click).first().click({ timeout });
   else if (step.fill) await page.locator(step.fill).first().fill(step.value ?? '', { timeout });
   else if (step.type) await page.locator(step.type).first().pressSequentially(step.value ?? '', { timeout });
@@ -56,13 +62,28 @@ async function settle(page, ctl, quietMs = 250, maxWaitMs = 4500) {
 }
 
 /**
+ * Waits until no request is in flight and none has started or ended for `quietMs`. False when `deadline` came first.
+ * @param {ReturnType<typeof createController>} ctl @param {number} quietMs @param {number} deadline
+ */
+async function networkQuiet(ctl, quietMs, deadline) {
+  while (!ctl.netQuiet(quietMs)) {
+    if (Date.now() >= deadline) return false;
+    await sleep(40);
+  }
+  return true;
+}
+
+/**
  * One run of a probe's steps in a fresh context, with or without its fault.
  * @param {import('playwright').Browser} browser @param {Plan} plan @param {Probe} probe @param {boolean} faulted @param {string | null} [traceTo]
  * @returns {Promise<import('./oracle.mjs').Run>}
  */
 async function runOnce(browser, plan, probe, faulted, traceTo = null) {
   // A `.localhost` name is a secure context, so `crypto.randomUUID`, the clipboard and service workers behave as on https. Nothing is asked of DNS: every request is answered here.
-  const url = plan.url ?? 'http://sm-fault.localhost/';
+  const url = pageOf(plan, probe);
+  const ready = probe.ready ?? plan.ready;
+  /** @param {Step} step */
+  const step = s => act(page, s, plan.stepTimeoutMs);
   const context = await browser.newContext();
   if (traceTo) await context.tracing.start({ screenshots: true, snapshots: true });
   await context.addInitScript(initScript);
@@ -76,13 +97,15 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
   let t0 = empty, mid = null, second = null;
   try {
     await page.goto(url, { waitUntil: 'load' });
-    if (plan.ready) await page.locator(plan.ready).first().waitFor({ timeout: 10000 });
+    // The page is drawn when `ready` shows; with no `ready`, when it has asked for nothing for a second (23.4).
+    if (ready) await page.locator(ready).first().waitFor({ timeout: 30000 });
+    else await networkQuiet(ctl, 1000, Date.now() + 30000);
     await settle(page, ctl);
-    for (const step of probe.prep ?? []) { await act(page, step); await settle(page, ctl); }
+    for (const s of probe.prep ?? []) { await step(s); await settle(page, ctl); }
     t0 = await snap();
     ctl.arm(faulted ? probe : null);
     if (probe.kind === 'double-trigger') {
-      for (const step of probe.trigger) await act(page, step);
+      for (const s of probe.trigger) await step(s);
       const press = probe.trigger.at(-1);
       if (faulted && press?.click) {
         if (probe.after === 'response') {
@@ -95,21 +118,32 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
         ctl.release();
       }
     } else if (probe.kind === 'reverse-order') {
-      for (const step of probe.trigger) {
-        await act(page, step);
+      for (const s of probe.trigger) {
+        await step(s);
         if (!faulted) await settle(page, ctl);
         else if (!ctl.heldCount()) await ctl.waitHeld(1000);
       }
       if (faulted) { await settle(page, ctl); mid = await snap(); ctl.release(); }
     } else {
       // `slow` is the person acting before the answer is back, so under it the steps do not wait for the page.
-      for (const step of probe.trigger) { await act(page, step); if (!(faulted && probe.kind === 'slow')) await settle(page, ctl); }
+      for (const s of probe.trigger) { await step(s); if (!(faulted && probe.kind === 'slow')) await settle(page, ctl); }
     }
-    const settled = await settle(page, ctl);
+    let settled = await settle(page, ctl);
     let end = await snap();
-    if (faulted && probe.kind === 'fail-once' && end.busy.some(b => !t0.busy.some((/** @type {any} */ x) => x.at === b.at))) {
-      await sleep(plan.busyHoldMs ?? 2500);   // a retry on a timer may still free it: look again
-      end = await snap();
+    if (faulted && probe.kind === 'fail-once') {
+      // An app may send a failed request again. The page is judged only when nothing is in flight and nothing new has
+      // started for `quietMs`; while a control is still busy it is watched for `busyHoldMs` more, and a retry in that
+      // time starts the wait again. `judgeMaxMs` ends it either way (23.4).
+      const quietMs = plan.quietMs ?? 1500, hold = plan.busyHoldMs ?? 6000, deadline = Date.now() + (plan.judgeMaxMs ?? 15000);
+      const busyNow = () => end.busy.some(b => !t0.busy.some((/** @type {any} */ x) => x.at === b.at));
+      const look = async () => { const quiet = await networkQuiet(ctl, quietMs, deadline); settled = (await settle(page, ctl)) && quiet && ctl.netQuiet(0); end = await snap(); };
+      await look();
+      let seen = ctl.started(), until = Date.now() + hold;
+      while (busyNow() && Date.now() < Math.min(until, deadline)) {
+        await sleep(100);
+        if (ctl.started() !== seen) { await look(); seen = ctl.started(); until = Date.now() + hold; } else end = await snap();
+      }
+      if (ctl.started() !== seen) await look();
     }
     return { t0, mid, end, second: /** @type {any} */ (second), settled, records: ctl.records.filter(r => r.armed), unmatched: ctl.unmatched };
   } catch (error) {
@@ -174,10 +208,17 @@ export function readPlan(raw, cwd) {
   const bad = (/** @type {string} */ m) => new UsageError('bad-plan', m);
   if (!raw || typeof raw !== 'object') throw bad('The fault plan is not a JSON object.');
   if (!Array.isArray(raw.probes) || !raw.probes.length) throw bad('The fault plan has no `probes`.');
-  if (!raw.url && !raw.dir) throw bad('The fault plan needs `dir` (a folder of built files) or `url` (a local server that is running).');
+  const full = (/** @type {unknown} */ u) => typeof u === 'string' && /^https?:\/\//.test(u);
+  if (!raw.url && !raw.dir && !raw.probes.every((/** @type {any} */ p) => full(p?.url))) throw bad('The fault plan needs `dir` (a folder of built files) or `url` (a local server that is running).');
+  if (raw.url !== undefined && !full(raw.url)) throw bad('The plan\'s `url` is a full URL ("http://localhost:5173/tasks").');
+  const ms = (/** @type {string} */ name, /** @type {unknown} */ v) => { if (v !== undefined && !(typeof v === 'number' && v >= 0)) throw bad(`\`${name}\` is a number of milliseconds.`); };
+  for (const name of ['stepTimeoutMs', 'quietMs', 'judgeMaxMs', 'busyHoldMs']) ms(name, raw[name]);
   for (const [i, p] of raw.probes.entries()) {
     if (!KINDS.includes(p?.kind)) throw bad(`probes[${i}].kind is ${JSON.stringify(p?.kind)}; it is one of ${KINDS.join(', ')}.`);
     if (!Array.isArray(p.trigger) || !p.trigger.length) throw bad(`probes[${i}] has no \`trigger\` steps.`);
+    for (const name of ['url', 'ready', 'label', 'file']) if (p[name] !== undefined && (typeof p[name] !== 'string' || !p[name])) throw bad(`probes[${i}].${name} is a string.`);
+    if (p.times !== undefined && !(Number.isInteger(p.times) && p.times >= 1)) throw bad(`probes[${i}].times is how many times in a row the endpoint fails: a whole number, 1 or more.`);
+    if (p.times !== undefined && p.kind !== 'fail-once') throw bad(`probes[${i}].times is for \`fail-once\`; this probe is \`${p.kind}\`.`);
   }
   for (const [i, r] of (raw.routes ?? []).entries()) if (typeof r?.match !== 'string') throw bad(`routes[${i}] has no \`match\` ("GET /api/items").`);
   for (const [i, r] of (raw.routes ?? []).entries()) {

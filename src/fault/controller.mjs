@@ -9,7 +9,7 @@ import picomatch from 'picomatch';
 
 /**
  * @typedef {{ match: string, op?: string, vars?: Record<string, unknown>, query?: Record<string, string>, status?: number, json?: unknown, body?: string, headers?: Record<string, string>, delayMs?: number }} Route
- * @typedef {{ kind: 'fail-once' | 'slow' | 'reverse-order' | 'double-trigger', endpoint?: string, status?: number, transport?: 'http' | 'abort', delayMs?: number, after?: 'response' }} Fault
+ * @typedef {{ kind: 'fail-once' | 'slow' | 'reverse-order' | 'double-trigger', endpoint?: string, status?: number, transport?: 'http' | 'abort', delayMs?: number, after?: 'response', times?: number }} Fault
  * @typedef {{ seq: number, method: string, url: string, endpoint: string, path: string, op: string | null, mutation: boolean, bodyHash: string, idempotencyKey: string | null,
  *   armed: boolean, status: number | 'aborted' | null, held: boolean, faulted: boolean, answer: unknown, tStart: number, tEnd: number | null }} Recorded
  */
@@ -138,6 +138,13 @@ export function createController({ origin, dir = null, routes }) {
   let open = 0;            // requests being answered that no fault holds
   let lastActivity = Date.now();
   let slowed = false;
+  /** How many times `fail-once` has failed each endpoint: it fails `times` in a row (1), then the endpoint answers. @type {Map<string, number>} */
+  const failed = new Map();
+  // Every request the page starts, answered here or passed to its own server (23.4). A stream that never ends is not waited for.
+  /** @type {Set<import('playwright').Request>} */
+  const flying = new Set();
+  let started = 0;
+  let lastRequest = Date.now();
   /** @type {{ record: Recorded, release: () => void }[]} */
   let held = [];
   /** @type {(() => void)[]} */
@@ -220,7 +227,8 @@ export function createController({ origin, dir = null, routes }) {
     };
 
     const hit = armed && fault && targets(record);
-    if (hit && fault?.kind === 'fail-once') {
+    if (hit && fault?.kind === 'fail-once' && (failed.get(record.endpoint) ?? 0) < (fault.times ?? 1)) {
+      failed.set(record.endpoint, (failed.get(record.endpoint) ?? 0) + 1);
       record.faulted = true;
       record.tEnd = lastActivity = Date.now();
       if (fault.transport === 'abort') { record.status = 'aborted'; return route.abort('failed').catch(() => {}); }
@@ -243,7 +251,17 @@ export function createController({ origin, dir = null, routes }) {
   return {
     records, unmatched,
     /** @param {import('playwright').BrowserContext} context */
-    attach: context => context.route('**/*', handle),
+    attach: context => {
+      context.on('request', r => { if (['eventsource', 'websocket'].includes(r.resourceType())) return; flying.add(r); started++; lastRequest = Date.now(); });
+      const done = (/** @type {import('playwright').Request} */ r) => { if (flying.delete(r)) lastRequest = Date.now(); };
+      context.on('requestfinished', done);
+      context.on('requestfailed', done);
+      return context.route('**/*', handle);
+    },
+    /** How many requests the page has started. */
+    started: () => started,
+    /** True when no request is in flight and none has started or ended for `quietMs`. @param {number} quietMs */
+    netQuiet: quietMs => flying.size === 0 && Date.now() - lastRequest >= quietMs,
     /** From here on requests count as the trigger's, and `f` (when given) is applied to them. @param {Fault | null} f */
     arm(f) { armed = true; fault = f; },
     /** Lets every held answer go, oldest first. */

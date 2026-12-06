@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rename, with retries</title>
+<h1>Project name</h1>
+<input id="name" value="Quarry">
+<button id="save">Save</button>
+<p id="note"></p>
+<script>
+  // A page that sends a failed request again: three tries in all, `?gap=` ms apart (1000). When the last one fails it
+  // gives up and the button stays disabled (the bug). `?fixed` frees the button and says so.
+  const params = new URLSearchParams(location.search);
+  const FIXED = params.has('fixed'), GAP = Number(params.get('gap') ?? 1000), TRIES = 3;
+  const save = document.getElementById('save'), note = document.getElementById('note');
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    save.textContent = 'Saving...';
+    for (let i = 0; i < TRIES; i++) {
+      if (i) await new Promise(done => setTimeout(done, GAP));
+      const r = await fetch('/api/project', { method: 'POST', body: JSON.stringify({ name: document.getElementById('name').value }) }).catch(() => null);
+      if (r?.ok) { save.disabled = false; save.textContent = 'Save'; note.textContent = 'Saved'; return; }
+    }
+    if (FIXED) { save.disabled = false; save.textContent = 'Save'; note.textContent = 'Could not save. Try again.'; }
+  });
+</script>

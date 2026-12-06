@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rename, drawn late</title>
+<h1>Project name</h1>
+<input id="name" value="Quarry">
+<button id="save">Save</button>
+<p id="state">Loading...</p>
+<p id="note"></p>
+<script>
+  // A page that is not ready when it loads: the button is there, but it does nothing until the app's first answer is
+  // back (the route answers after 5 s). A press before that sends no request. The bug is the one in stuck.html.
+  const save = document.getElementById('save'), note = document.getElementById('note');
+  fetch('/api/boot').then(r => r.json()).then(() => {
+    document.getElementById('state').textContent = 'Ready';
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      save.textContent = 'Saving...';
+      const r = await fetch('/api/project', { method: 'POST', body: JSON.stringify({ name: document.getElementById('name').value }) });
+      if (!r.ok) return;                      // the bug: the button stays disabled
+      save.disabled = false;
+      save.textContent = 'Save';
+      note.textContent = 'Saved';
+    });
+  });
+</script>
