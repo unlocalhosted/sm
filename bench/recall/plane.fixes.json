@@ -2081,11 +2081,11 @@
   "subject": "fix: delete issue mutation & toast (#3079)",
   "file": "web/components/issues/delete-issue-modal.tsx",
   "fn": "DeleteIssueModal.handleIssueDelete",
-  "class": "stuck-wait",
+  "class": "fail-path",
   "where": "useState",
   "is": "state-bug",
   "by": "model",
-  "note": "isDeleteLoading set true and reset only on success; a catch now handles failure"
+  "note": "the delete failed with nothing caught and nothing shown; the reset was already in a finally (relabelled 2026-12-06, was stuck-wait)"
  },
  {
   "sha": "26d37fbd38f9058a93374766bc8cfdd7194ba17d",
