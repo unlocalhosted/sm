@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tasks</title>
+<h1 id="hello">…</h1>
+<input id="q" placeholder="Search tasks">
+<ul id="tasks"></ul>
+<input id="title" value="Call the bank">
+<button id="add">Add task</button>
+<button id="refresh">Refresh</button>
+<p id="status"></p>
+<p id="error" role="alert"></p>
+<script>
+  // One endpoint, three operations: the queries `Viewer` and `Tasks`, the mutation `CreateOneTask`.
+  // `?fixed`: Add is disabled while its request is out and freed when it fails, and a search answer is dropped when a
+  // newer search has started since.
+  const FIXED = location.search.includes('fixed');
+  const VIEWER = '# who is signed in\nquery Viewer { viewer { name } }';
+  const TASKS = 'query Tasks($q: String) { tasks(q: $q) { id title } }';
+  const CREATE = 'fragment T on Task { id title }\nmutation CreateOneTask($title: String!) { createOneTask(title: $title) { ...T } }';
+  const $ = id => document.getElementById(id);
+  /** `named`: send `operationName`; without it the server (and sm) reads the name from the document. */
+  const post = (query, variables, operationName) => fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables, ...(operationName ? { operationName } : {}) }) });
+  async function gql(query, variables, operationName) {
+    const r = await post(query, variables, operationName);
+    if (!r.ok) throw new Error('GraphQL failed: ' + r.status);
+    return (await r.json()).data;
+  }
+  const viewer = async () => { $('hello').textContent = 'Hello, ' + (await gql(VIEWER, {})).viewer.name; };
+  const show = tasks => { $('tasks').innerHTML = tasks.map(t => `<li>${t.title}</li>`).join(''); };
+  const list = async () => show((await gql(TASKS, { q: '' }, 'Tasks')).tasks);
+
+  let latest = 0;
+  $('q').addEventListener('input', async e => {
+    const mine = ++latest;
+    const pending = gql(TASKS, { q: e.target.value }, 'Tasks');
+    viewer();   // every search also asks who is signed in: another operation on the same path, between the two searches
+    const { tasks } = await pending;
+    if (FIXED && mine !== latest) return;
+    show(tasks);
+  });
+
+  $('refresh').addEventListener('click', list);
+
+  $('add').addEventListener('click', async () => {
+    $('status').textContent = 'Saving…';
+    $('status').setAttribute('aria-busy', 'true');
+    viewer();   // a query that goes out with the mutation: a fault aimed at the mutation must leave it alone
+    if (FIXED) {
+      $('add').disabled = true;
+      try {
+        const r = await post(CREATE, { title: $('title').value }, 'CreateOneTask');
+        if (r.ok) await list(); else $('error').textContent = 'The task was not saved. Try again.';
+      } finally { $('add').disabled = false; $('status').textContent = ''; $('status').removeAttribute('aria-busy'); }
+      return;
+    }
+    const r = await post(CREATE, { title: $('title').value }, 'CreateOneTask');
+    if (!r.ok) return;   // the bug: "Saving…" is never taken down
+    await list();
+    $('status').textContent = '';
+    $('status').removeAttribute('aria-busy');
+  });
+
+  viewer();
+  list();
+</script>

@@ -161,7 +161,7 @@ export async function runPlan(plan, { cwd, only = null, headed = false, traceDir
           if (second.some(s => s.rule === d.rule && s.endpoint === d.endpoint)) { confirmed.push({ probe, index, detection: d, trace }); kept++; } else flakySuppressed++;
         }
       }
-      probes.push({ name, kind: probe.kind, status: 'ran', ms: Date.now() - t, findings: kept, note: first.note, requests: run.records.length, secondPress: run.second, settled: run.settled });
+      probes.push({ name, kind: probe.kind, status: 'ran', ms: Date.now() - t, findings: kept, note: first.note, requests: run.records.length, faulted: [...new Set(run.records.filter(r => r.faulted).map(r => r.endpoint))], secondPress: run.second, settled: run.settled });
     }
   } finally {
     await browser.close();
