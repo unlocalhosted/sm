@@ -8,6 +8,8 @@
   `onPress` and `<Form handleSubmit>` too, and through `form.handleSubmit(onSave)`. A validation return, `setError(null)`,
   `disabled={!name}` and a disabled field inside the form no longer count as stopping a second press. Of 13 real
   double-submit fixes mined from open-source apps it now reports 5 before the fix (was 0), and none after.
+- Known clients: tRPC's `mutateAsync` (its hooks wrap TanStack Query's, so it throws on an error). Apollo's
+  `useMutation` function stays out: no page of its docs says what its promise does on an error.
 - A finding in a component written as an arrow with no state of its own is now keyed `module.<Name>` (was `module`),
   as a function component already was. Such findings show once as new: `sm baseline write --allow-growth`.
 

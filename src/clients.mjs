@@ -79,6 +79,14 @@ const PACKAGES = {
   '@tanstack/react-query'(trail) {
     return same(trail, ['useMutation', '()', 'mutateAsync']) ? { leaves: true, fails: 'throws', changes: null, what: 'the `mutateAsync` of `useMutation`, which throws on an error' } : null;
   },
+  // https://trpc.io/docs/client/react/useMutation : "The hooks provided by `@trpc/react-query` are a thin wrapper around
+  // @tanstack/react-query." So the `mutateAsync` of `trpc.<path>.useMutation()` is TanStack Query's (the row above) and
+  // throws on an error. The path between `createTRPCReact()` and `useMutation` is the app's own router.
+  '@trpc/react-query'(trail) {
+    const n = trail.length;
+    return n >= 6 && same(trail.slice(0, 2), ['createTRPCReact', '()']) && same(trail.slice(n - 3), ['useMutation', '()', 'mutateAsync'])
+      ? { leaves: true, fails: 'throws', changes: null, what: 'the `mutateAsync` of tRPC\'s `useMutation`, which throws on an error' } : null;
+  },
   // https://supabase.com/docs/reference/javascript/initializing : `createClient` from '@supabase/supabase-js'.
   // https://supabase.com/docs/reference/javascript/select and …/insert : every example reads the failure from the
   // answer, `const { data, error } = await supabase.from(…).select()`. With `throwOnError` it is left unknown.
