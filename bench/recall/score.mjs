@@ -10,7 +10,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const RULES = ['stuck-wait', 'effect-race', 'double-submit', 'late-answer', 'timer-overlap', 'stale-read'];
+/** A bug class whose rule has another name. */
+export const RULE_OF = { 'missing-reset': 'copied-once', 'order-race': 'not-ready' };
+export const RULES = ['stuck-wait', 'effect-race', 'double-submit', 'late-answer', 'stale-answer', 'timer-overlap', 'stale-read', 'stale-closure', 'copied-once', 'not-ready'];
 const BIN = fileURLToPath(new URL('../../src/bin.mjs', import.meta.url));
 const CONFIG = { schema: 1, mode: 'both', include: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs'], exclude: ['**/*.d.ts'] };
 
@@ -63,7 +65,7 @@ for (const label of labels) {
   const before = check(label.file, beforeText), after = check(label.file, afterText);
   if (!before || !after) { results.push({ ...base, checked: false, why: 'sm could not read the file' }); continue; }
   const inFn = list => list.filter(f => sameFn(keyFn(f.key), label.fn));
-  const rule = `sm/${label.class}`;
+  const rule = `sm/${RULE_OF[label.class] ?? label.class}`;
   const ruleBefore = inFn(before).filter(f => f.rule === rule), ruleAfter = inFn(after).filter(f => f.rule === rule);
   results.push({
     ...base, checked: true,
@@ -85,8 +87,8 @@ export function table(rows) {
       const ok = list.filter(r => r.checked);
       const found = ok.filter(r => r.flaggedBefore);
       out.push({
-        sample, class: cls, rule: RULES.includes(cls), fixes: list.length, checked: ok.length,
-        flaggedBefore: found.length, share: RULES.includes(cls) && ok.length >= 10 ? +(found.length / ok.length).toFixed(2) : null,
+        sample, class: cls, rule: RULES.includes(RULE_OF[cls] ?? cls), fixes: list.length, checked: ok.length,
+        flaggedBefore: found.length, share: RULES.includes(RULE_OF[cls] ?? cls) && ok.length >= 10 ? +(found.length / ok.length).toFixed(2) : null,
         cleanAfter: found.filter(r => !r.flaggedAfter).length, stillAfter: found.filter(r => r.flaggedAfter).length,
         otherRuleBefore: ok.filter(r => !r.flaggedBefore && r.otherBefore.length).length,
       });
