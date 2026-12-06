@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Report</title>
+<h1>Monthly report</h1>
+<button id="load">Load</button>
+<button id="total">Show total</button>
+<p id="out"></p>
+<script>
+  // `?fixed`: the total says it is still loading instead of reading rows that are not there yet.
+  const FIXED = location.search.includes('fixed');
+  let report = null;
+  document.getElementById('load').addEventListener('click', async () => {
+    report = await (await fetch('/api/report')).json();
+    document.getElementById('out').textContent = `${report.rows.length} rows loaded`;
+  });
+  document.getElementById('total').addEventListener('click', () => {
+    if (FIXED && !report) { document.getElementById('out').textContent = 'Still loading'; return; }
+    document.getElementById('out').textContent = 'Total: ' + report.rows.reduce((a, r) => a + r.amount, 0);
+  });
+</script>

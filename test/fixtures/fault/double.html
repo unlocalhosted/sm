@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Invite</title>
+<h1>Invite a teammate</h1>
+<input id="email" value="ada@example.com">
+<button id="invite">Send invite</button>
+<ul id="sent"></ul>
+<script>
+  // `?fixed`: the button is disabled while its request is out.
+  const FIXED = location.search.includes('fixed');
+  const invite = document.getElementById('invite');
+  invite.addEventListener('click', async () => {
+    if (FIXED) invite.disabled = true;
+    const r = await fetch('/api/invites', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: document.getElementById('email').value, sentAt: Date.now() }) });
+    const { id } = await r.json();
+    document.getElementById('sent').insertAdjacentHTML('beforeend', `<li>Invite ${id} sent</li>`);
+    invite.disabled = false;
+  });
+</script>

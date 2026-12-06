@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Search</title>
+<h1>Find a city</h1>
+<input id="q" placeholder="Search">
+<ul id="results"></ul>
+<script>
+  // `?fixed`: an answer is dropped when a newer search has started since.
+  const FIXED = location.search.includes('fixed');
+  let latest = 0;
+  document.getElementById('q').addEventListener('input', async e => {
+    const mine = ++latest;
+    const r = await fetch('/api/search?q=' + encodeURIComponent(e.target.value));
+    const { items } = await r.json();
+    if (FIXED && mine !== latest) return;
+    document.getElementById('results').innerHTML = items.map(i => `<li>${i.name}</li>`).join('');
+  });
+</script>

@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rename</title>
+<h1>Project name</h1>
+<input id="name" value="Quarry">
+<button id="save">Save</button>
+<p id="note"></p>
+<script>
+  // `?fixed` is the same page after the fix: the flag is put back in `finally` and the failure is shown.
+  const FIXED = location.search.includes('fixed');
+  const save = document.getElementById('save'), note = document.getElementById('note');
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    save.textContent = 'Saving...';
+    if (FIXED) {
+      try {
+        const r = await fetch('/api/project', { method: 'POST', body: JSON.stringify({ name: document.getElementById('name').value }) });
+        note.textContent = r.ok ? 'Saved' : 'Could not save. Try again.';
+      } catch { note.textContent = 'Could not save. Try again.'; } finally { save.disabled = false; save.textContent = 'Save'; }
+      return;
+    }
+    const r = await fetch('/api/project', { method: 'POST', body: JSON.stringify({ name: document.getElementById('name').value }) });
+    if (!r.ok) return;                      // the bug: the button stays disabled
+    save.disabled = false;
+    save.textContent = 'Save';
+    note.textContent = 'Saved';
+  });
+</script>

@@ -12,9 +12,9 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 import { textOf, github, sarif } from './format.mjs';
 
-const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since', '--format']);
-const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init'];
+const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out']);
+const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace']);
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -578,6 +578,24 @@ function wireGit(root) {
   return { step: 'git', path: target, written: true };
 }
 
+/**
+ * `sm fault run|replay` (spec 23). It needs no `.state/config.json`, and its modules (and Playwright) load only here.
+ * @param {string[]} args @param {Record<string, string | boolean>} flags @param {string} cwd
+ */
+async function faultCommand(args, flags, cwd) {
+  const format = formatOf(flags);
+  const { fault } = await import('./fault/index.mjs');
+  const { code, answer } = await fault(args, flags, cwd);
+  const findings = answer.findings;
+  if (format === 'text') {
+    const shown = findings.map((/** @type {any} */ f) => ({ ...f, fix: `${f.fix}\n  Replay: ${f.runtime.replay}` }));
+    process.stdout.write(shown.length ? textOf(shown, `sm fault: ${shown.length} finding${shown.length > 1 ? 's' : ''} from ${answer.probes.length} probe${answer.probes.length > 1 ? 's' : ''}:`) : `sm fault: no findings from ${answer.probes.length} probe${answer.probes.length > 1 ? 's' : ''}.\n`);
+  } else if (format === 'github') process.stdout.write(github(findings, { prefix: repoPrefix(cwd), list: `${RUN} fault run --format text` }));
+  else if (format === 'sarif') emit(sarif(findings, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, { prefix: repoPrefix(cwd) }));
+  else emit(answer);
+  return code;
+}
+
 /** @param {string[]} argv */
 async function main(argv) {
   const { positional, flags } = parseArgs(argv);
@@ -585,6 +603,7 @@ async function main(argv) {
   if (!command || !COMMANDS.includes(command)) throw new UsageError('unknown-command', `Unknown command \`${command ?? ''}\`. Commands: ${COMMANDS.join(', ')}.`);
   const cwd = process.cwd();
   if (command === 'init') return initCommand(cwd, flags);
+  if (command === 'fault') return faultCommand(args, flags, cwd);
   const root = findRoot(cwd, typeof flags.root === 'string' ? flags.root : undefined);
   if (command === 'cache') {
     if (args[0] !== 'clear') throw new UsageError('unknown-command', 'Unknown cache command. Commands: cache clear.');
