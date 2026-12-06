@@ -25,7 +25,9 @@
    "checked": true,
    "flaggedBefore": false,
    "flaggedAfter": false,
-   "otherBefore": [],
+   "otherBefore": [
+    "sm/copied-once"
+   ],
    "keysBefore": []
   },
   {
@@ -36,10 +38,13 @@
    "where": "store",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/double-submit|apps/web/modules/settings/my-account/profile-view.tsx|ProfileView|onClick:deleteMeMutation.mutate(…)|1",
+    "sm/double-submit|apps/web/modules/settings/my-account/profile-view.tsx|ProfileView|handleSubmit:deleteMeMutation.mutate(…)|1"
+   ]
   },
   {
    "sha": "3d89809e67ccf0523372c0b6e36fd37c64990ede",
@@ -75,10 +80,12 @@
    "where": "store",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/double-submit|apps/web/pages/event-types/index.tsx|EventTypeList|onConfirm:deleteMutation.mutate(…)|1"
+   ]
   },
   {
    "sha": "d7226fc3d4b29eb5c0dbd462073c3606fc586008",
@@ -88,10 +95,12 @@
    "where": "store",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/double-submit|packages/features/ee/teams/components/CreateANewTeamForm.tsx|module.CreateANewTeamForm|handleSubmit:createTeamMutation.mutate(…)|1"
+   ]
   },
   {
    "sha": "7151c65f1a9e10a32848943a0fe7c98fa1bf7314",
@@ -101,10 +110,12 @@
    "where": "store",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/double-submit|apps/web/pages/event-types/[type].tsx|EventTypePage|onConfirm:deleteMutation.mutate(…)|1"
+   ]
   },
   {
    "sha": "2a5361472363006cdfbf038ccd7a35922f081d39",
@@ -140,23 +151,23 @@
    "rule": true,
    "fixes": 8,
    "checked": 8,
-   "flaggedBefore": 0,
+   "flaggedBefore": 4,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 4,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },
   {
    "sample": "words",
    "class": "order-race",
-   "rule": false,
+   "rule": true,
    "fixes": 2,
    "checked": 2,
    "flaggedBefore": 0,
    "share": null,
    "cleanAfter": 0,
    "stillAfter": 0,
-   "otherRuleBefore": 0
+   "otherRuleBefore": 1
   }
  ]
 }

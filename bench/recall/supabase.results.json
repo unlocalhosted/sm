@@ -25,7 +25,10 @@
    "checked": true,
    "flaggedBefore": false,
    "flaggedAfter": false,
-   "otherBefore": [],
+   "otherBefore": [
+    "sm/double-submit",
+    "sm/double-submit"
+   ],
    "keysBefore": []
   },
   {
@@ -287,7 +290,7 @@
   {
    "sample": "shape",
    "class": "order-race",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
    "flaggedBefore": 0,
@@ -335,7 +338,7 @@
   {
    "sample": "words",
    "class": "missing-reset",
-   "rule": false,
+   "rule": true,
    "fixes": 5,
    "checked": 4,
    "flaggedBefore": 0,
@@ -354,12 +357,12 @@
    "share": null,
    "cleanAfter": 0,
    "stillAfter": 0,
-   "otherRuleBefore": 0
+   "otherRuleBefore": 1
   },
   {
    "sample": "words",
    "class": "stale-closure",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
    "flaggedBefore": 0,

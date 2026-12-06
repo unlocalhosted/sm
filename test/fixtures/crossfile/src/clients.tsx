@@ -8,6 +8,7 @@ import got from 'got';
 import { GraphQLClient } from 'graphql-request';
 import { useLazyQuery, useApolloClient } from '@apollo/client';
 import { useMutation } from '@tanstack/react-query';
+import { createTRPCReact } from '@trpc/react-query';
 import { createClient } from '@supabase/supabase-js';
 import { stat } from 'node:fs/promises';
 
@@ -78,6 +79,15 @@ export function ApolloClientQuery({ QUERY }: { QUERY: any }) {
 export function ReactQuery() {
   const [busy, setBusy] = useState(false);
   const { mutateAsync: rename } = useMutation({ mutationFn: async (name: string) => name });
+  const go = async () => { setBusy(true); await rename('a'); setBusy(false); };
+  return <button disabled={busy} onClick={go}>go</button>;
+}
+
+// stuck: tRPC's hooks wrap TanStack Query's, so its mutateAsync throws too
+const trpc = createTRPCReact<any>();
+export function Trpc() {
+  const [busy, setBusy] = useState(false);
+  const { mutateAsync: rename } = trpc.things.rename.useMutation();
   const go = async () => { setBusy(true); await rename('a'); setBusy(false); };
   return <button disabled={busy} onClick={go}>go</button>;
 }

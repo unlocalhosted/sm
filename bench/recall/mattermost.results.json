@@ -146,7 +146,7 @@
   {
    "sample": "words",
    "class": "order-race",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
    "flaggedBefore": 0,
@@ -170,7 +170,7 @@
   {
    "sample": "words",
    "class": "stale-closure",
-   "rule": false,
+   "rule": true,
    "fixes": 1,
    "checked": 1,
    "flaggedBefore": 0,

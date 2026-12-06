@@ -122,3 +122,32 @@ test('a promise kept in a field for the next caller: never cleared under a name 
     assert.match(stuck[1].message, /it is cleared on line \d+, which a failure never reaches/);
   } finally { remove(root); }
 });
+
+test('double-submit on real shapes: a mutation hook whose pending flag the control never uses, a wrapped form submit, a validation return; fixed twins and look-alikes are clean', () => {
+  const root = repo({ 'submit.tsx': fixture('bugs', 'submit.tsx') }, { config });
+  try {
+    const r = sm(root, ['check', 'submit.tsx']);
+    const found = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/double-submit').map((/** @type {any} */ f) => f.key.replace(/^sm\/double-submit\|submit\.tsx\|/, '').replace(/\|1$/, ''));
+    assert.deepEqual(found.sort(), [
+      'module.DeleteDialog|onConfirm:deleteMutation.mutate(…)',
+      'module.CreateTeam|handleSubmit:createTeamMutation.mutate(…)',
+      'module.AddTodo|onClick:addTodo(…)',
+      'module.Invite|onPress:trigger(…)',
+      'module.NewProject|onSubmit:createProject(…)',
+      'AddItem|onClick:createItem(…)',
+      'Title|onSubmit:onSubmit(…)',
+    ].sort());
+    const del = r.json.findings.find((/** @type {any} */ f) => /DeleteDialog\|/.test(f.key));
+    assert.match(del.message, /^Pressing `<ConfirmDialog>` again before `deleteMutation\.mutate\(…\)` answers sends it again/);
+    assert.match(del.fix, /deleteMutation\.isPending/);
+  } finally { remove(root); }
+});
+
+test('double-submit through a dialog from another file: one that holds its own busy state when confirmed is clean, one that only calls the handler is reported', () => {
+  const root = repo(Object.fromEntries(['holds', 'plain', 'a', 'b'].map(n => [`${n}.tsx`, fixture('bugs', `dialog/${n}.tsx`)])), { config });
+  try {
+    const r = sm(root, ['check', '--no-cache', '--no-log']);
+    assert.deepEqual(r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/double-submit').map((/** @type {any} */ f) => f.key),
+      ['sm/double-submit|b.tsx|module.Remove|onConfirm:deleteMutation.mutate(…)|1']);
+  } finally { remove(root); }
+});

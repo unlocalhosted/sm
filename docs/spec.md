@@ -2509,6 +2509,22 @@ Run on Node's `lib/`, Bun's `src/js`, Next.js, NestJS, socket.io, Fastify, Excal
   `invite`, `checkout…`, a `fetch` with a method other than GET, also through a helper of the file), with no state or
   ref written and no early return before it, on an element with no `disabled` or loading prop (a form: anywhere in it).
   An update, a delete or a skip ends the same when sent twice and is left out.
+  The handler is read from `onClick`, `onSubmit`, `onConfirm`, `onAction`, `onPress` and a `<Form handleSubmit>`, and
+  through `form.handleSubmit(onSave)`. What holds a second press: a busy value set before the request, a ref written,
+  or an early return whose test reads one. A validation return (`if (!name) return;`), what its branch sets, and
+  `setError(null)` hold nothing. A `disabled` or loading prop stops a press when its value can say a send is out
+  (`saving`, `isPending`, a state the handler sets); `disabled={!name}` does not. In a form, a disabled field does not
+  count, and a submit button outside the form does. A component handed a handler that awaits the send
+  (`<ConfirmationDialog onSubmit={async …}>`) can hold its own busy state while the promise is out and is left alone.
+- **`sm/double-submit` on mutation hooks**: `useMutation` (TanStack Query, tRPC, Apollo's tuple), `useSWRMutation`
+  and generated `use…Mutation` hooks. `m.mutate(…)`, `m.mutateAsync(…)`, `trigger(…)` or the tuple's function, fired
+  from one of the props above (two calls deep through the component's functions), is reported when the first verb in
+  the mutation's names creates or deletes (a second delete answers 404 or 500: cal.com 7151c65), nothing holds a
+  second press, and the hook's pending flag is read nowhere except as a picture inside the control (a label, a
+  spinner). A component imported from another file that is handed `m.mutate(…)` through `onSubmit`, `onConfirm` or `onAction`
+  and sets a state to `true` or a name in the function that calls it (Supabase's ConfirmationModal) holds its own busy
+  state and is left alone; one that cannot be read is reported. Measured on bench/recall: 0 of 13 mined fixes before,
+  5 of 13 after, all 5 clean after the fix; on seven apps, 16 of 19 new findings read were real.
 - **A request through a helper**: a call to a function of the same file counts as a request when its body awaits or
   returns one, two calls deep.
 - **Parsing**: a `.js` or `.cjs` file that fails as a module is read again as CommonJS (Node's `lib/` returns at its top

@@ -38,9 +38,7 @@
    "checked": true,
    "flaggedBefore": false,
    "flaggedAfter": false,
-   "otherBefore": [
-    "sm/double-submit"
-   ],
+   "otherBefore": [],
    "keysBefore": []
   },
   {
@@ -77,10 +75,12 @@
    "where": "useState",
    "sample": "words",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/stale-closure|app/hooks/usePersistedState.ts|usePersistedState|updater:storedValue|1"
+   ]
   },
   {
    "sha": "3ddffdda17e65cdf4543c7bdd3431a8da42391e9",
@@ -367,9 +367,7 @@
    "checked": true,
    "flaggedBefore": false,
    "flaggedAfter": false,
-   "otherBefore": [
-    "sm/double-submit"
-   ],
+   "otherBefore": [],
    "keysBefore": []
   },
   {
@@ -382,9 +380,7 @@
    "checked": true,
    "flaggedBefore": false,
    "flaggedAfter": false,
-   "otherBefore": [
-    "sm/double-submit"
-   ],
+   "otherBefore": [],
    "keysBefore": []
   },
   {
@@ -395,10 +391,12 @@
    "where": "useState",
    "sample": "shape",
    "checked": true,
-   "flaggedBefore": false,
+   "flaggedBefore": true,
    "flaggedAfter": false,
    "otherBefore": [],
-   "keysBefore": []
+   "keysBefore": [
+    "sm/double-submit|app/components/EditableTitle.tsx|EditableTitle|onSubmit:onSubmit(…)|1"
+   ]
   },
   {
    "sha": "63376ed9c861c000ba2577e459ab5cff89a7c1e0",
@@ -503,9 +501,9 @@
    "rule": true,
    "fixes": 1,
    "checked": 1,
-   "flaggedBefore": 0,
+   "flaggedBefore": 1,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 1,
    "stillAfter": 0,
    "otherRuleBefore": 0
   },
@@ -519,7 +517,7 @@
    "share": null,
    "cleanAfter": 0,
    "stillAfter": 0,
-   "otherRuleBefore": 2
+   "otherRuleBefore": 0
   },
   {
    "sample": "shape",
@@ -536,7 +534,7 @@
   {
    "sample": "shape",
    "class": "order-race",
-   "rule": false,
+   "rule": true,
    "fixes": 3,
    "checked": 3,
    "flaggedBefore": 0,
@@ -608,7 +606,7 @@
   {
    "sample": "words",
    "class": "missing-reset",
-   "rule": false,
+   "rule": true,
    "fixes": 3,
    "checked": 3,
    "flaggedBefore": 0,
@@ -620,7 +618,7 @@
   {
    "sample": "words",
    "class": "order-race",
-   "rule": false,
+   "rule": true,
    "fixes": 7,
    "checked": 7,
    "flaggedBefore": 0,
@@ -639,17 +637,17 @@
    "share": null,
    "cleanAfter": 0,
    "stillAfter": 0,
-   "otherRuleBefore": 1
+   "otherRuleBefore": 0
   },
   {
    "sample": "words",
    "class": "stale-closure",
-   "rule": false,
+   "rule": true,
    "fixes": 2,
    "checked": 2,
-   "flaggedBefore": 0,
+   "flaggedBefore": 1,
    "share": null,
-   "cleanAfter": 0,
+   "cleanAfter": 1,
    "stillAfter": 0,
    "otherRuleBefore": 0
   }

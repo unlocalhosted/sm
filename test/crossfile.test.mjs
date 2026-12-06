@@ -130,12 +130,12 @@ test('the table of known clients: each row reports or clears a call whose name s
   const root = project();
   try {
     const r = sm(root, ['check', 'src/clients.tsx', '--no-cache', '--no-log']);
-    assert.deepEqual(bugs(r.json, 'src/clients.tsx'), ['Fetch', 'Axios', 'AxiosInstance', 'Ky', 'Got', 'Graphql', 'ApolloLazy', 'ApolloClientQuery', 'ReactQuery', 'Disk'].map(c => `sm/stuck-wait ${c}.go|busy`));
+    assert.deepEqual(bugs(r.json, 'src/clients.tsx'), ['Fetch', 'Axios', 'AxiosInstance', 'Ky', 'Got', 'Graphql', 'ApolloLazy', 'ApolloClientQuery', 'ReactQuery', 'Trpc', 'Disk'].map(c => `sm/stuck-wait ${c}.go|busy`));
     // the same code against Apollo Client 3: no page says what `client.query` does on an error there, so its use decides
     const pkg = join(root, 'package.json');
     writeFileSync(pkg, readFileSync(pkg, 'utf8').replace('"@apollo/client": "^4.0.0"', '"@apollo/client": "^3.8.0"'));
     const v3 = sm(root, ['check', 'src/clients.tsx', '--no-cache', '--no-log']);
-    assert.deepEqual(bugs(v3.json, 'src/clients.tsx'), ['Fetch', 'Axios', 'AxiosInstance', 'Ky', 'Got', 'Graphql', 'ApolloLazy', 'ReactQuery', 'Disk'].map(c => `sm/stuck-wait ${c}.go|busy`));
+    assert.deepEqual(bugs(v3.json, 'src/clients.tsx'), ['Fetch', 'Axios', 'AxiosInstance', 'Ky', 'Got', 'Graphql', 'ApolloLazy', 'ReactQuery', 'Trpc', 'Disk'].map(c => `sm/stuck-wait ${c}.go|busy`));
   } finally { remove(root); }
 });
 
