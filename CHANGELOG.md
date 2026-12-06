@@ -5,6 +5,20 @@
 Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
 not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
 
+- **`sm fault` replays a GraphQL app.** Every request to `/graphql` used to be one endpoint with one answer, so a plan
+  recorded on a real app drew the wrong data and crashed. An endpoint is now `POST /graphql CreateOneTask`. A route
+  takes `"op"` (one operation) and `"vars"` (the variables a request must carry), and routes with the same match
+  answer in order, one per request. A probe's `endpoint` can name one operation. A GraphQL `query` is no longer
+  counted as a mutation, so pressing a button that only reads is not reported as a duplicate. Spec section 23.9.
+- **A probe that did not run is no longer a pass.** When a probe's steps fail (a selector that is not there),
+  its entry says `"status": "not-run"` with the reason and `sm fault run` exits 2. Before, it gave no findings and
+  exit 0.
+- **The scrubber keeps what the page reads.** It blanked any field whose name held `key`, `token` or `session`, and
+  any long string: on a real recording that was 350 pagination cursors, 113 feature-flag keys and every
+  `__typename`. Now a field is a secret only when its name says so outright (`password`, `accessToken`, `api_key`),
+  and a long value only when it is random: UUIDs, hex ids, cursors and names are kept. Each email becomes its own
+  `someone+<hex>@example.com`, the same one everywhere, so rows still join. `--check` on a scrubbed plan reports 0
+  changes. A hex session id under a name like `session.id` is no longer blanked: name it `sessionId`.
 - **`sm fault scrub` takes the secrets out of a fault plan.** A plan made from real answers (React Plumber's overlay
   can record one) loses its auth and cookie headers, the values of fields named like a secret, and anything that looks
   like a JWT, an API key, a private key or an email. What replaces a value has the same type, so the page still reads

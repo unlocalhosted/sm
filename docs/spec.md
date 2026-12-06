@@ -3225,7 +3225,8 @@ plan, `.state/fault/plan.json` unless `--plan` names another:
   full `url` with `dir` picks the page inside the folder.
 - `routes` are tried in order. `match` is `METHOD /path` with a glob for the path; `query` narrows it. An answer is
   `json` or `body`, with `status` (200) and `headers`. A request on another origin is answered with the CORS headers a
-  browser asks for.
+  browser asks for. Routes with the same match answer in order, one per request (23.9), and a GraphQL route names its
+  operation with `op` and may ask for variables with `vars` (23.9).
 - A request with no route and no file is aborted and listed in the answer's `unmatched`. Nothing leaves the machine.
 - A probe is `prep` steps (run normally), then `trigger` steps (run with the fault). A step is `{click}`, `{fill, value}`,
   `{type, value}`, `{press}` or `{wait}`; `click`, `fill` and `type` take a Playwright selector.
@@ -3240,13 +3241,20 @@ plan, `.state/fault/plan.json` unless `--plan` names another:
 | `reverse-order` | The first is held; later ones to the same endpoint are answered; then the first is let go. | stale-view, crash |
 | `double-trigger` | The first mutating request is held, and the last step's control is pressed again 50 ms later, as a person would: a disabled or covered control refuses the press. `after: "response"` presses again right after the first answer. | duplicate-mutation, crash |
 
-An endpoint is the method and the path with numbers and ids replaced (`DELETE /issues/:id`).
+An endpoint is the method and the path with numbers and ids replaced (`DELETE /issues/:id`). A GraphQL request adds
+its operation (`POST /graphql CreateOneTask`, 23.9), and only a `mutation` counts as mutating.
 
 ### 23.3 A probe is three runs
 
 Each run is a fresh browser context: first the steps with no fault, then the same steps with the fault and, if that
 shows something, the fault once more; only what shows both times is a finding (`reproCount: "2/2"`); the rest is counted in
 `flakySuppressed`. The third run is recorded as a Playwright trace.
+
+A probe whose steps did not run (a selector that is not on the page, `ready` that never showed) was not checked. Its
+entry in `probes` has `status: "not-run"` and a `reason` (`the steps did not run with no fault: locator.click: Timeout
+3000ms exceeded.`), where a probe that ran has `status: "ran"`. Steps that ran with no fault and stopped under the
+fault are `not-run` too. The run then exits 2, whatever the other probes found, and the text format names each one
+first. A probe that ran lists the endpoints its fault met in `faulted`.
 
 ### 23.4 When the page has settled
 
@@ -3271,10 +3279,11 @@ the page always logs, is not reported.
 
 ### 23.6 The answer
 
-JSON: `{ command, findings, probes, flakySuppressed, unmatched, ms, schema }`. A finding has sm's shape (5.1), so
+JSON: `{ command, findings, probes, notRun, flakySuppressed, unmatched, ms, schema }`. A finding has sm's shape (5.1), so
 `--format text|github|sarif` and a baseline read it as they read `check`'s, plus
 `runtime: { confirmed, perturbation, endpoint, reproCount, trace, replay }`. The key is
-`rule|file|probe name|endpoint|ordinal`. Exit 1 when any finding is an error, 0 otherwise, 2 for a usage error.
+`rule|file|probe name|endpoint|ordinal`. Exit 2 when any probe did not run (23.3) and for a usage error; otherwise 1
+when any finding is an error, else 0.
 
 `sm fault run` writes `finding-N.replay.json` (the plan cut down to the one probe) and `probe-N.trace.zip` into `--out`,
 `.state/fault/runs/<time>/` by default; nothing is written when there are no findings.
@@ -3299,22 +3308,90 @@ unfilled-form rules, `--serve`, a `fault` block in `.state/config.json`.
 
 ### 23.8 The scrubber
 
-A plan made from real answers must not carry what was secret in them. `src/fault/scrub.mjs` is the one place that
-decides: React Plumber's recorder runs it on every answer before anything is written to disk, and
-`sm fault scrub [<plan>] [--check]` runs it on a plan file in place (`.state/fault/plan.json` by default).
+A plan made from real answers must not carry what was secret in them, and must keep what the page reads. `src/fault/scrub.mjs`
+is the one place that decides: React Plumber's recorder runs it on every answer before anything is written to disk, and
+`sm fault scrub [<plan>] [--check]` runs it on a plan file in place (`.state/fault/plan.json` by default). It needs
+nothing from Node, so it also runs in a page.
 
 - **Headers** that say who is asking are dropped: `authorization`, `cookie`, `set-cookie`, and any whose name holds
   `token`, `key`, `secret`, `session`, `auth`, `csrf`, `signature`.
-- **Fields named like a secret** (`password`, `accessToken`, `api_key`, `pin`, `session`, …, by the words of the name)
-  lose their value. What replaces it has the same type (`"<redacted>"`, `0`, the same keys), so the page reads the
-  answer as before.
-- **Values that look like a secret** are replaced wherever they stand, in JSON, a text body or a header: a JWT, a
-  `Bearer` value, the API keys of the common services, a private key block, the password in a URL, 32 or more hex
-  digits, an unbroken run of 40 or more mixed characters. An email becomes `someone@example.com`.
-- A **query** value that is a secret no longer narrows the route; a **path** part that is one becomes `*`. The words
-  a probe types into a password field are replaced.
+- **A field is a secret by name** only when the name says so outright: `authorization`, `cookie`, `set-cookie`,
+  `password`, `passwd`, `passphrase`, `secret`, `token`, `jwt`, `apiKey`, `accessKey`, `privateKey`, `clientSecret`,
+  `sessionId`, `sid`, `pin`, `otp`, `cvv`, `cvc`, `ssn`, in any case and with any separators (`api_key`), and a longer
+  name that ends in `token`, `password`, `secret`, `apiKey`, `accessKey`, `privateKey` or `sessionId` (`refreshToken`,
+  `login_token`, `newPassword`). Its text becomes `"<redacted>"` and its number `0`. An object under such a name is
+  scrubbed field by field, so in `accessToken: { token, expiresAt }` the date is still a date.
+- **A name that only might be a secret is left alone:** `key`, `cursor`, `id`, `__typename`, `session`, and a token
+  that pages a list (`nextPageToken`, `continuationToken`). The page reads these values to draw itself. A real secret
+  under such a name is still found by its shape.
+- **A value is a secret by shape** wherever it stands, in JSON, a text body, a header, a query or a path: a JWT, a
+  `Bearer`, `Basic` or `Token` value with a digit in it, the API keys of the common services, a private key block, the
+  password in a URL, and an unbroken run of 32 or more characters that is random: not a UUID, not all hex (an id or a
+  hash), not base64 of a JSON object or list (a cursor), and not made of words (`IS_JUNCTION_RELATIONS_ENABLED`,
+  `workspaceMemberV2ForeignKey…`, a slug). A UUID inside a longer name is taken out before the rest is judged.
+- **An email** becomes `someone+<6 hex>@example.com`. The hex comes from the address, so one address is the same
+  stand-in in every answer, every variable and every run, and rows that join on it still join.
+- A **query** value that is a secret no longer narrows the route; a **path** part that is one becomes `*`. A route's
+  `vars` are scrubbed as its answer is. The words a probe types into a password field are replaced.
 
-The answer is `{ command, leaks, receipt, said, written, schema }`; `receipt` counts what was taken out. `--check`
-writes nothing and exits 1 when something secret-like is still there. Proof: `test/fault-scrub.test.mjs`, a plan
-holding 17 made-up secrets of every kind above, through the real command: none is left in the file, and what was not
-secret is unchanged. A secret of a kind not listed here is not found: read a plan before committing it.
+The answer is `{ command, changes, leaks, receipt, said, written, schema }`. `receipt` counts what was taken out and
+`changes` is its total. A second pass over a scrubbed plan changes nothing: `changes` is 0 and the file is the same
+byte for byte. `--check` writes nothing and exits 1 when the scrub would change anything.
+
+Proof, through the real command (`test/fault-scrub.test.mjs`): a plan holding 17 made-up secrets of every kind above
+comes out with none of them, and what was not secret is unchanged. A second plan holds what 50 real answers from a
+GraphQL app (Twenty) were made of: base64 cursors, feature-flag keys, component keys, `__typename`, UUIDs, a 32-hex
+checksum, a path made of two UUIDs, a 56-character file name, and two JWTs and three people's addresses beside them.
+With the addresses and the tokens put back, the scrubbed plan equals the recording value for value. Version 0.14.0's
+first scrubber blanked 579 of those values in the real recording and the replayed page crashed.
+
+**Stated limits.** A hex string is never a secret by shape, so a hex session id is caught only under a name like
+`sessionId`. Of 20,000 random strings of each kind, the shape test missed 0.04% to 0.2% of base64, base62 and base32
+ones and 1.5% of lower-case base36 ones (they read as words). A cursor is kept whole, with whatever its JSON holds. A token the
+page itself decodes (a JWT it reads the expiry from) is replaced by `<redacted>` and the page may not accept it. A
+secret of a kind not listed here is not found: read a plan before committing it.
+
+### 23.9 GraphQL: one endpoint per operation
+
+A GraphQL app sends every request to one path. With one route for `POST /graphql` a plan held one answer for all of
+them, and a replayed page read the wrong answer and crashed. So the operation is part of the endpoint.
+
+- **A GraphQL request** is one whose body is a JSON object with a `query` document (or an `operationName` with
+  `variables` or `extensions` and no document: a persisted query). Its operation name is `operationName`, else the
+  first named operation in the document. Its **endpoint** is `METHOD /path OpName`: `POST /graphql CreateOneTask`. With
+  no name it is the method and path alone.
+- **It is mutating only when its operation is a `mutation`.** A `query` sent by POST is not, so `double-trigger` does
+  not hold it and `sm/runtime-duplicate-mutation` does not count it. The kind is read from the document, outside every
+  brace, so a field called `mutation` or a word in a string is not one. A persisted query has no document to read, and
+  the method decides as before.
+- **A route may carry `"op": "CreateOneTask"`** and then answers only that operation. `"match": "POST /graphql
+  CreateOneTask"` says the same. A route with no `op` answers any request to its path, GraphQL or not.
+- **A route may carry `"vars": { … }`** and then answers only a request in which each of those variables is there and
+  deep-equal. Variables the route does not name are not looked at.
+- **Several routes may share a match and op.** Among the routes a request fits, the first whose `vars` match wins. With
+  none, the routes with that match and op and no `vars` answer in order, one per request, and the last one answers
+  every request after that. This holds for any routes with the same match, not only GraphQL ones: two `GET /api/items`
+  routes are the list before and the list after. A preflight takes no turn.
+- **A probe's `endpoint`** may be the full key (`POST /graphql CreateOneTask`): the fault then meets that operation
+  alone. `POST /graphql` still means every operation on the path. `reverse-order` pairs two requests of one operation.
+- **A batch** (a body that is an array of operations) is answered only by a route with no `op` and no `vars`, which
+  answers the whole batch. Otherwise it is in `unmatched` as `POST /graphql (a GraphQL batch)`. An operation with no
+  route is in `unmatched` by name: `POST /graphql Viewer`.
+
+```json
+{ "match": "POST /graphql", "op": "Tasks", "vars": { "q": "pa" }, "json": { "data": { "tasks": [] } } },
+{ "match": "POST /graphql", "op": "Tasks", "json": { "data": { "tasks": [{ "id": 1 }] } } },
+{ "match": "POST /graphql", "op": "Tasks", "json": { "data": { "tasks": [{ "id": 1 }, { "id": 2 }] } } },
+{ "match": "POST /graphql", "op": "CreateOneTask", "json": { "data": { "createOneTask": { "id": 2 } } } }
+```
+
+Proof (`test/fixtures/fault/gql.html`, `test/fault.test.mjs`): a page with one `/graphql` endpoint and three
+operations, the queries `Viewer` and `Tasks` and the mutation `CreateOneTask`. It is drawn from the routes above. A
+`fail-once` aimed at `POST /graphql CreateOneTask` fails the mutation and not the `Viewer` query sent with it. Pressing
+a button that sends a query twice reports nothing; pressing the mutation's button twice reports the duplicate. Two
+`Tasks` searches are paired by `reverse-order` though a `Viewer` request went out after each. With one route for the
+whole path the page is not drawn and the probe is `not-run`.
+
+**Stated limits.** A batch is not split into its operations. `fail-once` answers 500; a GraphQL server that answers 200
+with `errors` is not imitated. A GraphQL request sent by GET, and a subscription over a socket, are not read. Batches
+and persisted queries have no test.
