@@ -70,6 +70,7 @@ async function runOnce(browser, plan, probe, faulted, traceTo = null) {
   await ctl.attach(context);
   const page = await context.newPage();
   const snap = () => page.evaluate(snapshot);
+  if (process.env.SM_FAULT_DEBUG) page.on('console', m => console.error(`[page ${m.type()}] ${m.text()}`));
   /** @type {any} */
   const empty = { text: '', busy: [], alerts: [], errors: [], rejections: [] };
   let t0 = empty, mid = null, second = null;
