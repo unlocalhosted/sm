@@ -41,3 +41,15 @@ export class Engine {
     return this.initPromise;
   }
 }
+// stuck-wait: no (the guard asks another flag: a queue, not a cache of one request)
+export class Recorder {
+  private queued = false;
+  private pendingFlush: Promise<void> = Promise.resolve();
+  constructor(private sink: { record(): Promise<void> }) {}
+  flush() {
+    if (this.queued) return this.pendingFlush;
+    this.queued = true;
+    this.pendingFlush = this.pendingFlush.then(() => this.sink.record());
+    return this.pendingFlush;
+  }
+}

@@ -8,7 +8,7 @@
 //                    can land last
 //   sm/timer-overlap a handler that sets a value and a timer to put it back, with no clear: a second click is cut short
 import { finding } from './findings.mjs';
-import { walk, unwrap, isFunction, isReference, position, thisMember, topLevelClass, keyName } from './parse.mjs';
+import { walk, unwrap, isFunction, isReference, position, thisMember, topLevelClass, keyName, isStringLiteral } from './parse.mjs';
 import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames, scopeOf } from './lint.mjs';
 import { deferred } from './writes.mjs';
@@ -87,7 +87,8 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
         const risky = releases.length ? awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, false, () => handlesOwn(owner.node, a))) : undefined;
         const anyWait = releases.length ? awaitsIn(fn, w.node.end, firstRelease)[0] : null;
         const holders = writes.filter(r => r.field === w.field && literal(r.value) && !same(r.value, w.value)).map(r => r.fn);
-        const exit = anyWait ? earlyReturn(fn, anyWait, releases, holders, w.node.end) : null;
+        const all = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, fn) && literal(r.value) && !same(r.value, w.value));
+        const exit = anyWait ? earlyReturn(fn, anyWait, releases, holders, w.node.end, all) : null;
         if (exit) {
           waited.add(w);
           const v = show(w.value);
@@ -105,8 +106,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
           }
         }
         // the mirror: put back only in the `catch`, and the success path neither puts it back nor leaves
-        const all = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, fn) && literal(r.value) && !same(r.value, w.value));
-        if (!waited.has(w) && all.length && all.every(r => r.parents.some(p => p.type === 'CatchClause' && p.start > w.node.end)) && !staysOrLeaves(fn, w, writes, owner.node)) {
+        if (!waited.has(w) && BUSY.test(w.field) && all.length && all.every(r => r.parents.some(p => p.type === 'CatchClause' && p.start > w.node.end)) && !staysOrLeaves(fn, w, writes, owner.node)) {
           waited.add(w);
           const v = show(w.value);
           report('sm/stuck-wait', w, w.field,
@@ -114,7 +114,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
             `Put it back in a \`finally\`, so success and failure both put it back.`);
         }
         // one arm of an `if`/`else` after the wait puts it back, and the other ends without it
-        const arm = waited.has(w) ? null : bareArm(fn, wait, all);
+        const arm = waited.has(w) ? null : bareArm(fn, wait, all, writes.filter(r => r.field === w.field));
         if (arm) {
           waited.add(w);
           const v = show(w.value);
@@ -189,6 +189,10 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       if (n.type === 'AssignmentExpression' && n.operator === '=') {
         const f = thisMember(n.left);
         if (f) writes.push({ field: f, value: unwrap(n.right), node: n, parents: [...parents], fn: hostFunction(parents, null) });
+      }
+      // MobX's `set(this, 'loader', undefined)`
+      if (n.type === 'CallExpression' && unwrap(n.callee)?.type === 'Identifier' && unwrap(n.callee).name === 'set' && unwrap(n.arguments[0])?.type === 'ThisExpression' && isStringLiteral(unwrap(n.arguments[1])) && n.arguments[2]) {
+        writes.push({ field: unwrap(n.arguments[1]).value, value: unwrap(n.arguments[2]), node: n, parents: [...parents], fn: hostFunction(parents, null) });
       }
       // a React class's state: `this.setState({ loading: true })` writes each key it names
       if (n.type === 'CallExpression' && thisMember(n.callee) === 'setState') {
@@ -380,6 +384,7 @@ function staysOrLeaves(fn, w, writes, component) {
     const up = parents[parents.length - 1];
     if (n.type === 'Property' && up?.type === 'ObjectPattern' && /^(visible|isVisible|open|isOpen|opened|show|isShown)$/.test(keyName(n.key) ?? '')) kept = true;
   });
+  if (!kept) return true;
   const inCatch = (/** @type {Node[]} */ parents) => parents.some(p => p.type === 'CatchClause');
   // other state set after the write, outside a catch: the screen moves on
   if (writes.some(r => r.field !== w.field && r.node.start > w.node.end && inFunction(r, fn) && !inCatch(r.parents))) return true;
@@ -390,7 +395,7 @@ function staysOrLeaves(fn, w, writes, component) {
     if (n.type === 'AssignmentExpression' && /(location|href)$/.test(sourceName(n.left) ?? '')) out = true;
     if (n.type !== 'CallExpression') return;
     const name = calleeName(n) ?? '';
-    if (GOES.test(name) || (!kept && CLOSES.test(name))) out = true;
+    if (GOES.test(name)) out = true;
   });
   return out;
 }
@@ -400,9 +405,10 @@ function staysOrLeaves(fn, w, writes, component) {
  * the function or the page, and nothing after the `if` (or a `finally` around it) puts the value back: the answer came,
  * and one of its two outcomes keeps the wait (`if (res.error) { notify(…) } else { setSubmitting(false) }`).
  * @param {Node} fn @param {Node} wait @param {Write[]} releases every release of the value in the function after the set
+ * @param {Write[]} every every write of the value, whatever it writes
  * @returns {{ test: Node, bare: Node, release: Write } | null}
  */
-function bareArm(fn, wait, releases) {
+function bareArm(fn, wait, releases, every) {
   const inside = (/** @type {Node | null | undefined} */ node, /** @type {Write} */ r) => !!node && r.node.start >= node.start && r.node.end <= node.end;
   for (const r of releases) {
     if (r.node.start < wait.end || r.parents.some(p => p.type === 'CatchClause')) continue;
@@ -414,13 +420,14 @@ function bareArm(fn, wait, releases) {
       const bare = inside(t.consequent, r) ? t.alternate : inside(t.alternate, r) ? t.consequent : null;
       if (!bare || bare.type === 'IfStatement') continue;
       // a release in a `catch` further down is not on this branch's way: the branch does not throw
-      if (releases.some(o => inside(bare, o) || (o.node.start > t.end && !o.parents.some(p => p.type === 'CatchClause' && p.start > t.end)))) continue;
+      if (every.some(o => inside(bare, o)) || releases.some(o => (o.node.start > t.end && !o.parents.some(p => p.type === 'CatchClause' && p.start > t.end)))) continue;
       // a `finally` around the `if` that releases
       if (r.parents.slice(k, i).some(p => p.type === 'TryStatement' && p.finalizer && releases.some(o => inside(p.finalizer, o)))) continue;
       let out = false;
       walk(bare, (n) => {
         if (out) return false;
         if (n.type === 'ReturnStatement' || n.type === 'ThrowStatement') out = true;
+        if (n.type === 'AssignmentExpression' && /(location|href)$/.test(sourceName(n.left) ?? '')) out = true;
         if (n.type === 'CallExpression' && (GOES.test(calleeName(n) ?? '') || CLOSES.test(calleeName(n) ?? ''))) out = true;
       });
       if (!out) return { test: t, bare, release: r };
@@ -462,7 +469,9 @@ function promiseCache(file, parsed, out, cls) {
       if (n !== fn && isFunction(n)) return false;
       if (n.type !== 'IfStatement' || n.end > s.node.start) return;
       const ret = n.consequent.type === 'ReturnStatement' ? n.consequent : n.consequent.type === 'BlockStatement' ? n.consequent.body.find((/** @type {Node} */ x) => x.type === 'ReturnStatement') : null;
-      if (ret?.argument && thisMember(ret.argument) === s.field) guard = true;
+      const asked = unwrap(n.test);
+      const asks = thisMember(asked) === s.field || (asked?.type === 'BinaryExpression' && (thisMember(asked.left) === s.field || thisMember(asked.right) === s.field));
+      if (asks && ret?.argument && thisMember(ret.argument) === s.field) guard = true;
     });
     if (!guard) continue;
     const mine = clears.filter(c => c.field === s.field);
@@ -539,6 +548,9 @@ function leavesPage(arg, depth = 0) {
   if (u?.type === 'ImportExpression') return true;
   const name = calleeName(u);
   if (!name) return false;
+  // a store's bound actions (`this.props.actions.patchScheme(…)`, `dispatch(load())`) report failure in their answer
+  // more often than they throw; by name alone they are not a call that fails
+  if (viaStore(u)) return false;
   if (name === 'all' || name === 'race' || name === 'any') {
     const list = unwrap(/** @type {Node} */ (u).arguments?.[0]);
     return list?.type === 'ArrayExpression' && list.elements.some((/** @type {Node} */ e) => e && leavesPage(e, depth));
@@ -560,6 +572,13 @@ function leavesPage(arg, depth = 0) {
     if ((n.type === 'AwaitExpression' || n.type === 'ReturnStatement') && n.argument && leavesPage(n.argument, depth + 1)) out = true;
   });
   return out;
+}
+
+/** A call made through a store: `dispatch(…)`, or a method of something named `actions`. @param {Node | null | undefined} call */
+function viaStore(call) {
+  const c = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
+  if (c?.type === 'Identifier') return c.name === 'dispatch';
+  return c?.type === 'MemberExpression' && /^(actions|dispatch)$/i.test(sourceName(c.object)?.split('.').pop() ?? '');
 }
 
 /** The file being read, so a call can be followed to the function it names. @type {Node | null} */
@@ -889,7 +908,7 @@ function handlesOwn(root, wait) {
  * value set (`if (token.isCancellationRequested) return;` between the await and the release).
  * @param {Node} fn @param {Node} after @param {Write[]} releases @returns {Node | null}
  */
-function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), from = after.end) {
+function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), from = after.end, befores = releases) {
   const first = Math.min(...releases.map(r => r.node.start));
   /** @type {Node | null} */
   let found = null;
@@ -897,6 +916,8 @@ function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), fro
     if (found) return false;
     if (n !== fn && isFunction(n)) return false;
     if (n.type !== 'ReturnStatement' || n.start < from || n.start > first) return;
+    // put back just before it, in the same block or one around it (`setSaving(false); return;` in a validation branch)
+    if (befores.some(r => r.node.start >= from && r.node.end <= n.start && parents.includes([...r.parents].reverse().find(p => p.type === 'BlockStatement' || isFunction(p)) ?? fn) && !r.parents.some(p => isFunction(p) && p.start > fn.start))) return;
     // a `finally` around it (from the `try` block or its `catch`) that releases
     const covered = parents.some((t, i) => t.type === 'TryStatement' && (parents[i + 1] === t.block || parents[i + 1] === t.handler) && t.finalizer && releases.some(r => r.node.start >= t.finalizer.start && r.node.end <= t.finalizer.end));
     // a return because this run is no longer the current one (`if (this.#flight !== flight) return`): a newer run owns

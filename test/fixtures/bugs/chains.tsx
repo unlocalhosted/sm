@@ -107,3 +107,40 @@ export function Downgrade2({ patch, notify }: { patch: () => Promise<{ error?: s
   };
   return <button disabled={isSubmitting} onClick={submit}>Downgrade</button>;
 }
+// stuck-wait: no (put back just before the return)
+export function SignUp({ ok, signUp }: { ok: boolean; signUp: () => Promise<void> }) {
+  const [isLoading, setIsLoading] = useState(false);
+  const submit = async () => {
+    setIsLoading(true);
+    if (!ok) { setIsLoading(false); return; }
+    try { await signUp(); } finally { setIsLoading(false); }
+  };
+  return <button disabled={isLoading} onClick={submit}>Sign up</button>;
+}
+// stuck-wait: no (a store's bound action answers with its failure; by its name alone it does not throw)
+export function Audits({ actions }: { actions: { getAudits(): Promise<{ error?: unknown }> } }) {
+  const [isLoadingAudits, setIsLoadingAudits] = useState(false);
+  const reload = () => { setIsLoadingAudits(true); actions.getAudits().then(() => setIsLoadingAudits(false)); };
+  return <button onClick={reload}>{isLoadingAudits ? 'Loading' : 'Reload'}</button>;
+}
+// stuck-wait: no (a switch turned on, and back off when it fails: on is where it should stay)
+export function KeyPill({ visible, reveal }: { visible: boolean; reveal: () => Promise<void> }) {
+  const [show, setShow] = useState(false);
+  const toggle = async () => {
+    setShow(true);
+    try { await reveal(); } catch { setShow(false); }
+  };
+  return visible ? <button onClick={toggle}>{show ? 'Hide' : 'Show'}</button> : null;
+}
+// stuck-wait: no (one branch leaves by address, the other puts it back)
+export function Login({ post }: { post: () => Promise<{ redirect?: string }> }) {
+  const [isSubmitting, setSubmitting] = useState(false);
+  const submit = async () => {
+    setSubmitting(true);
+    try {
+      const response = await post();
+      if (response.redirect) { window.location.href = response.redirect; } else { setSubmitting(false); }
+    } catch { setSubmitting(false); }
+  };
+  return <button disabled={isSubmitting} onClick={submit}>Continue</button>;
+}
