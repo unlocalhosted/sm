@@ -151,3 +151,25 @@ test('double-submit through a dialog from another file: one that holds its own b
       ['sm/double-submit|b.tsx|module.Remove|onConfirm:deleteMutation.mutate(…)|1']);
   } finally { remove(root); }
 });
+
+test('spec 21.5: one handler run twice with nothing to tell its answers apart, an effect whose cleanup only clears a timer, a wait never put back; a run number, an abort, a busy return, local work named like a create, and a release in finally are clean', () => {
+  const root = repo({ 'races.tsx': fixture('bugs', 'races.tsx'), 'races-store.ts': fixture('bugs', 'races-store.ts') }, { config: { schema: 1, include: ['*.tsx', '*.ts'], exclude: [] } });
+  try {
+    const r = sm(root, ['check', '--advice']);
+    const found = r.json.findings.filter((/** @type {any} */ f) => /late-answer|effect-race|double-submit|stuck-wait/.test(f.rule)).map((/** @type {any} */ f) => f.key.replace(/\|1$/, ''));
+    assert.deepEqual(found.sort(), [
+      'sm/late-answer|races-store.ts|List.fetchResults|isFetching:overlap',
+      'sm/late-answer|races-store.ts|Issues.fetchIssues|issues:overlap',
+      'sm/late-answer|races.tsx|Search.onChange|results:overlap',
+      'sm/late-answer|races.tsx|Lookup.fetchPeople|isFetching:overlap',
+      'sm/late-answer|races.tsx|Mentions|people:overlap',
+      'sm/effect-race|races.tsx|Results|hits',
+      'sm/double-submit|races.tsx|module.Invite|onClick:api.createInvite(…)',
+      'sm/stuck-wait|races.tsx|Subscribe.handleSubscription|loading',
+    ].sort());
+    const by = (/** @type {string} */ key) => r.json.findings.find((/** @type {any} */ f) => f.key.includes(key));
+    assert.match(by('Search.onChange').message, /^Running `onChange` again while its request on line \d+ is out leaves two answers on the way, and nothing tells them apart/);
+    assert.match(by('List.fetchResults').message, /the first to land puts `isFetching` back to `false`/);
+    assert.match(by('Subscribe.handleSubscription').message, /nothing in the component sets it back/);
+  } finally { remove(root); }
+});

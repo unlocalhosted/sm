@@ -138,6 +138,46 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       }
     }
 
+    // ── late-answer in one handler (spec 21.5): the same search or load run twice, and nothing tells the answers apart
+    const overlapped = new Set();
+    for (const w of writes) {
+      const h = w.fn;
+      if (!h || overlapped.has(h) || inEffect(w)) continue;
+      overlapped.add(h);
+      const chain = w.parents.slice(0, w.parents.indexOf(h));
+      const labels = handlerLabels(h, chain, owner.node);
+      const open = openRequest(h, depsOf(h, chain), labels);
+      if (!open || !open.asked) continue;
+      if (!(SEARCHY.test(labels.join(' ')) || ASKED.test(open.asked))) continue;
+      const mine = writes.filter(r => inFunction(r, h) && r.node.start > open.wait.end && used.get(r.field) && !bound.has(r.field) && !r.parents.some(p => p.type === 'CatchClause'));
+      const data = mine.find(r => !literal(r.value) && !!r.value && mentions(r.value, open.answer) && !guardedByRun(r, h));
+      // a busy value the handler sets before the request and puts back after it, whichever answer that is
+      const busy = data ? null : mine.find(r => BUSY.test(r.field) && literal(r.value) && !isSet(r.value) && !guardedByRun(r, h)
+        && writes.some(b => b.fn === h && b.field === r.field && isSet(b.value) && b.node.end <= open.wait.start));
+      const late = data ?? busy;
+      if (!late || disabledBy(owner.node, late.field, writes, h, open.wait)) continue;
+      const by = handlerName(late) ?? 'this handler';
+      out.push(finding({ rule: 'sm/late-answer', level: OVERLAP_LEVEL, file, lines: parsed.lines, node: late.node, machine: null, scope: scopeOf(ctx, late.parents), detail: `${late.field}:overlap`,
+        message: data
+          ? `Running ${by} again while its request on line ${at(open.wait)} is out leaves two answers on the way, and nothing tells them apart (no run number, no abort, no busy check): the older one can land last, and \`${late.field}\` then shows the answer for the old \`${open.asked}\`.`
+          : `Running ${by} again while its request on line ${at(open.wait)} is out leaves two answers on the way: the first to land puts \`${late.field}\` back to ${show(late.value)} while the request for the newer \`${open.asked}\` is still out.`,
+        fix: `Take a run number before the await and ignore an answer that is no longer the latest (\`const mine = ++run.current; … if (mine !== run.current) return\`), or abort the earlier request with an \`AbortController\`.` }));
+    }
+
+    // ── stuck-wait, never put back: a busy value a handler sets before a request, that nothing in the component sets back
+    for (const w of writes) {
+      if (!w.fn || waited.has(w) || !BUSY.test(w.field) || !(w.value?.type === 'Literal' && w.value.value === true) || inEffect(w)) continue;
+      if (writes.some(r => r.field === w.field && !same(r.value, w.value))) continue;
+      if (!shownInRender(owner.node, w.field, ctx) || handedOn(owner.node, w.field, owner)) continue;
+      const call = requestAfter(w.fn, w.node.end);
+      if (!call || leavesAfter(w.fn, w.node.end)) continue;
+      waited.add(w);
+      for (const r of writes) if (r.field === w.field) waited.add(r);
+      report('sm/stuck-wait', w, w.field,
+        `\`${label.replace('()', '')}().${w.field}\` is set to \`true\` before \`${callText(call)}\` on line ${at(call)} and nothing in the component sets it back: once the call answers, or fails, \`${w.field}\` stays \`true\` until the component remounts.`,
+        `Await the call and put it back in a \`finally\`: \`try { await … } finally { ${setterOf(w.field)}(false) }\`.`);
+    }
+
     // ── effect-race: per effect that re-runs on a change
     walk(owner.node, (n, parents) => {
       if (n.type !== 'CallExpression' || !EFFECTS.has(calleeName(n) ?? '')) return;
@@ -214,6 +254,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
     // a private field can be tested by its own class only: its name alone does not make it a wait someone shows
     const hidden = new Set(cls.node.body.body.filter((/** @type {Node} */ m) => m.type === 'PropertyDefinition' && (m.accessibility === 'private' || m.key?.type === 'PrivateIdentifier')).map((/** @type {Node} */ m) => keyName(m.key, m.computed)));
     promiseCache(file, parsed, out, cls);
+    classOverlap(file, parsed, out, cls, writes, method);
     fieldWaits(file, parsed, out, { name: cls.name, root: cls.node, writes, tested, hidden, scope: method, life: 'for the life of the object, and every test of it after that takes the wrong branch',
       back: (f, v) => writes.some(w => w.field === f && w.node.type === 'CallExpression') ? `this.setState({ ${f}: ${v} })` : `this.${f} = ${v}` });
   }
@@ -954,7 +995,9 @@ function doubleSubmit(file, parsed, root, ctx, out) {
       if (!first || seen.has(first) || custom) return;
       // spec 21.2: what the called function does decides where it can be read; else its name
       const fact = factOf(first);
-      if (!(fact.changes ?? (fact.leaves !== false && changes(first.argument, 0, fact.leaves === true)))) return;
+      // where the called function could not be read, its name alone is not enough: `generateAppleSecretKey()` and
+      // `getCroppedImg()` are work done in the page. The callee must look like a request (spec 21.5)
+      if (!(fact.changes ?? (fact.leaves !== false && changes(first.argument, 0, fact.leaves === true) && (fact.leaves === true || requestLike(first.argument, root))))) return;
       seen.add(first);
       // anything before the request that a second press could meet: a busy state or ref written, or an early return on one
       if (heldBefore(h, first.start, ctx, new Set())) return;
@@ -1261,16 +1304,42 @@ function handlerName(w) {
   return null;
 }
 
-/** An effect cleanup that stops old work: it sets a flag, aborts, unsubscribes or clears. @param {Node} cb */
+/**
+ * An effect cleanup that stops old work: it sets a flag, aborts, unsubscribes. A cleanup that can be read and only takes
+ * down something else (`clearTimeout`, `removeEventListener`) leaves the request's answer free to land, and does not
+ * count; one that cannot be read (`return stop`, `return subscribe(…)`) is taken at its word.
+ * @param {Node} cb
+ */
 function cleansUp(cb) {
   let found = false;
   const body = cb.body;
   const returns = body?.type === 'BlockStatement' ? body.body.filter((/** @type {Node} */ s) => s.type === 'ReturnStatement' && s.argument) : [];
   for (const r of returns) {
     const f = unwrap(r.argument);
-    if (isFunction(f) || f?.type === 'Identifier' || f?.type === 'CallExpression') found = true;
+    /** @type {Node | null} */
+    let fn = f && isFunction(f) ? f : null;
+    if (!fn && f?.type === 'Identifier') walk(cb, (n) => {
+      if (fn) return false;
+      if (n.type === 'FunctionDeclaration' && n.id?.name === f.name) fn = n;
+      if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.id.name === f.name && n.init && isFunction(unwrap(n.init))) fn = unwrap(n.init);
+    });
+    if (fn) { if (stopsWork(fn)) found = true; }
+    else if (f?.type === 'Identifier' || f?.type === 'CallExpression') found = true;
   }
   return found;
+}
+/** Calls that take down something other than a request. */
+const UNRELATED = /^(clearTimeout|clearInterval|cancelAnimationFrame|cancelIdleCallback|removeEventListener|removeListener|off|log|debug|warn)$/;
+/** A cleanup that does more than take down a timer or a listener: it writes something (a flag) or calls something else (an abort, an unsubscribe). @param {Node} fn */
+function stopsWork(fn) {
+  let stops = false, any = false;
+  walk(fn, (n) => {
+    if (stops) return false;
+    if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression') stops = true;
+    if (n.type === 'CallExpression') { any = true; if (!UNRELATED.test(calleeName(n) ?? '')) stops = true; }
+  });
+  void any;
+  return stops;
 }
 
 /**
@@ -1375,4 +1444,288 @@ function guardedBy(w, field, ctx) {
     }
   }
   return false;
+}
+
+// ── spec 21.5: one handler run twice, a request by its callee, a wait never put back ─────────────────────────────
+
+/** The level the one-handler late answer is reported at: `error` only once it held on real apps (spec 21.5). @type {'error' | 'advice'} */
+const OVERLAP_LEVEL = 'advice';
+/** A name that tells one run from another, or stops the older one. */
+const TELLS = /abort|signal|cancel|controller|latest|stale|ignore|outdated|superseded|(request|req|fetch|call|run|query|search)(Id|Count|Counter|Seq|Number|Token|Ref|Key)$|^(seq|token|counter|generation|epoch|version|nonce|takeLatest|switchMap)$/i;
+/** A handler that is run again as its input changes: a search, a load, a field's change, a tab. */
+const SEARCHY = /search|fetch|load|query|suggest|lookup|filter|autocomplete|typeahead|debounce|throttle|change|input|select|tab|refresh/i;
+/** What a request is asked with when it is a search. */
+const ASKED = /search|query|term|keyword|filter|^q$|^text$/i;
+/** A request that makes a change: a second one is `sm/double-submit`'s, not an answer to tell apart. */
+const SENDS = /^(create|delete|remove|add|send|post|put|patch|upload|insert|invite|register|pay|submit|save|update|sign|log(in|out)|verify|confirm|import|export|publish|archive|restore|duplicate|mutate)/i;
+/** A name that says work is out. */
+const BUSYISH = /^_?(is)?(loading|busy|pending|fetching|searching|saving|submitting|refreshing)|(Loading|Pending|Fetching|Searching|InProgress|InFlight|Busy)$/;
+
+/** Every identifier a pattern binds. @param {Node | null | undefined} pat @param {Set<string>} out */
+function bindings(pat, out) {
+  if (!pat) return;
+  walk(pat, (n, parents) => {
+    const up = parents[parents.length - 1];
+    if (n.type === 'Identifier' && !(up?.type === 'Property' && up.key === n && up.value !== n && !up.shorthand) && !(up?.type === 'AssignmentPattern' && up.right === n)) out.add(n.name);
+    if (up?.type === 'AssignmentPattern' && up.right === n) return false;
+  });
+}
+/** @param {Node} expr @param {Set<string>} names @returns {string | null} the first of the names the expression reads */
+function mentioned(expr, names) {
+  /** @type {string | null} */
+  let found = null;
+  walk(expr, (n, parents) => {
+    if (found) return false;
+    const up = parents[parents.length - 1];
+    if (n.type === 'Identifier' && names.has(n.name) && !(up?.type === 'MemberExpression' && up.property === n && !up.computed) && !(up?.type === 'Property' && up.key === n && !up.shorthand && !up.computed)) found = n.name;
+  });
+  return found;
+}
+/** @param {Node} expr @param {Set<string>} names */
+function mentions(expr, names) { return mentioned(expr, names) != null; }
+
+/** The names a handler goes by: what it is declared as, what wraps it (`debounce(…)`), and the props it is given to. @param {Node} h @param {Node[]} chain the nodes above it @param {Node} root */
+function handlerLabels(h, chain, root) {
+  /** @type {string[]} */
+  const out = [];
+  if (h.type === 'FunctionDeclaration' && h.id) out.push(h.id.name);
+  let i = chain.length - 1;
+  while (i >= 0 && chain[i].type === 'CallExpression') { out.push(calleeName(chain[i]) ?? ''); i--; }
+  const up = chain[i];
+  /** @type {string | null} */
+  let name = h.type === 'FunctionDeclaration' && h.id ? h.id.name : null;
+  if (up?.type === 'VariableDeclarator' && up.id?.type === 'Identifier') name = up.id.name;
+  if ((up?.type === 'Property' || up?.type === 'MethodDefinition' || up?.type === 'PropertyDefinition') && !up.computed) name = keyName(up.key);
+  if (up?.type === 'JSXExpressionContainer' && chain[i - 1]?.type === 'JSXAttribute') out.push(String(chain[i - 1].name?.name ?? ''));
+  if (name) {
+    out.push(name);
+    walk(root, (n) => {
+      if (n.type !== 'JSXAttribute' || n.value?.type !== 'JSXExpressionContainer') return;
+      const v = unwrap(n.value.expression);
+      if (v?.type === 'Identifier' && v.name === name) out.push(String(n.name?.name ?? ''));
+    });
+  }
+  return out.filter(Boolean);
+}
+/** What a `useCallback(fn, [deps])` around the handler says it is made from. @param {Node} h @param {Node[]} chain @returns {string[]} */
+function depsOf(h, chain) {
+  const call = chain[chain.length - 1];
+  if (call?.type !== 'CallExpression' || unwrap(call.arguments[0]) !== h) return [];
+  const deps = unwrap(call.arguments[1]);
+  if (deps?.type !== 'ArrayExpression') return [];
+  return deps.elements.map((/** @type {Node} */ e) => e && sourceName(e)?.split('.')[0]).filter(Boolean);
+}
+
+/**
+ * The request a handler waits for, when a second run of the handler would have nothing to tell its answer from the
+ * first's: no name that tells runs apart (`requestId`, `latest…`, an abort, a cancel), no test of the current run, and
+ * no return on a busy value before the request. `asked` is what the request is asked with that differs from run to run
+ * (a parameter, or what `useCallback` says the handler is made from); `answer` is every name the answer is kept under.
+ * @param {Node} h @param {string[]} made @param {string[]} labels
+ * @returns {{ wait: Node, asked: string | null, answer: Set<string> } | null}
+ */
+function openRequest(h, made, labels) {
+  if (labels.some(l => SENDS.test(l.replace(/^(handle|on|do)(?=[A-Z])/, '')))) return null;
+  const wait = awaitsIn(h, h.start, h.end).find(a => !TIME.test(calleeName(a.argument) ?? '') && (factOf(a).leaves ?? leavesPage(a.argument)));
+  // `post` alone says nothing: a search is often a POST (Outline's `client.post('/suggestions.mention')`)
+  if (!wait || (SENDS.test(calleeName(wait.argument) ?? '') && !/^(post|put)$/.test(calleeName(wait.argument) ?? ''))) return null;
+  let told = asksRun(h);
+  walk(h, (n) => {
+    if (told) return false;
+    if (n.type === 'Identifier' && TELLS.test(n.name)) told = true;
+    if (n.type === 'NewExpression' && unwrap(n.callee)?.name === 'AbortController') told = true;
+    // a return on a busy value before the request: the second run never asks
+    if (n.type === 'IfStatement' && n.end <= wait.start) {
+      const c = n.consequent;
+      const leaves = c.type === 'ReturnStatement' || (c.type === 'BlockStatement' && c.body.some((/** @type {Node} */ s) => s.type === 'ReturnStatement'));
+      if (leaves) walk(n.test, (u) => {
+        if (u.type === 'Identifier' && BUSYISH.test(u.name)) told = true;
+        if (u.type === 'MemberExpression' && !u.computed && u.property?.name === 'current') told = true;
+      });
+    }
+  });
+  if (told) return null;
+  /** @type {Set<string>} */
+  const varies = new Set(made);
+  for (const p of h.params ?? []) bindings(p.type === 'TSParameterProperty' ? p.parameter : p, varies);
+  /** @type {Set<string>} */
+  const answer = new Set();
+  walk(h, (n) => {
+    if (n !== h && isFunction(n)) return false;
+    if (n.type !== 'VariableDeclarator' || !n.init) return;
+    if (n.end <= wait.start && mentions(n.init, varies)) bindings(n.id, varies);
+    if (n.start > wait.end && mentions(n.init, answer)) bindings(n.id, answer);
+    if (n.init.start <= wait.start && n.init.end >= wait.end) bindings(n.id, answer);
+  });
+  const call = unwrap(wait.argument);
+  const asked = call?.type === 'CallExpression' ? call.arguments.map((/** @type {Node} */ a) => mentioned(a, varies)).find(Boolean) ?? (unwrap(call.callee)?.type === 'MemberExpression' ? mentioned(unwrap(call.callee).object, varies) : null) : null;
+  // an answer that is compared with what was asked after it lands is told apart (`if (query !== latestQuery) return`)
+  let compared = false;
+  walk(h, (n) => {
+    if (compared) return false;
+    if (n.type === 'IfStatement' && n.start > wait.end && mentions(n.test, varies) && !mentions(n.test, answer)) {
+      walk(n.test, (u) => { if (u.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(u.operator)) compared = true; });
+    }
+  });
+  if (compared) return null;
+  return { wait, asked: asked ?? null, answer };
+}
+
+/**
+ * The value is what stops the control while a run is out: the handler sets it before the request, and some element is
+ * disabled by it. A second run cannot start, so there is no second answer.
+ * @param {Node} root @param {string} field @param {Write[]} writes @param {Node} h @param {Node} wait
+ */
+function disabledBy(root, field, writes, h, wait) {
+  const held = new Set(writes.filter(w => w.fn === h && isSet(w.value) && w.node.end <= wait.start).map(w => w.field));
+  held.delete('');
+  void field;
+  if (!held.size) return false;
+  let found = false;
+  walk(root, (n) => {
+    if (found) return false;
+    if (n.type !== 'JSXAttribute' || !/^(disabled|isDisabled|readOnly|aria-disabled)$/.test(String(n.name?.name ?? '')) || n.value?.type !== 'JSXExpressionContainer') return;
+    if (mentions(n.value.expression, held)) found = true;
+  });
+  return found;
+}
+
+/**
+ * The same on a class's fields (a MobX store, a class component): a method named as a search or a load, with nothing
+ * to tell two runs apart, that after its request either puts a busy field back whichever answer that is (and is called
+ * from more than one place, or when props change), or keeps the answer in a field while the request was asked with the
+ * method's own argument.
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {any[]} out @param {{ name: string, node: Node }} cls
+ * @param {Write[]} writes @param {(w: Write) => string} scope
+ */
+function classOverlap(file, parsed, out, cls, writes, scope) {
+  const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
+  for (const m of cls.node.body.body) {
+    if (m.type !== 'MethodDefinition' && m.type !== 'PropertyDefinition') continue;
+    const k = keyName(m.key, m.computed);
+    const h = unwrap(m.value);
+    if (!k || !h || !isFunction(h) || !/^(search|fetch|load|query|filter|suggest|lookup|refresh)/i.test(k)) continue;
+    const open = openRequest(h, [], [k]);
+    if (!open) continue;
+    const mine = writes.filter(r => inFunction(r, h) && r.node.start > open.wait.end && !r.parents.some(p => p.type === 'CatchClause'));
+    const data = open.asked ? mine.find(r => !literal(r.value) && !!r.value && mentions(r.value, open.answer) && r.node.type === 'AssignmentExpression' && r.node.operator === '=') : undefined;
+    let callers = 0, onUpdate = false;
+    walk(cls.node, (n, parents) => {
+      if (n.type !== 'CallExpression' || thisMember(n.callee) !== k) return;
+      callers++;
+      if (parents.some(p => p.type === 'MethodDefinition' && /^(componentDidUpdate|componentWillReceiveProps|UNSAFE_componentWillReceiveProps)$/.test(keyName(p.key, p.computed) ?? ''))) onUpdate = true;
+    });
+    const busy = data || !(onUpdate || callers >= 2) ? undefined : mine.find(r => BUSY.test(r.field) && literal(r.value) && !isSet(r.value)
+      && writes.some(b => inFunction(b, h) && b.field === r.field && isSet(b.value) && b.node.end <= open.wait.start));
+    const late = data ?? busy;
+    if (!late) continue;
+    out.push(finding({ rule: 'sm/late-answer', level: OVERLAP_LEVEL, file, lines: parsed.lines, node: late.node, machine: null, scope: scope(late), detail: `${late.field}:overlap`,
+      message: data
+        ? `Running \`${cls.name}.${k}\` again while its request on line ${at(open.wait)} is out leaves two answers on the way, and nothing tells them apart (no run number, no abort, no busy check): the older one can land last, and \`${late.field}\` then holds the answer for the old \`${open.asked}\`.`
+        : `Running \`${cls.name}.${k}\` again while its request on line ${at(open.wait)} is out leaves two answers on the way: the first to land puts \`${late.field}\` back to ${show(late.value)} while the newer request is still out.`,
+      fix: `Count the runs and let only the latest one write: \`const mine = ++this.runs; … if (mine !== this.runs) return\`, or abort the earlier request with an \`AbortController\`.` }));
+  }
+}
+
+/** Things a request is not made through, whatever the method is called. */
+const LOCAL_OBJECT = /^(crypto|subtle|canvas|ctx|context|window|document|navigator|JSON|Math|Promise|Object|Array|console|localStorage|sessionStorage|URL|Intl|Date|form|methods|ref)$/;
+const REQUEST_OBJECT = /(service|api|client|repository|repo|sdk|http|axios|trpc|supabase|db|store|stores|actions|mutation|ky|graphql|apollo|queryClient|auth|storage|functions|rest|rpc|backend|server|gateway)s?$/i;
+const REQUEST_METHOD = /^(mutate|mutateAsync|trigger|post|put|patch|delete|request|insert|upsert|rpc|invoke|execute|send|submit|fetch)$/;
+/**
+ * A call that looks like a request by what is called, for when the called function cannot be read (spec 21.5): `fetch`
+ * or a client, a method of something named as a way out (`api.…`, `…Service.…`), a mutation's `mutate`, a function
+ * handed in by props or taken from a hook's answer, or a function of this file that makes such a call. A bare imported
+ * name (`generateAppleSecretKey`, `getCroppedImg`) is not one.
+ * @param {Node} arg @param {Node} root the component @returns {boolean}
+ */
+function requestLike(arg, root, depth = 0) {
+  const u = unwrap(arg);
+  if (u?.type !== 'CallExpression') return false;
+  const name = calleeName(u) ?? '';
+  if (['all', 'race', 'any', 'allSettled'].includes(name)) { const list = unwrap(u.arguments[0]); return list?.type === 'ArrayExpression' && list.elements.some((/** @type {Node} */ e) => e && requestLike(e, root, depth)); }
+  if (SUBMIT_PROP.test(name) || /Mutation|Request|Api|Fetch|Endpoint/.test(name) || /^(fetch|axios|ky|request|mutate|mutateAsync|trigger|\$fetch|ofetch)$/.test(name)) return true;
+  const c = unwrap(u.callee);
+  if (c?.type === 'MemberExpression') {
+    const path = (sourceName(c.object) ?? '').split('.');
+    if (path.some(p => LOCAL_OBJECT.test(p))) return false;
+    return path[0] === 'props' || path.includes('props') || REQUEST_METHOD.test(name) || path.some(p => REQUEST_OBJECT.test(p));
+  }
+  if (c?.type !== 'Identifier') return false;
+  const local = localIn(root, c.name) ?? localFunction(c.name);
+  if (local) {
+    if (depth >= 2) return false;
+    let out = false;
+    walk(local, (n) => {
+      if (out) return false;
+      if (n.type === 'CallExpression' && n !== u && requestLike(n, root, depth + 1)) out = true;
+    });
+    return out;
+  }
+  // handed in: a prop of the component, or a name taken from what a hook answers (`const { createTeam } = useTeams()`)
+  let handed = false;
+  /** @type {Set<string>} */
+  const names = new Set();
+  for (const p of root.params ?? []) bindings(p, names);
+  if (names.has(c.name)) return true;
+  walk(root, (n) => {
+    if (handed) return false;
+    if (n.type !== 'VariableDeclarator' || n.id?.type === 'Identifier' || !n.init) return;
+    const init = unwrap(n.init);
+    const from = init?.type === 'CallExpression' ? /^use[A-Z]/.test(calleeName(init) ?? '') : /^props\b/.test(sourceName(init) ?? '');
+    if (!from) return;
+    /** @type {Set<string>} */
+    const got = new Set();
+    bindings(n.id, got);
+    if (got.has(c.name)) handed = true;
+  });
+  return handed;
+}
+
+/** The value is read where the component draws: in its JSX, or in its own body outside any handler. @param {Node} root @param {string} field @param {any} ctx */
+function shownInRender(root, field, ctx) {
+  let shown = false;
+  walk(root, (n, parents) => {
+    if (shown) return false;
+    if (n.type !== 'Identifier' || n.name !== field || !isReference(n, parents[parents.length - 1]) || fieldOf(ctx, n) !== field) return;
+    const from = parents.lastIndexOf(root);
+    const inner = parents.slice(from + 1);
+    if (inner.some(p => p.type === 'JSXExpressionContainer' || p.type === 'JSXAttribute') || !inner.some(p => isFunction(p))) shown = true;
+  });
+  return shown;
+}
+/** The value's setter is handed to something else (`onDone={setLoading}`, `run(setLoading)`), which may put it back. @param {Node} root @param {string} field @param {any} owner */
+function handedOn(root, field, owner) {
+  const setters = new Set([...(owner.react?.setters ?? [])].filter(([, f]) => f === field).map(([s]) => s));
+  let handed = false;
+  walk(root, (n, parents) => {
+    if (handed) return false;
+    if (n.type !== 'Identifier' || !setters.has(n.name)) return;
+    const up = parents[parents.length - 1];
+    if (up?.type === 'CallExpression' && unwrap(up.callee) === n) return;
+    if (up?.type === 'ArrayPattern' || up?.type === 'VariableDeclarator') return;
+    handed = true;
+  });
+  return handed;
+}
+/** The first call after an offset in the handler (not in a nested function) that leaves the page. @param {Node} fn @param {number} from @returns {Node | null} */
+function requestAfter(fn, from) {
+  /** @type {Node | null} */
+  let found = null;
+  walk(fn, (n) => {
+    if (found) return false;
+    if (n !== fn && isFunction(n)) return false;
+    if (n.type === 'CallExpression' && n.start >= from && !viaStore(n) && !['then', 'catch', 'finally'].includes(calleeName(n) ?? '') && leavesPage(n)) found = n;
+  });
+  return found;
+}
+/** After the offset the handler leaves the page or closes what shows the value: it is not seen again. @param {Node} fn @param {number} from */
+function leavesAfter(fn, from) {
+  let out = false;
+  walk(fn, (n) => {
+    if (out) return false;
+    if (n.start < from && n.end < from) return;
+    if (n.type === 'AssignmentExpression' && /(location|href)$/.test(sourceName(n.left) ?? '')) out = true;
+    if (n.type === 'CallExpression' && (GOES.test(calleeName(n) ?? '') || CLOSES.test(calleeName(n) ?? ''))) out = true;
+  });
+  return out;
 }
