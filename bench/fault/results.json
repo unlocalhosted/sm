@@ -1,0 +1,461 @@
+[
+  {
+    "fix": "plane-delete",
+    "repo": "plane",
+    "sha": "ae2e1a4b64a57099c66d87c24b377ac568935cbd",
+    "file": "web/components/issues/delete-issue-modal.tsx",
+    "before": [
+      {
+        "exit": 1,
+        "wallMs": 4145,
+        "ms": 3743,
+        "findings": [
+          {
+            "rule": "sm/runtime-unhandled-failure",
+            "level": "error",
+            "message": "After `DELETE /api/workspaces/acme/projects/:id/issues/:id/` failed, the rejection was caught by nothing (\"Injected 500\"), and the page looks exactly as it did before the press: the person is not told it failed."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "fail-once",
+            "ms": 3605,
+            "name": "delete fails",
+            "note": null,
+            "requests": 1,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 1,
+        "wallMs": 4195,
+        "ms": 3764,
+        "findings": [
+          {
+            "rule": "sm/runtime-unhandled-failure",
+            "level": "error",
+            "message": "After `DELETE /api/workspaces/acme/projects/:id/issues/:id/` failed, the rejection was caught by nothing (\"Injected 500\"), and the page looks exactly as it did before the press: the person is not told it failed."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "fail-once",
+            "ms": 3648,
+            "name": "delete fails",
+            "note": null,
+            "requests": 1,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 1,
+        "wallMs": 4158,
+        "ms": 3715,
+        "findings": [
+          {
+            "rule": "sm/runtime-unhandled-failure",
+            "level": "error",
+            "message": "After `DELETE /api/workspaces/acme/projects/:id/issues/:id/` failed, the rejection was caught by nothing (\"Injected 500\"), and the page looks exactly as it did before the press: the person is not told it failed."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "fail-once",
+            "ms": 3582,
+            "name": "delete fails",
+            "note": null,
+            "requests": 1,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      }
+    ],
+    "after": [
+      {
+        "exit": 0,
+        "wallMs": 2864,
+        "ms": 2473,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "fail-once",
+            "ms": 2311,
+            "name": "delete fails",
+            "note": null,
+            "requests": 1,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 0,
+        "wallMs": 2854,
+        "ms": 2463,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "fail-once",
+            "ms": 2321,
+            "name": "delete fails",
+            "note": null,
+            "requests": 1,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 0,
+        "wallMs": 2956,
+        "ms": 2523,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "fail-once",
+            "ms": 2400,
+            "name": "delete fails",
+            "note": null,
+            "requests": 1,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      }
+    ],
+    "mount": {
+      "before": "built",
+      "after": "built"
+    },
+    "verdict": "reproduced"
+  },
+  {
+    "fix": "supabase-debug",
+    "repo": "supabase",
+    "sha": "dfc8793eb3bd4845e3f65ae541d5c1aa96441d87",
+    "file": "studio/components/interfaces/SQLEditor/UtilityPanel/UtilityTabResults.tsx",
+    "before": [
+      {
+        "exit": 1,
+        "wallMs": 3614,
+        "ms": 3209,
+        "findings": [
+          {
+            "rule": "sm/runtime-duplicate-mutation",
+            "level": "error",
+            "message": "A second press while the first request was still out sent `POST /api/ai/sql/debug` again with the same body: 2 requests, where one press sends 1. The control was still enabled."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "double-trigger",
+            "ms": 3089,
+            "name": "debug pressed twice",
+            "note": null,
+            "requests": 2,
+            "secondPress": "pressed",
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 1,
+        "wallMs": 3744,
+        "ms": 3309,
+        "findings": [
+          {
+            "rule": "sm/runtime-duplicate-mutation",
+            "level": "error",
+            "message": "A second press while the first request was still out sent `POST /api/ai/sql/debug` again with the same body: 2 requests, where one press sends 1. The control was still enabled."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "double-trigger",
+            "ms": 3178,
+            "name": "debug pressed twice",
+            "note": null,
+            "requests": 2,
+            "secondPress": "pressed",
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 1,
+        "wallMs": 3876,
+        "ms": 3369,
+        "findings": [
+          {
+            "rule": "sm/runtime-duplicate-mutation",
+            "level": "error",
+            "message": "A second press while the first request was still out sent `POST /api/ai/sql/debug` again with the same body: 2 requests, where one press sends 1. The control was still enabled."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "double-trigger",
+            "ms": 3246,
+            "name": "debug pressed twice",
+            "note": null,
+            "requests": 2,
+            "secondPress": "pressed",
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      }
+    ],
+    "after": [
+      {
+        "exit": 0,
+        "wallMs": 2787,
+        "ms": 2338,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "double-trigger",
+            "ms": 2192,
+            "name": "debug pressed twice",
+            "note": null,
+            "requests": 1,
+            "secondPress": "refused",
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 0,
+        "wallMs": 2683,
+        "ms": 2251,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "double-trigger",
+            "ms": 2119,
+            "name": "debug pressed twice",
+            "note": null,
+            "requests": 1,
+            "secondPress": "refused",
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 0,
+        "wallMs": 2741,
+        "ms": 2353,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "double-trigger",
+            "ms": 2215,
+            "name": "debug pressed twice",
+            "note": null,
+            "requests": 1,
+            "secondPress": "refused",
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      }
+    ],
+    "mount": {
+      "before": "built",
+      "after": "built"
+    },
+    "verdict": "reproduced"
+  },
+  {
+    "fix": "supabase-invoices",
+    "repo": "supabase",
+    "sha": "1bd15e474809f059f038048bc47a9263202a5467",
+    "file": "studio/components/interfaces/Organization/InvoicesSettings/InvoicesSettings.tsx",
+    "before": [
+      {
+        "exit": 1,
+        "wallMs": 4075,
+        "ms": 3676,
+        "findings": [
+          {
+            "rule": "sm/runtime-stale-view",
+            "level": "error",
+            "message": "Two `GET /platform/stripe/invoices` requests were out at once (/platform/stripe/invoices?offset=10&limit=10&customer=cus_demo then /platform/stripe/invoices?offset=0&limit=10&customer=cus_demo). The newer one answered first and the page showed \"INV-0001\"; when the older answer arrived the page went back to \"INV-0011\". In order, the same steps end on \"INV-0001\"."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "reverse-order",
+            "ms": 3558,
+            "name": "next page, then back, answers reversed",
+            "note": null,
+            "requests": 2,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 1,
+        "wallMs": 4123,
+        "ms": 3703,
+        "findings": [
+          {
+            "rule": "sm/runtime-stale-view",
+            "level": "error",
+            "message": "Two `GET /platform/stripe/invoices` requests were out at once (/platform/stripe/invoices?offset=10&limit=10&customer=cus_demo then /platform/stripe/invoices?offset=0&limit=10&customer=cus_demo). The newer one answered first and the page showed \"INV-0001\"; when the older answer arrived the page went back to \"INV-0011\". In order, the same steps end on \"INV-0001\"."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "reverse-order",
+            "ms": 3591,
+            "name": "next page, then back, answers reversed",
+            "note": null,
+            "requests": 2,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 1,
+        "wallMs": 4075,
+        "ms": 3635,
+        "findings": [
+          {
+            "rule": "sm/runtime-stale-view",
+            "level": "error",
+            "message": "Two `GET /platform/stripe/invoices` requests were out at once (/platform/stripe/invoices?offset=10&limit=10&customer=cus_demo then /platform/stripe/invoices?offset=0&limit=10&customer=cus_demo). The newer one answered first and the page showed \"INV-0001\"; when the older answer arrived the page went back to \"INV-0011\". In order, the same steps end on \"INV-0001\"."
+          }
+        ],
+        "probes": [
+          {
+            "findings": 1,
+            "kind": "reverse-order",
+            "ms": 3495,
+            "name": "next page, then back, answers reversed",
+            "note": null,
+            "requests": 2,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      }
+    ],
+    "after": [
+      {
+        "exit": 0,
+        "wallMs": 2747,
+        "ms": 2304,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "reverse-order",
+            "ms": 2164,
+            "name": "next page, then back, answers reversed",
+            "note": null,
+            "requests": 2,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 0,
+        "wallMs": 2838,
+        "ms": 2354,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "reverse-order",
+            "ms": 2194,
+            "name": "next page, then back, answers reversed",
+            "note": null,
+            "requests": 2,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      },
+      {
+        "exit": 0,
+        "wallMs": 2626,
+        "ms": 2176,
+        "findings": [],
+        "probes": [
+          {
+            "findings": 0,
+            "kind": "reverse-order",
+            "ms": 2059,
+            "name": "next page, then back, answers reversed",
+            "note": null,
+            "requests": 2,
+            "secondPress": null,
+            "settled": true
+          }
+        ],
+        "unmatched": [],
+        "flakySuppressed": 0
+      }
+    ],
+    "mount": {
+      "before": "built",
+      "after": "built"
+    },
+    "verdict": "reproduced"
+  }
+]

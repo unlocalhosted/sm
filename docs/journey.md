@@ -561,6 +561,38 @@ the edit hook 4.4 s: a class check read every file once per table, and the hook 
 were fixed and measured again: cached check 1.7 s, edit hook 1.3 s, CI's `sync --check` 4.2 s (from 23 s). On the six
 other codebases every hook answers in under 0.7 s. The table is in the README.
 
+## 20. Breaking requests on purpose, with no backend (2026-12-06)
+
+**The itch.** Static checks miss the state bugs that need a request to go wrong: of the mined fixes in
+`bench/recall`, 0.14.0 reports none of the order races and misses 4 stuck waits and 7 double submits. The usual answer,
+fault injection against staging, needs a database, logins and seeded data, so most teams never run it.
+
+**How we found it.** An outside review (`docs/research/neon-review-2026-12-06.md`, recommendation 4) and its design,
+`docs/lld/fault-injection.md`. The design's claims about the mined commits were unverified, so each diff was read first.
+
+**The system behind it.** A happy-path run never fails a request, reverses two answers or presses twice mid-flight.
+The bug is in a path nobody takes on purpose.
+
+**What we tried, what we chose and why.** Playwright answers every request in Node (`context.route`), so the page
+needs no server at all: built files are served the same way. Each probe is three runs: no fault, the fault, the fault
+again; only a difference from the no-fault run that shows twice is reported. Dead ends and corrections:
+- The design named plane `5e2d93d` as missed; 0.14.0 reports it. Plane `34d114a` keeps its loader in a store drawn
+  by another component, so mounting it would have meant writing the thing under test. Both were dropped.
+- Plane `ae2e1a4` is labelled "reset only on success" in the bench. The diff shows `finally` was already there. The
+  real bug is that a failed delete rejects with nothing catching it and the dialog says nothing. That is what is reported.
+- Pages served from `http://sm-fault.test/` had no `crypto.randomUUID` (not a secure context), which broke supabase's
+  own fetch wrapper. `sm-fault.localhost` is secure.
+- The plane dialog mounted already open closed itself on the first press (Headless UI saw the press as outside). Opened
+  by a press, as in the app, it behaves. A mount has to start the way the app starts.
+
+**The fix and the proof.** `sm fault run|replay` (spec 23), `src/fault/`. On vm-agent, Chromium 1255, no backend:
+supabase `1bd15e4` stale-view, supabase `dfc8793` duplicate-mutation, plane `ae2e1a4` unhandled-failure, each 3 of 3
+before the fix and 0 of 3 after (`bench/fault/results.json`; `node bench/fault/gate.mjs`). One probe takes 2.7 to 4.2 s.
+`node --test test/fault.test.mjs`: 6 of 6 there; on the laptop the 5 browser tests skip.
+
+**Media hooks.** The Playwright trace of the invoices page going back to page 2's rows after page 1 was drawn
+(`bench/fault/work/supabase-invoices/before/run-1/probe-1.trace.zip`, made by the gate; not kept in git).
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -592,6 +624,10 @@ what exists, and in the order it should be built:
 
 ## Open gaps
 
+- `sm fault` (chapter 20) runs a plan written by hand. It does not pick triggers from `sm check`'s findings or
+  `reach`, find the line, or build answers from a HAR or types. The three real mounts stub the UI kit and app state by
+  hand, and supabase's two ran on React 18 where the app had 17. Not built: HAR scrubber, `record`, early-idle and
+  unfilled-form rules, `--serve`. Precision on whole apps is not measured: 9 runs on fixed code gave 0 findings.
 - React state kept in a reducer, a store or a ref holding an object is not read (chapter 15). A drag's
   `pointercancel` in JSX is not checked: on crafting-ui every drag handled it, so there was no case to build it from.
 - `affected` saves little on an overlay change: almost every page loads the whole overlay, so a change to one of its

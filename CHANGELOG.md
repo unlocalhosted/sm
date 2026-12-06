@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **`sm fault run` finds state bugs that only show when a request goes wrong.** It opens your built page in Chromium,
+  answers every request from a plan you write (no backend, no database, no login), and breaks requests one way at a
+  time: fail, answer late, answer out of order, press twice. It reports what the page then does that a normal run does
+  not: a button stuck disabled, a failure nobody is told about, the same create or delete sent twice, an old answer
+  drawn over a newer one, a crash. Each finding is confirmed by a second run and comes with a Playwright trace and a
+  replay command (`sm fault replay`). On three real fixes from open-source apps that `sm check` misses, it reported
+  all three before the fix and none after. Playwright is an optional peer dependency: `npm i -D playwright`. `sm check`
+  does not load it. Spec section 23.
+
 ## 0.14.0 (2026-12-06)
 
 Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were

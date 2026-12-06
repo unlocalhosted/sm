@@ -3187,3 +3187,111 @@ the stale-answer that stands for it as known.
 **Stated limits.** The model has no "the request fails" step, so "every wait ends" stays `sm/stuck-wait`'s to report.
 Leaving a wait and starting it again while the first answer is out is not reported (the answer lands in a state of the
 same name); `oneAtATime` is not a default. `ifLeft: "drop"` is intent written by a tool: the `open` list says so.
+
+## 23. Faults with no backend: `sm fault` (2026-12-06)
+
+Some state bugs show only when a request fails, answers late, answers out of order, or is sent twice. A normal run
+rarely does any of these, and a static check cannot see most of them. `sm fault` runs the page in Chromium, answers
+every request itself, breaks requests one way at a time, and reports what the page then does that it does not do on a
+normal run. It needs no backend, no database and no login. Design: `docs/lld/fault-injection.md`; this section is what
+is built (phase 1).
+
+Playwright is an optional peer dependency. Only `sm fault` loads it, by dynamic `import()`; without it the command is
+a usage error (`no-playwright`, exit 2). `sm fault` needs no `.state/config.json`.
+
+### 23.1 The plan
+
+`sm fault run [--plan <file>] [--dir <folder>] [--url <url>] [--only <kinds>] [--out <folder>] [--format …]` reads a
+plan, `.state/fault/plan.json` unless `--plan` names another:
+
+```json
+{
+  "dir": "dist",
+  "file": "src/Invite.tsx", "line": 12,
+  "ready": "text=Invite a teammate",
+  "routes": [
+    { "match": "POST /api/invites", "json": { "id": 41 } },
+    { "match": "GET /api/search", "query": { "q": "pa" }, "json": { "items": [] }, "status": 200, "delayMs": 0 }
+  ],
+  "probes": [
+    { "kind": "double-trigger", "name": "invite twice", "prep": [], "trigger": [{ "click": "#invite" }] }
+  ]
+}
+```
+
+- `dir` is a folder of built files (a Vite `dist`, a static Storybook). They are served from `http://sm-fault.localhost/`,
+  a secure context, with no server process. `url` instead names a page on a local server that is already running; a
+  full `url` with `dir` picks the page inside the folder.
+- `routes` are tried in order. `match` is `METHOD /path` with a glob for the path; `query` narrows it. An answer is
+  `json` or `body`, with `status` (200) and `headers`. A request on another origin is answered with the CORS headers a
+  browser asks for.
+- A request with no route and no file is aborted and listed in the answer's `unmatched`. Nothing leaves the machine.
+- A probe is `prep` steps (run normally), then `trigger` steps (run with the fault). A step is `{click}`, `{fill, value}`,
+  `{type, value}`, `{press}` or `{wait}`; `click`, `fill` and `type` take a Playwright selector.
+- `file` and `line` (on the plan or a probe) are where findings point. Phase 1 does not find the line itself.
+
+### 23.2 The four faults
+
+| Kind | What is done to the trigger's requests | Reported |
+| --- | --- | --- |
+| `fail-once` | Each is answered 500 (`transport: "abort"`: the connection fails). `endpoint` limits it to one. | 23.5: stuck-busy, unhandled-failure, blank-on-fail, crash |
+| `slow` | The first is held `delayMs` (1200), and the steps do not wait for the page between them. | crash |
+| `reverse-order` | The first is held; later ones to the same endpoint are answered; then the first is let go. | stale-view, crash |
+| `double-trigger` | The first mutating request is held, and the last step's control is pressed again 50 ms later, as a person would: a disabled or covered control refuses the press. `after: "response"` presses again right after the first answer. | duplicate-mutation, crash |
+
+An endpoint is the method and the path with numbers and ids replaced (`DELETE /issues/:id`).
+
+### 23.3 A probe is three runs
+
+Each run is a fresh browser context: first the steps with no fault, then the same steps with the fault and, if that
+shows something, the fault once more; only what shows both times is a finding (`reproCount: "2/2"`); the rest is counted in
+`flakySuppressed`. The third run is recorded as a Playwright trace.
+
+### 23.4 When the page has settled
+
+The page is read only when no answer has been on its way for 250 ms and the document has not changed for 250 ms, read
+after two frames, with a ceiling of 4.5 s. What sm puts in the page only watches: the last change, uncaught errors,
+unhandled rejections. It answers nothing and replaces nothing. It also sets `globalThis.__plumbInterceptOff = true`
+before the page's scripts run, so React Plumber's dev overlay leaves the requests to Playwright.
+
+### 23.5 Rules
+
+Every rule compares the faulted run with the run that had no fault. A button that was already disabled, or an error
+the page always logs, is not reported.
+
+| Rule | Level | Fires when |
+| --- | --- | --- |
+| `sm/runtime-stuck-busy` | error | After a failed request a control is disabled or busy (`aria-busy`, a progress bar, a spinner class) that was free before the press and is free after the same press with no failure. It is looked at again after `busyHoldMs` (2500). |
+| `sm/runtime-unhandled-failure` | error, or advice | After a failed request a promise rejection was caught by nothing. Error when the page also looks exactly as before the press (the person is not told); advice otherwise. |
+| `sm/runtime-blank-on-fail` | advice | After a failed request the page has no text, where the normal run had 20 characters or more. |
+| `sm/runtime-duplicate-mutation` | error | The second press sent the same `POST`, `PUT`, `PATCH` or `DELETE` again with the same body (keys sorted, UUIDs and clock times replaced), where one press sends one. Not when each request carries its own idempotency key. Also when one press alone sends it twice. |
+| `sm/runtime-stale-view` | error | Two requests to one endpoint were out. The newer answered first and its words were on the page; when the older answered, those words left and the older answer's words came. The normal run ends on the newer words. Only words that one answer has and the other has not are used. |
+| `sm/runtime-crash` | error | An uncaught error under the fault that the normal run does not throw. |
+
+### 23.6 The answer
+
+JSON: `{ command, findings, probes, flakySuppressed, unmatched, ms, schema }`. A finding has sm's shape (5.1), so
+`--format text|github|sarif` and a baseline read it as they read `check`'s, plus
+`runtime: { confirmed, perturbation, endpoint, reproCount, trace, replay }`. The key is
+`rule|file|probe name|endpoint|ordinal`. Exit 1 when any finding is an error, 0 otherwise, 2 for a usage error.
+
+`sm fault run` writes `finding-N.replay.json` (the plan cut down to the one probe) and `probe-N.trace.zip` into `--out`,
+`.state/fault/runs/<time>/` by default; nothing is written when there are no findings.
+`sm fault replay <finding.replay.json> [--headed] [--trace]` runs that one probe again.
+
+### 23.7 Proof and limits
+
+Four fixture pages, each before and after its fix (`test/fixtures/fault/`, `test/fault.test.mjs`): reported before,
+silent after. The test skips where Playwright is not installed.
+
+Three fixes mined from open-source apps that `sm check` 0.14.0 does not report (`bench/fault/`, results in
+`bench/fault/results.json`): the real component, mounted with no backend, as it was before the fix and after it, three
+runs each. All three were reported 3 of 3 before and 0 of 3 after: a stale invoices page (supabase `1bd15e4`,
+reverse-order), a debug request sent twice (supabase `dfc8793`, double-trigger), a failed delete nobody is told about
+(plane `ae2e1a4`, fail-once). One run of one probe took 2.7 to 4.2 s.
+
+**Stated limits.** The plan is written by hand: sm does not yet pick the triggers, find the line, or build answers from
+a HAR, a schema or types. `slow` reports only a crash. `reverse-order` cannot tell two answers apart when they carry
+the same words. A page that never stops changing reaches the 4.5 s ceiling and stuck-busy is then not reported. One
+browser, one probe at a time. Not built from the design: the HAR scrubber, `sm fault record`, the early-idle and
+unfilled-form rules, `--serve`, a `fault` block in `.state/config.json`.
