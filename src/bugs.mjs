@@ -77,7 +77,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
           `\`${label.replace('()', '')}().${w.field}\` is set to ${v} before \`${callText(chain)}\` on line ${at(chain)} and put back only in its \`.then\`: if the call fails, nothing runs and \`${w.field}\` stays ${v} until the component remounts.`,
           `Put it back in a \`.finally(() => ${setterOf(w.field)}(…))\` on the chain, or in a \`.catch\` as well.`);
       }
-      if (wait && isSet(w.value) && !chain) {
+      if (wait && isSet(w.value) && !chain && leadsTo(w, wait)) {
         // a release puts the value back to one of its states (a literal); a write of the answer's data is no release
         const releases = writes.filter(r => r.field === w.field && r !== w && r.node.start > wait.end && inFunction(r, w.fn) && literal(r.value) && !same(r.value, w.value));
         // the wait that can fail: the first await before the release that leaves the page (`await sleep(200)` first
@@ -304,7 +304,10 @@ function fieldWaits(file, parsed, out, o) {
     const firstRelease = Math.min(...releases.map(r => r.node.start));
     const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, true, () => handlesOwnMethod(o.root, a)));
     const anyWait = awaitsIn(fn, w.node.end, firstRelease)[0];
-    const exit = anyWait ? earlyReturn(fn, anyWait, releases, undefined, w.node.end) : null;
+    if (anyWait && !leadsTo(w, anyWait)) continue;
+    // a method of the owner that puts the value back, called on the way to the return (`this.handleError(e); return;`)
+    const handsTo = (/** @type {string} */ k) => writes.some(r => r.field === w.field && literal(r.value) && !same(r.value, w.value) && r.parents.some(p => (p.type === 'MethodDefinition' || p.type === 'PropertyDefinition' || p.type === 'Property') && keyName(p.key, p.computed) === k));
+    const exit = anyWait ? earlyReturn(fn, anyWait, releases, undefined, w.node.end, releases, handsTo) : null;
     if (exit) {
       const v = show(w.value);
       out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: o.scope(w), detail: w.field,
@@ -511,6 +514,7 @@ function factOf(wait) {
 function canFail(fn, wait, server, own) {
   if (caught(wait.argument)) return false;
   const f = factOf(wait);
+  if (f.leaves == null && viaStore(unwrap(wait.argument))) return false;
   if (!(f.leaves ?? (leavesPage(wait.argument) || (server && leavesProcess(wait.argument))))) return false;
   if (f.fails) return f.fails === 'throws';
   return !byValue(fn, wait) && !own();
@@ -786,6 +790,15 @@ function awaitsIn(fn, from, to) {
   return out;
 }
 
+/** The wait is on the write's own way: in the write's block, or after a block that does not leave the function. @param {Write} w @param {Node} wait */
+function leadsTo(w, wait) {
+  const block = [...w.parents].reverse().find(p => p.type === 'BlockStatement' || isFunction(p));
+  if (!block || (wait.start >= block.start && wait.end <= block.end)) return true;
+  // the write's branch leaves the function before the wait: `if (!valid) { setState('error'); return; }`
+  const last = block.type === 'BlockStatement' ? block.body[block.body.length - 1] : null;
+  return !(last?.type === 'ReturnStatement' || last?.type === 'ThrowStatement');
+}
+
 /** A value that starts a wait: `true`, or a string state. @param {Node | null} v */
 function isSet(v) {
   return !!v && v.type === 'Literal' && (v.value === true || (typeof v.value === 'string' && v.value !== ''));
@@ -908,7 +921,10 @@ function handlesOwn(root, wait) {
  * value set (`if (token.isCancellationRequested) return;` between the await and the release).
  * @param {Node} fn @param {Node} after @param {Write[]} releases @returns {Node | null}
  */
-function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), from = after.end, befores = releases) {
+function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), from = after.end, befores = releases, handsTo = null) {
+  /** @type {Node[]} calls of the owner's own methods that put the value back */
+  const handed = [];
+  if (handsTo) walk(fn, (u) => { if (u.type === 'CallExpression' && u.start >= from) { const k = thisMember(u.callee); if (k && handsTo(k)) handed.push(u); } });
   const first = Math.min(...releases.map(r => r.node.start));
   /** @type {Node | null} */
   let found = null;
@@ -916,6 +932,7 @@ function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), fro
     if (found) return false;
     if (n !== fn && isFunction(n)) return false;
     if (n.type !== 'ReturnStatement' || n.start < from || n.start > first) return;
+    if (handed.some(u => u.end <= n.end && parents.some(p => p.type === 'BlockStatement' && p.start <= u.start && p.end >= u.end && p !== fn.body))) return;
     // put back just before it, in the same block or one around it (`setSaving(false); return;` in a validation branch)
     if (befores.some(r => r.node.start >= from && r.node.end <= n.start && parents.includes([...r.parents].reverse().find(p => p.type === 'BlockStatement' || isFunction(p)) ?? fn) && !r.parents.some(p => isFunction(p) && p.start > fn.start))) return;
     // a `finally` around it (from the `try` block or its `catch`) that releases

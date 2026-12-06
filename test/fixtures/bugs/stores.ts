@@ -82,12 +82,34 @@ export const useTeams = create<{ loading: boolean; teams: unknown[]; load(): Pro
 }));
 
 // stuck-wait: yes (a React class's state)
-export class Invite extends Component<{ send(): Promise<void> }, { submitting: boolean }> {
+export class Invite extends Component<{ email: string }, { submitting: boolean }> {
   state = { submitting: false };
   onSubmit = async () => {
     this.setState({ submitting: true });
-    await this.props.send();
+    await Client.sendInvite(this.props.email);
     this.setState({ submitting: false });
+  };
+  render() { return null; }
+}
+// stuck-wait: no (a store's bound actions answer with the failure; by name alone they do not throw)
+export class Invite3 extends Component<{ actions: { send(): Promise<{ error?: unknown }> } }, { submitting: boolean }> {
+  state = { submitting: false };
+  onSubmit = async () => {
+    this.setState({ submitting: true });
+    await this.props.actions.send();
+    this.setState({ submitting: false });
+  };
+  render() { return null; }
+}
+// stuck-wait: no (the method called before the return puts it back)
+export class Terms extends Component<{ text: string }, { saving: boolean }> {
+  state = { saving: false };
+  fail = () => { this.setState({ saving: false }); };
+  submit = async () => {
+    this.setState({ saving: true });
+    const result = await Client.createTerms(this.props.text);
+    if (result.error) { this.fail(); return; }
+    this.setState({ saving: false });
   };
   render() { return null; }
 }
@@ -100,5 +122,6 @@ export class Invite2 extends Component<{ send(): Promise<void> }, { submitting: 
   };
   render() { return null; }
 }
+declare const Client: { sendInvite(email: string): Promise<void>; createTerms(text: string): Promise<{ error?: unknown }> };
 declare function fetchProjects(): Promise<unknown[]>;
 declare function fetchTeams(): Promise<unknown[]>;

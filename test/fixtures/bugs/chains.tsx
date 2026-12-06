@@ -144,3 +144,13 @@ export function Login({ post }: { post: () => Promise<{ redirect?: string }> }) 
   };
   return <button disabled={isSubmitting} onClick={submit}>Continue</button>;
 }
+// stuck-wait: no (a last state set in a branch that returns: the request further down is not on its way)
+export function Form({ valid, send }: { valid: boolean; send: () => Promise<void> }) {
+  const [submitState, setSubmitState] = useState<'idle' | 'loading' | 'error' | 'success'>('idle');
+  const submit = async () => {
+    if (!valid) { setSubmitState('error'); return; }
+    setSubmitState('loading');
+    try { await send(); setSubmitState('success'); } catch { setSubmitState('error'); }
+  };
+  return <button disabled={submitState === 'loading'} onClick={submit}>Send</button>;
+}
