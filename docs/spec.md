@@ -2831,6 +2831,54 @@ parent named, through a barrel), with a key, mounted while open (a default expor
 parent that waits, a literal, a page nothing renders, a value handed down from a grandparent; a prop read after a wait
 with a parent's state and with a literal; the cache after the parent gains and loses a key.
 
+### 21.5 One handler run twice and three other gaps (2026-12-06)
+
+From an outside review of 0.14.0 (`docs/research/neon-review-2026-12-06.md`, recommendation 2). Its claims were
+checked against the mined fixes before anything was built.
+
+- **`sm/late-answer`, one handler.** The three mined late-answer fixes (Outline `6a6987e` and `75a868e`, Plane
+  `060fe8e`) have no second handler: the same search or load runs again while its request is out, and the older answer
+  lands last. Reported when a handler awaits a call that leaves the page and then
+  - writes state from the answer, and the request was asked with something that differs from run to run: a parameter
+    of the handler, or what `useCallback` says the handler is made from; or
+  - puts a busy value back that it set before the request, whichever answer that is.
+
+  The handler must be one that runs again as its input changes: its name, its wrapper (`debounce`) or the prop it is
+  given to says search, fetch, load, query, filter, change, input, select or tab, or the request is asked with a
+  `search` or `query`. A handler named as a send (`save…`, `create…`) is `sm/double-submit`'s. It is left alone when
+  anything in it tells runs apart: a name such as `requestId`, `latest…`, `signal`, `abort`, `cancel`; a comparison
+  with a ref or a field (`run.current !== mine`); a return on a busy value before the request; a comparison of what
+  was asked after the answer; an element disabled by a value the handler sets first. A write kept under the asked key
+  (`{ ...details, [id]: answer }`) and a boolean switch with a default (`bustCache = false`) are not counted.
+  On a class (a MobX store, a class component) the method must be named `search…`, `fetch…`, `load…`, `query…`,
+  `filter…`, `suggest…` or `lookup…`. The busy form also needs the method to be called from two places, or from
+  `componentDidUpdate`. The answer may be handed to the class's own method when that method is named as its landing
+  (`this.onfetchIssues(response)`, `this.setRows(…)`).
+  The key's detail ends in `:overlap`. Level: advice. On seven public apps it gave 22 findings; of 15 read, 5 are
+  surely real, 6 are real only when the workspace or record is switched while the request is out, 2 are not, 2 could
+  not be judged. The bar for an error is 10 findings with 0.75 real.
+- **`sm/effect-race`, an unrelated cleanup.** A cleanup that can be read and only clears a timer or removes a listener
+  does not stop the request, so the effect is still reported, as advice (3 findings, all one polling footer in
+  Mattermost). A cleanup that writes anything, calls anything else, or cannot be read (`return stop`) silences it as
+  before.
+- **`sm/double-submit`, a request by its callee.** When 21.2 cannot say what the awaited call does, the name alone no
+  longer makes it a send. The callee must look like a request: `fetch` or a client; a method of something named as a
+  way out (`api`, `…Service`, `client`, `store`); `mutate`; a function handed in by props or taken from a hook's
+  answer; or a function of the file that makes such a call. A bare imported name is not one. Six findings on the seven
+  apps are gone: `getCroppedImg` twice, `generateAppleSecretKey`, two settings loads named `post…`, and one story's
+  send with an idempotency key.
+- **`sm/stuck-wait`, never put back.** A busy-named value (the `BUSY` names) set to `true` in a handler before a call
+  that leaves the page, when no write anywhere in the component gives it another value, the component's drawing reads
+  it, its setter is not handed to anything else, and the handler does not leave the page or close what shows it
+  (Plane `2cd5dbcd0`). Advice: 1 finding on the seven apps.
+
+Recall on the mined fixes (`bench/recall/score.mjs`, file alone): late-answer 0 of 3 before, 3 of 3 after (Plane
+`060fe8e` is not pinned to a file; three of its store files were scored by hand); stuck-wait gains Plane `2cd5dbcd0`;
+every fix found before is still found, and none is still reported after its fix that was not before.
+
+Not built: an effect that calls a component function which makes the request (Supabase `1bd15e4`); a handler that
+uses `.then` in place of `await`.
+
 ## 22. Onboarding a codebase that may not be edited (2026-12-03)
 
 In most teams an agent or a tool may not edit source files to add a table. Everything sm needs lives in `.state/`, and

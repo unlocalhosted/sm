@@ -1,5 +1,5 @@
 // @ts-check
-// Spec 21: bugs a React component's state can have, read from the code with no table. Each check names an order of
+// Spec 21 (21.5 for one handler run twice): bugs a React component's state can have, read from the code with no table. Each check names an order of
 // events a person can cause (a request that fails, a second click, a cancel while waiting, a prop that changes while an
 // answer is out) and what the state does wrong in it. Each was kept only where it held on real apps (bench/precision).
 //   sm/stuck-wait    a value set before an await and put back only when the await succeeds: a failure leaves it set

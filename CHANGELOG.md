@@ -56,6 +56,17 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
   fields and parent classes. `sm/not-ready` follows a step on another object in another file. Findings about props
   that cross files are off by default (`SM_EXPERIMENTAL=props`): on seven public apps none of 27 read was a real bug.
 
+- **Four gaps from the outside review, measured before they were given a level.** `sm/late-answer` now also reports
+  one search, load or input handler that can run twice with nothing to tell its answers apart (no run number, no
+  abort, no busy check), in a component or a store class. It reports all 3 mined late-answer fixes before the fix
+  (was 0 of 3) and none after. It is advice: of 15 findings read on seven public apps, 5 are surely real and 6 more
+  are real only when the page is switched while a request is out. `sm/effect-race` no longer goes quiet when the
+  effect's cleanup only clears a timer or removes a listener (3 new findings, advice). `sm/stuck-wait` reports a busy
+  value that a handler sets before a request and nothing sets back (1 new finding and 1 more mined fix, advice).
+  `sm/double-submit` needs a call that looks like a request when it cannot read the called function: 6 findings are
+  gone, 5 of them false alarms on work done in the page (`generateAppleSecretKey`, `getCroppedImg`, two settings
+  loads). No mined fix that was found before is lost.
+
 ## 0.13.1 (2026-12-04)
 
 - **Fixed: `sm init` hid real bugs.** A generated table switched off `sm/stuck-wait` on a class's flags and
