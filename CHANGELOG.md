@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (2026-12-07)
+
+Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
+not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
 
 - **`sm fault scrub` takes the secrets out of a fault plan.** A plan made from real answers (React Plumber's overlay
   can record one) loses its auth and cookie headers, the values of fields named like a secret, and anything that looks
@@ -8,12 +11,6 @@
   the answer. `--check` writes nothing and exits 1 when a plan is not safe to commit. Spec section 23.8.
 - **`SM_CHROMIUM` picks the browser `sm fault` runs.** Set it to a Chromium's path on a machine that keeps a build
   other than the one Playwright downloaded.
-
-## 0.14.0 (2026-12-06)
-
-Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
-not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
-
 - **`sm fault run` finds state bugs that only show when a request goes wrong.** It opens your built page in Chromium,
   answers every request from a plan you write (no backend, no database, no login), and breaks requests one way at a
   time: fail, answer late, answer out of order, press twice. It reports what the page then does that a normal run does
