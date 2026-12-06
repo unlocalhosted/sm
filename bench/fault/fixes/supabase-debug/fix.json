@@ -1,0 +1,28 @@
+{
+  "repo": "supabase",
+  "url": "https://github.com/supabase/supabase",
+  "sha": "dfc8793eb3bd4845e3f65ae541d5c1aa96441d87",
+  "class": "double-submit",
+  "root": "studio",
+  "target": "studio/components/interfaces/SQLEditor/UtilityPanel/UtilityTabResults.tsx",
+  "files": [
+    "studio/components/interfaces/SQLEditor/UtilityPanel/UtilityTabResults.tsx",
+    "studio/components/interfaces/SQLEditor/SQLEditor.constants.ts",
+    "studio/data/ai/sql-debug-mutation.ts",
+    "studio/data/utils/error-check.ts",
+    "studio/lib/common/fetch/"
+  ],
+  "stubs": {
+    "ui": "stubs.tsx",
+    "hooks": "stubs.tsx",
+    "common": "stubs.tsx",
+    "lib/constants": "stubs.tsx",
+    "lib/helpers": "stubs.tsx",
+    "lib/gotrue": "stubs.tsx",
+    "state/sql-editor": "stubs.tsx",
+    "data/database/entity-definitions-query": "stubs.tsx",
+    "data/subscriptions/org-subscription-query": "stubs.tsx",
+    "components/interfaces/SQLEditor/SQLEditor": "stubs.tsx",
+    "components/interfaces/SQLEditor/UtilityPanel/Results": "results.tsx"
+  }
+}

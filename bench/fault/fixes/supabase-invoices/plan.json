@@ -1,0 +1,157 @@
+{
+  "file": "studio/components/interfaces/Organization/InvoicesSettings/InvoicesSettings.tsx",
+  "line": 35,
+  "ready": "text=INV-0001",
+  "routes": [
+    {
+      "match": "GET /platform/stripe/invoices",
+      "query": {
+        "offset": "0"
+      },
+      "json": [
+        {
+          "id": "in_1",
+          "number": "INV-0001",
+          "period_end": 1641081600,
+          "subtotal": 2600,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_2",
+          "number": "INV-0002",
+          "period_end": 1641168000,
+          "subtotal": 2700,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_3",
+          "number": "INV-0003",
+          "period_end": 1641254400,
+          "subtotal": 2800,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_4",
+          "number": "INV-0004",
+          "period_end": 1641340800,
+          "subtotal": 2900,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_5",
+          "number": "INV-0005",
+          "period_end": 1641427200,
+          "subtotal": 3000,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_6",
+          "number": "INV-0006",
+          "period_end": 1641513600,
+          "subtotal": 3100,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_7",
+          "number": "INV-0007",
+          "period_end": 1641600000,
+          "subtotal": 3200,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_8",
+          "number": "INV-0008",
+          "period_end": 1641686400,
+          "subtotal": 3300,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_9",
+          "number": "INV-0009",
+          "period_end": 1641772800,
+          "subtotal": 3400,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_10",
+          "number": "INV-0010",
+          "period_end": 1641859200,
+          "subtotal": 3500,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        }
+      ]
+    },
+    {
+      "match": "GET /platform/stripe/invoices",
+      "query": {
+        "offset": "10"
+      },
+      "json": [
+        {
+          "id": "in_11",
+          "number": "INV-0011",
+          "period_end": 1641945600,
+          "subtotal": 3600,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_12",
+          "number": "INV-0012",
+          "period_end": 1642032000,
+          "subtotal": 3700,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_13",
+          "number": "INV-0013",
+          "period_end": 1642118400,
+          "subtotal": 3800,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_14",
+          "number": "INV-0014",
+          "period_end": 1642204800,
+          "subtotal": 3900,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        },
+        {
+          "id": "in_15",
+          "number": "INV-0015",
+          "period_end": 1642291200,
+          "subtotal": 4000,
+          "hosted_invoice_url": "#",
+          "invoice_pdf": "#"
+        }
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "kind": "reverse-order",
+      "name": "next page, then back, answers reversed",
+      "trigger": [
+        {
+          "click": "button:has([data-icon=\"chevron-right\"])"
+        },
+        {
+          "click": "button:has([data-icon=\"chevron-left\"])"
+        }
+      ]
+    }
+  ]
+}

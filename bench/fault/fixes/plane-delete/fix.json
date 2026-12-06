@@ -1,0 +1,19 @@
+{
+  "repo": "plane",
+  "url": "https://github.com/makeplane/plane",
+  "sha": "ae2e1a4b64a57099c66d87c24b377ac568935cbd",
+  "class": "stuck-wait",
+  "root": "web",
+  "target": "web/components/issues/delete-issue-modal.tsx",
+  "files": [
+    "web/components/issues/delete-issue-modal.tsx",
+    "web/hooks/use-toast.tsx",
+    "web/contexts/toast.context.tsx",
+    "web/components/toast-alert/",
+    "packages/ui/src/button/button.tsx",
+    "packages/ui/src/button/helper.tsx"
+  ],
+  "stubs": {
+    "@plane/ui": "plane-ui.ts"
+  }
+}

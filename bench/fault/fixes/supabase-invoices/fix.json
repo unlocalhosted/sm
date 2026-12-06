@@ -1,0 +1,19 @@
+{
+  "repo": "supabase",
+  "url": "https://github.com/supabase/supabase",
+  "sha": "1bd15e474809f059f038048bc47a9263202a5467",
+  "class": "effect-race",
+  "root": "studio",
+  "target": "studio/components/interfaces/Organization/InvoicesSettings/InvoicesSettings.tsx",
+  "files": [
+    "studio/components/interfaces/Organization/InvoicesSettings/InvoicesSettings.tsx",
+    "studio/components/to-be-cleaned/Table.tsx",
+    "studio/lib/common/fetch/"
+  ],
+  "stubs": {
+    "@supabase/ui": "stubs.tsx",
+    "hooks": "stubs.tsx",
+    "lib/constants": "stubs.tsx",
+    "lib/helpers": "stubs.tsx"
+  }
+}

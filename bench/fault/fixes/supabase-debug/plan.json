@@ -1,0 +1,11 @@
+{
+  "file": "studio/components/interfaces/SQLEditor/UtilityPanel/UtilityTabResults.tsx",
+  "line": 80,
+  "ready": "text=Debug with Supabase AI",
+  "routes": [
+    { "match": "POST /api/ai/sql/debug", "json": { "solution": "`form` should be `from`.", "sql": "select * from users" } }
+  ],
+  "probes": [
+    { "kind": "double-trigger", "name": "debug pressed twice", "trigger": [{ "click": "button:has-text(\"Debug with Supabase AI\")" }] }
+  ]
+}

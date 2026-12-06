@@ -70,7 +70,11 @@ export function createController({ origin, dir = null, routes }) {
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();
-    const found = routeFor(url, method);
+    const headers = request.headers();
+    // An API on another origin is answered with the headers a browser asks for, credentials included, so the app's own fetch wrapper runs as written.
+    const cors = { 'access-control-allow-origin': headers.origin ?? '*', 'access-control-allow-credentials': 'true',
+      'access-control-allow-headers': headers['access-control-request-headers'] ?? '*', 'access-control-allow-methods': headers['access-control-request-method'] ?? '*' };
+    const found = routeFor(url, method === 'OPTIONS' ? headers['access-control-request-method'] ?? 'GET' : method);
     if (!found) {
       if (url.origin === origin && dir) {
         const file = join(dir, normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''));
@@ -80,8 +84,7 @@ export function createController({ origin, dir = null, routes }) {
       if (!url.pathname.endsWith('/favicon.ico')) unmatched.push(`${method} ${url.origin === origin ? '' : url.origin}${url.pathname}`);
       return route.abort('failed');
     }
-    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
-    const headers = request.headers();
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     /** @type {Recorded} */
     const record = {
       seq: records.length + 1, method, url: url.pathname + url.search, endpoint: endpointKey(method, url.pathname), mutation: MUTATING.has(method),
@@ -95,7 +98,7 @@ export function createController({ origin, dir = null, routes }) {
       record.tEnd = lastActivity = Date.now();
       await route.fulfill({
         status: record.status,
-        headers: { 'access-control-allow-origin': '*', 'content-type': found.json !== undefined ? 'application/json' : 'text/plain', ...found.headers },
+        headers: { ...cors, 'content-type': found.json !== undefined ? 'application/json' : 'text/plain', ...found.headers },
         body: found.json !== undefined ? JSON.stringify(found.json) : found.body ?? '',
       }).catch(() => {});
     };
@@ -116,7 +119,7 @@ export function createController({ origin, dir = null, routes }) {
       record.tEnd = lastActivity = Date.now();
       if (fault.transport === 'abort') { record.status = 'aborted'; return route.abort('failed').catch(() => {}); }
       record.status = fault.status ?? 500;
-      return route.fulfill({ status: record.status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ error: 'sm_fault_injected', message: 'Injected 500' }) }).catch(() => {});
+      return route.fulfill({ status: record.status, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: 'sm_fault_injected', message: 'Injected 500' }) }).catch(() => {});
     }
     if (hit && fault?.kind === 'reverse-order' && !held.length && !records.some(r => r !== record && r.faulted)) { record.faulted = true; await hold(); return answer(); }
     if (hit && fault?.kind === 'double-trigger' && record.mutation) {

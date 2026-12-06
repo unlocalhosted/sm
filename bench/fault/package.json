@@ -1,0 +1,19 @@
+{
+  "name": "sm-fault-gate",
+  "private": true,
+  "type": "module",
+  "description": "Mounts real components from mined fixes with no backend, for `sm fault` (bench/fault/README.md). Installed on the server only.",
+  "dependencies": {
+    "@headlessui/react": "1.7.17",
+    "@tanstack/react-query": "4.36.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "common-tags": "1.8.2",
+    "lodash": "4.17.21",
+    "lucide-react": "0.294.0",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "sql-formatter": "12.2.4",
+    "uuid": "9.0.1",
+    "vite": "5.4.11"
+  }
+}
