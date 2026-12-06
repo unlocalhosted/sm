@@ -39,7 +39,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
   FACT = new WeakMap();
   for (const [name, fnNode] of topLevelFunctions(parsed.program)) {
     if (!reactFields(fnNode)) {
-      doubleSubmit(file, parsed, fnNode, { isClass: false, owner: { react: { setters: new Map() }, lets: new Set() }, shadowed: new Set() }, out);
+      doubleSubmit(file, parsed, fnNode, { isClass: false, owner: { react: { setters: new Map() }, lets: new Set(), label: name }, shadowed: new Set() }, out);
       continue;
     }
     const owner = /** @type {import('./machine.mjs').Owner} */ (findOwner(parsed.program, 'module', name));
@@ -317,11 +317,16 @@ function reentryGuarded(h, w) {
 const CHANGE = /^(create|submit|send|pay|charge|checkout|post|book|invite|register|sign[uU]p|add[A-Z]|duplicate|import|upload|generate|purchase|order|redeem|claim|transfer|publish|resend|request[A-Z]|insert|clone|fork|copy[A-Z])/;
 // the same verbs after a handler's prefix (`handleCreate…`, `useAddItem`); a noun inside a name (`skipBookStep`) is not one
 const CHANGE_IN = /^(handle|on|do|use|run|trigger|perform)(Create|Add|Send|Invite|Pay|Book|Insert|Duplicate|Charge|Purchase|Order|Publish|Upload|Import)/;
+// a submit handed down as a prop (`await onSubmit(value)`, `await handleFormSubmit(data)`): the parent's send
+const SUBMIT_PROP = /^(handle|on)([A-Z][a-z]*)?Submit$/;
 /** A call that changes something on the server: a mutation, a verb that names a change, or `fetch` with a method other than GET. @param {Node} arg @returns {boolean} */
 function changes(arg, depth = 0, leaves = false) {
   const u = unwrap(arg);
   const name = calleeName(u);
-  if (!name || !(leaves || leavesPage(u))) return false;
+  if (!name) return false;
+  const callee = unwrap(/** @type {Node} */ (u).callee);
+  if (SUBMIT_PROP.test(name) && callee?.type === 'Identifier' && !localFunction(name)) return true;
+  if (!(leaves || leavesPage(u))) return false;
   if (name === 'fetch') {
     const opts = unwrap(/** @type {Node} */ (u).arguments?.[1]);
     const method = opts?.type === 'ObjectExpression' ? opts.properties.find((/** @type {Node} */ p) => p.type === 'Property' && p.key?.name === 'method') : null;
@@ -342,12 +347,46 @@ function changes(arg, depth = 0, leaves = false) {
   });
   return out;
 }
-/** Something on the element (or, for a form, inside it) that stops a second press: a `disabled` or loading prop. @param {Node} elem @param {boolean} form */
-function stops(elem, form) {
+/** A prop that can stop a second press when what it is given says something is out. */
+const STOP_ATTR = /^(disabled|isDisabled|loading|isLoading|aria-disabled|isSubmitting|submitting|pending|isPending|busy|inert)$/;
+// a name that can say "a send is out" (`saving`, `isPending`, `disabled`), or one that may fold it in (`canSubmit`)
+const BUSY = /(ing|pending|busy|disabled|progress|locked|status|state)$|^(can|allow|enabled?|ready|should|may)([A-Z]|$)/i;
+// a field that takes typed input: disabling it does not stop the submit button beside it
+const INPUT = /^(input|textarea|select|option)$|(Input|Field|Textarea|TextArea|Select|Checkbox|Switch|Radio|Slider|Picker|Editor|Combobox)$/;
+/** Every plain name an expression reads: identifiers and the properties taken from them. @param {Node} expr @returns {Set<string>} */
+function namesIn(expr) {
+  /** @type {Set<string>} */
+  const out = new Set();
+  walk(expr, (x) => {
+    if (x.type === 'Identifier') out.add(x.name);
+    if (x.type === 'JSXIdentifier') return;
+  });
+  return out;
+}
+/**
+ * Something on the element (or, for a form, on a control inside it that is not a field) that stops a second press: a
+ * `disabled` or loading prop whose value can say a send is out. `disabled={!name}` is validation and stops nothing.
+ * @param {Node} elem @param {boolean} form @param {Set<string>} busy names known to say a send is out (state the handler sets, a mutation's flag)
+ */
+function stops(elem, form, busy) {
   let found = false;
-  walk(form ? elem : elem.openingElement ?? elem, (x) => {
+  const own = elem.openingElement ?? elem;
+  const check = (/** @type {Node} */ open) => {
+    for (const a of open.attributes ?? []) {
+      if (found || a.type !== 'JSXAttribute' || !STOP_ATTR.test(a.name?.name ?? '')) continue;
+      const v = a.value?.type === 'JSXExpressionContainer' ? unwrap(a.value.expression) : null;
+      if (!a.value) { found = true; continue; }
+      if (!v || v.type === 'Literal') continue;
+      const names = namesIn(v);
+      if ([...names].some(n => busy.has(n) || BUSY.test(n))) found = true;
+    }
+  };
+  if (!form) { check(own); return found; }
+  walk(elem, (x) => {
     if (found) return false;
-    if (x.type === 'JSXAttribute' && /^(disabled|isDisabled|loading|isLoading|aria-disabled|isSubmitting|pending|isPending|busy)$/.test(x.name?.name ?? '')) found = true;
+    if (x.type !== 'JSXOpeningElement') return;
+    const tag = x.name?.type === 'JSXIdentifier' ? x.name.name : x.name?.type === 'JSXMemberExpression' ? x.name.property?.name : '';
+    if (x === own || !INPUT.test(tag ?? '')) check(x);
   });
   return found;
 }
@@ -367,41 +406,208 @@ function localIn(root, name) {
   return found;
 }
 
+/** The props a press, a submit or a confirm arrives through. `handleSubmit` is the form wrapper's (`<Form handleSubmit={…}>`). */
+const ACTS = new Set(['onClick', 'onSubmit', 'onConfirm', 'onAction', 'onPress', 'handleSubmit']);
+/** What a mutation hook's answer is asked for that does not say "one is out". */
+const QUIET = new Set(['mutate', 'mutateAsync', 'trigger', 'isError', 'error', 'data', 'reset', 'isSuccess', 'variables', 'failureReason']);
+const FLAGS = new Set(['isPending', 'isLoading', 'isMutating', 'loading', 'status', 'isSubmitting', 'fetching', 'isIdle']);
+// the first verb in a mutation's names decides: one that makes or removes something differs when made twice (a second
+// delete answers 404 or 500: cal.com 7151c65); an update ends where one would
+const VERB_TWICE = new Set(['create', 'add', 'send', 'invite', 'pay', 'charge', 'book', 'insert', 'duplicate', 'purchase', 'publish', 'submit', 'register', 'signup', 'clone', 'fork', 'resend', 'checkout', 'redeem', 'claim', 'transfer', 'delete', 'destroy', 'disband']);
+const VERB_SAME = new Set(['update', 'set', 'edit', 'save', 'toggle', 'upsert', 'rename', 'move', 'change', 'patch', 'mark', 'enable', 'disable', 'archive', 'restore', 'get', 'fetch', 'load', 'read', 'list', 'search', 'refresh', 'sync', 'validate', 'verify', 'check', 'remove', 'cancel', 'reset', 'clear', 'select', 'sort', 'reorder', 'link', 'unlink', 'connect', 'disconnect', 'approve', 'reject', 'accept', 'decline', 'login', 'logout', 'sign', 'put', 'replace', 'assign', 'unassign', 'pin', 'unpin', 'hide', 'show', 'open', 'close', 'join', 'leave', 'follow', 'unfollow', 'subscribe', 'unsubscribe', 'export', 'download', 'test', 'debug', 'run', 'execute', 'generate']);
+/** @param {(string | null | undefined)[]} names @returns {boolean} the first verb among the names is one that differs when made twice */
+function twice(names) {
+  for (const name of names) {
+    if (!name) continue;
+    for (const w of name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/)) {
+      if (VERB_TWICE.has(w)) return true;
+      if (VERB_SAME.has(w)) return false;
+    }
+  }
+  return false;
+}
+/** @typedef {{ name: string | null, fires: Set<string>, flags: Set<string>, decl: Node, twice: boolean }} Mutation */
+/**
+ * The mutation hooks a component calls (`useMutation` of TanStack Query, tRPC, Apollo; `useSWRMutation`; a generated
+ * `useCreateThingMutation`), with the names that fire each one and the names that say one is out.
+ * @param {Node} root @returns {Mutation[]}
+ */
+function mutationsIn(root) {
+  /** @type {Mutation[]} */
+  const out = [];
+  walk(root, (n) => {
+    if (n.type !== 'VariableDeclarator') return;
+    const call = unwrap(n.init);
+    const hook = calleeName(call);
+    if (!hook || !/^use[A-Z]?\w*Mutation$/.test(hook)) return;
+    const arg = unwrap(call.arguments?.[0]);
+    /** @type {(string | null | undefined)[]} */
+    const about = [];
+    if (arg?.type === 'Literal' && typeof arg.value === 'string') about.push(arg.value);
+    else if (arg?.type === 'ObjectExpression') {
+      const fn = unwrap(arg.properties.find((/** @type {Node} */ p) => p.type === 'Property' && p.key?.name === 'mutationFn')?.value);
+      if (fn && isFunction(fn)) walk(fn, (x) => { if (x.type === 'CallExpression' && about.length < 2) about.push(sourceName(x.callee)); });
+      else if (fn) about.push(sourceName(fn));
+    } else if (arg && isFunction(arg)) walk(arg, (x) => { if (x.type === 'CallExpression' && about.length < 2) about.push(sourceName(x.callee)); });
+    else if (arg) about.push(sourceName(arg));
+    about.push(sourceName(call.callee));
+    /** @type {Mutation} */
+    const m = { name: null, fires: new Set(), flags: new Set(), decl: n, twice: false };
+    const fromObject = (/** @type {Node} */ pat) => {
+      for (const p of pat.properties ?? []) {
+        if (p.type !== 'Property' || p.value?.type !== 'Identifier') { if (p.type === 'RestElement' && p.argument?.type === 'Identifier') m.name = p.argument.name; continue; }
+        const key = p.key?.name;
+        if (key === 'mutate' || key === 'mutateAsync' || key === 'trigger') m.fires.add(p.value.name);
+        else if (FLAGS.has(key)) m.flags.add(p.value.name);
+      }
+    };
+    if (n.id?.type === 'Identifier') m.name = n.id.name;
+    else if (n.id?.type === 'ObjectPattern') fromObject(n.id);
+    else if (n.id?.type === 'ArrayPattern') {
+      const [fire, rest] = n.id.elements;
+      if (fire?.type === 'Identifier') m.fires.add(fire.name);
+      if (rest?.type === 'Identifier') m.name = rest.name;
+      else if (rest?.type === 'ObjectPattern') fromObject(rest);
+    } else return;
+    if (!m.name && !m.fires.size) return;
+    m.twice = twice([...m.fires, m.name, ...about]);
+    out.push(m);
+  });
+  return out;
+}
+/** The mutation a call fires (`m.mutate(…)`, `m.mutateAsync(…)`, a name taken from it), or null. @param {Mutation[]} ms @param {Node} call */
+function fired(ms, call) {
+  if (call.type !== 'CallExpression') return null;
+  const c = unwrap(call.callee);
+  if (c?.type === 'Identifier') return ms.find(m => m.fires.has(c.name)) ?? null;
+  if (c?.type === 'MemberExpression' && !c.computed && ['mutate', 'mutateAsync', 'trigger'].includes(c.property?.name)) {
+    const o = unwrap(c.object);
+    return o?.type === 'Identifier' ? ms.find(m => m.name === o.name) ?? null : null;
+  }
+  return null;
+}
+/**
+ * Something before `at` in the handler that a second press would meet: a busy value set, a ref written, or an early
+ * return on one. A validation return (`if (!name) return;`), what its branch sets, and clearing an error
+ * (`setError(null)`) hold nothing. @param {Node} h @param {number} at @param {any} ctx @param {Set<string>} busy
+ */
+function heldBefore(h, at, ctx, busy) {
+  /** @type {Set<string>} state this handler sets, which a test at its top can be asking about */
+  const sets = new Set(busy);
+  walk(h, (x) => { if (x.start >= at) return false; const sc = setterCall(ctx, x); if (sc && isSet(sc.value)) sets.add(sc.field); });
+  const guard = (/** @type {Node} */ test) => {
+    let yes = false;
+    walk(test, (x) => {
+      if (x.type === 'Identifier' && (sets.has(x.name) || BUSY.test(x.name))) yes = true;
+      if (x.type === 'MemberExpression' && !x.computed && x.property?.name === 'current') yes = true;
+    });
+    return yes;
+  };
+  const returns = (/** @type {Node} */ s) => s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || (s.type === 'BlockStatement' && s.body.some((/** @type {Node} */ y) => y.type === 'ReturnStatement' || y.type === 'ThrowStatement'));
+  let held = false;
+  walk(h, (x, parents) => {
+    if (held || x.start >= at) return false;
+    if (x !== h && isFunction(x)) return false;
+    const from = parents.lastIndexOf(h);
+    const ifs = parents.slice(from + 1).filter((/** @type {Node} */ p) => p.type === 'IfStatement' && returns(p.consequent) && x.start >= p.consequent.start && x.end <= p.consequent.end);
+    if (x.type === 'ReturnStatement') { if (!ifs.length || ifs.some((/** @type {Node} */ p) => guard(p.test))) held = true; return; }
+    if (ifs.length) return;
+    const sc = setterCall(ctx, x);
+    if (sc) {
+      const v = sc.value;
+      const empty = !v ? false : (v.type === 'Literal' && (v.value === null || v.value === '')) || (v.type === 'Identifier' && v.name === 'undefined');
+      if (!empty && !/error|message|touched|dirty|warning/i.test(sc.field)) held = true;
+      return;
+    }
+    if (x.type === 'AssignmentExpression' && unwrap(x.left)?.type === 'MemberExpression') held = true;
+  });
+  return held;
+}
+
 /**
  * `sm/double-submit` on one component, with or without state of its own.
  * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Node} root @param {any} ctx @param {any[]} out
  */
 function doubleSubmit(file, parsed, root, ctx, out) {
   const seen = new Set();
-    // ── double-submit: a click or submit handler that sends a change, with nothing that stops a second press
+  const mutations = mutationsIn(root);
+  // a component with no state of its own that is an arrow has no name on the way down: the name it was declared under
+  const scope = (/** @type {Node[]} */ parents) => { const sc = scopeOf(ctx, parents); return sc === 'module' && ctx.owner.label ? `module.${ctx.owner.label}` : sc; };
+  /** The handler a prop names: inline, a name of the component, `form.handleSubmit(onSave)`, or a name called from an inline arrow. @param {Node | null} v @returns {Node | null} */
+  const handlerOf = (v) => {
+    if (!v) return null;
+    if (v.type === 'CallExpression' && calleeName(v) === 'handleSubmit' && v.arguments.length) return handlerOf(unwrap(v.arguments[0]));
+    let h = isFunction(v) ? v : v.type === 'Identifier' ? localIn(root, v.name) : null;
+    if (h && isFunction(v) && v.body?.type === 'CallExpression' && unwrap(v.body.callee)?.type === 'Identifier') h = localIn(root, unwrap(v.body.callee).name) ?? h;
+    return h;
+  };
+  /** The first mutation fired in a function or, two calls deep, in a function of the component it calls. @param {Node} fn @returns {{ m: Mutation, call: Node, path: [Node, number][] } | null} */
+  const firstFire = (fn, depth = 0) => {
+    /** @type {{ m: Mutation, call: Node, path: [Node, number][] } | null} */
+    let hit = null;
+    walk(fn, (x) => {
+      if (hit) return false;
+      if (x !== fn && isFunction(x)) return false;
+      if (x.type !== 'CallExpression') return;
+      const m = fired(mutations, x);
+      if (m) { hit = { m, call: x, path: [[fn, x.start]] }; return; }
+      const c = unwrap(x.callee);
+      const inner = depth < 2 && c?.type === 'Identifier' ? localIn(root, c.name) : null;
+      const deep = inner && inner !== fn ? firstFire(inner, depth + 1) : null;
+      if (deep) hit = { ...deep, path: [[fn, x.start], ...deep.path] };
+    });
+    return hit;
+  };
     walk(root, (n, parents) => {
-      if (n.type !== 'JSXAttribute' || !['onClick', 'onSubmit'].includes(n.name?.name)) return;
+      if (n.type !== 'JSXAttribute' || !ACTS.has(n.name?.name)) return;
+      const el = parents[parents.length - 1];
+      const tag = el?.type === 'JSXOpeningElement' ? el.name : null;
+      const tagName = tag?.type === 'JSXIdentifier' ? tag.name : '';
+      if (n.name.name === 'handleSubmit' && !/form/i.test(tagName)) return;
+      const elem = parents[parents.length - 2];
       const v = n.value?.type === 'JSXExpressionContainer' ? unwrap(n.value.expression) : null;
-      if (!v) return;
-      // the handler: inline, a name of the component, or a name called from an inline arrow (`() => save()`)
-      let h = isFunction(v) ? v : v.type === 'Identifier' ? localIn(root, v.name) : null;
-      if (h && isFunction(v) && v.body?.type === 'CallExpression' && unwrap(v.body.callee)?.type === 'Identifier') h = localIn(root, unwrap(v.body.callee).name) ?? h;
-      if (!h) return;
+      const h = handlerOf(v);
+      if (!h || !elem) return;
+      const form = n.name.name === 'onSubmit' || n.name.name === 'handleSubmit';
+      const where = tagName ? `\`<${tagName}>\`` : 'the element';
+      // ── a mutation hook fired from the control, whose "one is out" flag the control never asks for
+      const fire = mutations.length ? firstFire(h) : null;
+      if (fire && fire.m.twice && !seen.has(fire.call)) {
+        const { m, call, path } = fire;
+        seen.add(call);
+        if (path.some(([fn, at]) => heldBefore(fn, at, ctx, m.flags))) return;
+        // the flag read anywhere but as a picture inside the control itself (a label, a spinner) may be what stops the
+        // press: an early return, an overlay, a parent told to wait
+        let asked = false;
+        walk(root, (x, ps) => {
+          if (asked) return false;
+          if (x === m.decl) return false;
+          const flag = x.type === 'Identifier' && isReference(x, ps[ps.length - 1]) && (m.flags.has(x.name)
+            || (x.name === m.name && !(ps[ps.length - 1]?.type === 'MemberExpression' && ps[ps.length - 1].object === x && !ps[ps.length - 1].computed && QUIET.has(ps[ps.length - 1].property?.name))));
+          if (!flag) return;
+          const shown = x.start >= elem.start && x.end <= elem.end && !path.some(([fn]) => x.start >= fn.start && x.end <= fn.end);
+          if (!shown) asked = true;
+        });
+        if (asked || stops(elem, form, m.flags)) return;
+        const flagName = m.name ? `${m.name}.isPending` : [...m.flags][0] ?? 'isPending';
+        out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: call, machine: null, scope: scope(parents), detail: `${n.name.name}:${callText(call)}`,
+          message: `Pressing ${where} again before \`${callText(call)}\` answers sends it again: the mutation's pending flag is not used to stop it, and nothing is set before the call.`,
+          fix: `Disable ${where} while the mutation is out (\`disabled={${flagName}}\`, \`isLoading\` before TanStack Query 5), or return early while it is.` }));
+        return;
+      }
       const first = awaitsIn(h, h.start, h.end)[0];
       if (!first || seen.has(first)) return;
       // spec 21.2: what the called function does decides where it can be read; else its name
       const fact = factOf(first);
       if (!(fact.changes ?? (fact.leaves !== false && changes(first.argument, 0, fact.leaves === true)))) return;
       seen.add(first);
-      // anything before the request that a second press could see: a state or ref written, or an early return
-      let held = false;
-      walk(h, (x) => {
-        if (held || x.start >= first.start) return false;
-        if (x !== h && isFunction(x)) return false;
-        if (setterCall(ctx, x) || (x.type === 'AssignmentExpression' && unwrap(x.left)?.type === 'MemberExpression') || x.type === 'ReturnStatement') held = true;
-      });
-      if (held) return;
-      const el = parents[parents.length - 1];
-      const tag = el?.type === 'JSXOpeningElement' ? el.name : null;
-      const elem = parents[parents.length - 2];
-      if (!elem || stops(elem, n.name.name === 'onSubmit')) return;
-      const where = tag?.type === 'JSXIdentifier' ? `\`<${tag.name}>\`` : 'the element';
-      out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: first, machine: null, scope: scopeOf(ctx, parents), detail: `${n.name.name}:${callText(first.argument)}`,
+      // anything before the request that a second press could meet: a busy state or ref written, or an early return on one
+      if (heldBefore(h, first.start, ctx, new Set())) return;
+      /** @type {Set<string>} */
+      const sets = new Set();
+      walk(h, (x) => { const sc = setterCall(ctx, x); if (sc) sets.add(sc.field); });
+      if (stops(elem, form, sets)) return;
+      out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: first, machine: null, scope: scope(parents), detail: `${n.name.name}:${callText(first.argument)}`,
         message: `Pressing ${where} again before \`${callText(first.argument)}\` answers sends it again: nothing is set before the await, and ${where} is not disabled while it waits.`,
         fix: `Hold a busy state before the await and disable ${where} with it (\`disabled={saving}\`), or return early while a send is out.` }));
     });
