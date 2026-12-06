@@ -29,6 +29,12 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
   a ref that no cleanup clears. It reports 2 of the 3 mined timer fixes before the fix and none after (the third
   commit is not a fix). On seven public apps it reports 5 findings, 2 of them real. It stays advice until a shape is
   real three times in four on ten findings.
+- **New rule `sm/not-observed`**, advice: a component that reads an observable field of a MobX store while it renders
+  and is not wrapped in `observer(…)`, so it keeps the first value. The store's fields are read from its class,
+  through the hook or import that leads to it. On seven public apps it reports 14 findings (Outline 10, Plane 4), 3 of
+  them real; it reports none of the mined fixes. Two more store rules were written and are not shipped, because they
+  found nothing real on those apps and none of the mined fixes: a TanStack Query `onMutate` with no rollback (0
+  findings; all 6 optimistic mutations there roll back) and a Redux thunk with no failure action (0 findings).
 - Known clients: tRPC's `mutateAsync` (its hooks wrap TanStack Query's, so it throws on an error). Apollo's
   `useMutation` function stays out: no page of its docs says what its promise does on an error.
 - A finding in a component written as an arrow with no state of its own is now keyed `module.<Name>` (was `module`),

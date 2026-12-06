@@ -2971,6 +2971,85 @@ every fix found before is still found, and none is still reported after its fix 
 Not built: an effect that calls a component function which makes the request (Supabase `1bd15e4`); a handler that
 uses `.then` in place of `await`.
 
+### 21.6 Checks for one store library each (2026-12-06)
+
+From the same outside review (`docs/research/neon-review-2026-12-06.md`, recommendation 5): about a third of the mined
+state bugs sit in a store (MobX, a query cache, Redux), not in `useState`. The review named three fixes as examples.
+Each was read before anything was built, and none is the shape it was named for:
+
+- Mattermost `20f0ed9` is not TanStack Query. It is a Redux thunk that clears a comment draft before a slash command
+  runs and does not put it back when the command fails.
+- Outline `70ef12b`: the component was already an `observer`. It read a field that was not observable (`editor`), and
+  the fix made the field observable.
+- Mattermost `da7127f`: no request action was dispatched before the await. The fix adds both the request action and
+  the failure action.
+
+So none of the three rules below can report a mined fix, and recall on the store fixes (`bench/recall/score.mjs`, the
+32 fixes labelled `where: store` in five apps) is the same before and after: 7 found. What decides each rule is what
+it reports on the seven public apps (Twenty, cal.diy, Excalidraw, Outline, Supabase, Plane, Mattermost; about 57,000
+files), every finding read against the code.
+
+#### 21.6.1 `sm/no-rollback`: written, not shipped
+
+A TanStack Query mutation (`useMutation`, tRPC's `x.useMutation`, `mutationOptions`) whose `onMutate` writes the cache
+(`setQueryData`, `setQueriesData`, tRPC's `setData` and `setInfiniteData`), with no `onError` that writes or
+invalidates it and no `onSettled` that does. The pattern asked for is TanStack's own:
+https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates#updating-via-the-cache. An `onError`
+or `onSettled` written elsewhere (`onError: rollback`), and options with a spread, are left alone.
+
+0 findings on the seven apps. They hold 6 optimistic mutations that write the cache (cal.diy 4, Supabase 2), and all 6 roll
+back in `onError`. With no finding and no mined fix, the rule is not shipped. `src/rules/no-rollback.mjs` and its test stay;
+it runs only under `SM_EXPERIMENTAL=stores`.
+
+#### 21.6.2 `sm/not-observed`: a component reads a MobX store while rendering and is not an observer
+
+A component (a top-level function with a capital name that returns JSX) reads an observable field of a MobX store in
+its render and is not wrapped in `observer(…)`: MobX renders only observers again, so the component keeps the value
+it read first (https://mobx.js.org/react-integration.html). Advice.
+
+- **What is a store's observable field** is read from the store's class, not guessed from a name. `facts.observed`
+  (`src/facts.mjs`) resolves the import of a hook (`useStores`, `useUser`) or of a store object, follows imports two
+  files on (type imports too, so a hook's `IUserStore` leads to its class), and collects from every class: members
+  under `@observable` or `@computed`, the keys `makeObservable(this, { … })` marks `observable` or `computed`, and every
+  non-function field and getter of a class that calls `makeAutoObservable(this)`. The files read are the finding's
+  dependencies in the cache.
+- **What is a read.** `const { count } = useTodos()` when the name is observable in the hook's own file or the one it
+  imports; `store.field` and `store.part.field` for a store from a hook, a part taken by name (`const { ui } =
+  useStores()`, `const ui = stores.ui`), or an imported store object's own field. A callback that runs while rendering
+  (`map`, `useMemo`) counts. A handler, an effect and any other function do not: they read at that moment.
+- **Not a read:** a method called (`todos.add(…)`), a member handed to an `on…` attribute, a write, and `id`, `key`
+  and `uuid` (they do not change while the thing is the same thing). What a call hands back (`documents.get(id)`) is
+  not followed.
+- **Already an observer:** wrapped where it is written (`observer(function …)`, `inject(…)`), named inside an
+  `observer(…)` call anywhere in the file (`export default observer(Row)`), or drawing through `<Observer>` or
+  `useObserver`.
+
+One finding per component, at the first read; `detail` is `<hook or import>:<field>`.
+
+On the seven apps: 14 findings (Outline 10, Plane 4), 3 real. Real: Outline's `SearchHighlightChip` reads `editor`
+from the document context before the editor has mounted and its click handler keeps that first value; `EmojiPanel`
+reads the custom emojis through a computed while the list is still being fetched; the Zapier settings page keeps the
+theme it opened with. Not real, by kind: a parent that is an observer renders the component again anyway (2); the
+value is settled before the component can be on screen, such as a team's name or data a modal needs (7); the
+component is gone in a moment (2). The first form of the rule reported 20: two came from hooks that are not store
+hooks (the reader followed three imports) and five from ids. It stays advice: 3 of 14 is far from three in four.
+
+Not built: a prop that holds a model (`function Row({ document })` reading `document.title`), which is where most
+missing observers are and needs types to see.
+
+#### 21.6.3 `sm/no-failure-action`: written, not shipped
+
+A Redux thunk (any async function) that dispatches a request-started action as its own statement before an await
+(`{ type: X_REQUEST }`, also `PENDING`, `LOADING`, `START`; a creator named so; `setLoading(true)`), where a failure
+dispatches nothing: the await is in no `try` whose `catch` or `finally` dispatches, has no `.catch`, no later dispatch
+under a test names a failure or an end, and no dispatch follows a `try` whose `catch` lets the function go on. A
+loading flag set by a setter, a class field or Zustand's `set({ … })` is `sm/stuck-wait`'s (21.5) and is not read here.
+
+On the seven apps this shape is nearly gone: 2 request dispatches in all (Mattermost's login and logout), both
+handled. 0 findings after the first run's one false alarm (logout's empty `catch` is followed by the success
+dispatch) was fixed. With no real finding and no mined fix, the rule is not shipped; it runs only under
+`SM_EXPERIMENTAL=stores`.
+
 ## 22. Onboarding a codebase that may not be edited (2026-12-03)
 
 In most teams an agent or a tool may not edit source files to add a table. Everything sm needs lives in `.state/`, and

@@ -5,13 +5,15 @@ import assert from 'node:assert/strict';
 import { fixture, remove, repo, sm } from './helpers.mjs';
 
 const config = { schema: 1, include: ['**/*.ts', '**/*.tsx'], exclude: [] };
+// no-rollback and no-failure-action are not shipped (spec 21.6): they run only when asked for
+const asked = { env: { ...process.env, SM_EXPERIMENTAL: 'stores' } };
 /** The findings of one rule on one file, as `function|detail`. @param {any} json @param {string} rule @param {string} file */
 const keys = (json, rule, file) => json.findings.filter((/** @type {any} */ f) => f.rule === rule && f.file === file).map((/** @type {any} */ f) => f.key.split('|').slice(2, 4).join('|'));
 
 test('no-rollback: onMutate writes the cache and nothing puts it back; an onError rollback, an onSettled refetch and handlers written elsewhere are clean', () => {
   const root = repo({ 'rollback.tsx': fixture('stores', 'rollback.tsx') }, { config });
   try {
-    const r = sm(root, ['check', 'rollback.tsx']);
+    const r = sm(root, ['check', 'rollback.tsx'], asked);
     assert.deepEqual(keys(r.json, 'sm/no-rollback', 'rollback.tsx'), [
       'useToggleTodo|useMutation:setQueryData',
       'useRenameTodo|useMutation:setQueriesData',
@@ -21,13 +23,16 @@ test('no-rollback: onMutate writes the cache and nothing puts it back; an onErro
     assert.equal(first.level, 'advice');
     assert.match(first.message, /there is no `onError`/);
     assert.match(first.fix, /onError/);
+    // not asked for: neither rule reports
+    const quiet = sm(root, ['check', 'rollback.tsx', '--no-cache'], { env: { ...process.env, SM_EXPERIMENTAL: '' } });
+    assert.deepEqual(keys(quiet.json, 'sm/no-rollback', 'rollback.tsx'), []);
   } finally { remove(root); }
 });
 
 test('no-failure-action: a thunk dispatches a request action before an await and no failure; a catch that dispatches, a finally, a failure by value and a .catch are clean', () => {
   const root = repo({ 'thunks.ts': fixture('stores', 'thunks.ts') }, { config });
   try {
-    const r = sm(root, ['check', 'thunks.ts']);
+    const r = sm(root, ['check', 'thunks.ts'], asked);
     assert.deepEqual(keys(r.json, 'sm/no-failure-action', 'thunks.ts'), [
       'loadUsers|USERS_REQUEST',
       'loadUsersAgain|fetchUsersRequest',
