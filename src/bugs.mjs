@@ -348,7 +348,7 @@ function changes(arg, depth = 0, leaves = false) {
   return out;
 }
 /** A prop that can stop a second press when what it is given says something is out. */
-const STOP_ATTR = /^(disabled|isDisabled|loading|isLoading|aria-disabled|isSubmitting|submitting|pending|isPending|busy|inert)$/;
+const STOP_ATTR = /disabled|loading|pending|submitting|saving|busy|^inert$/i; // `isSaveDisabled`, `confirmLoading` too
 // a name that can say "a send is out" (`saving`, `isPending`, `disabled`), or one that may fold it in (`canSubmit`)
 const BUSY = /(ing|pending|busy|disabled|progress|locked|status|state)$|^(can|allow|enabled?|ready|should|may)([A-Z]|$)/i;
 // a field that takes typed input: disabling it does not stop the submit button beside it
@@ -366,9 +366,11 @@ function namesIn(expr) {
 /**
  * Something on the element (or, for a form, on a control inside it that is not a field) that stops a second press: a
  * `disabled` or loading prop whose value can say a send is out. `disabled={!name}` is validation and stops nothing.
+ * A form's submit button can sit outside it (`<Button form="add" type="submit">` in a dialog's footer): those count too.
  * @param {Node} elem @param {boolean} form @param {Set<string>} busy names known to say a send is out (state the handler sets, a mutation's flag)
+ * @param {Node} root the component
  */
-function stops(elem, form, busy) {
+function stops(elem, form, busy, root) {
   let found = false;
   const own = elem.openingElement ?? elem;
   const check = (/** @type {Node} */ open) => {
@@ -387,6 +389,12 @@ function stops(elem, form, busy) {
     if (x.type !== 'JSXOpeningElement') return;
     const tag = x.name?.type === 'JSXIdentifier' ? x.name.name : x.name?.type === 'JSXMemberExpression' ? x.name.property?.name : '';
     if (x === own || !INPUT.test(tag ?? '')) check(x);
+  });
+  walk(root, (x) => {
+    if (found) return false;
+    if (x.type !== 'JSXOpeningElement' || (x.start >= elem.start && x.end <= elem.end)) return;
+    const submit = (x.attributes ?? []).some((/** @type {Node} */ a) => a.type === 'JSXAttribute' && (a.name?.name === 'form' || (a.name?.name === 'type' && a.value?.value === 'submit') || a.name?.name === 'htmlType'));
+    if (submit) check(x);
   });
   return found;
 }
@@ -541,16 +549,17 @@ function doubleSubmit(file, parsed, root, ctx, out) {
     if (h && isFunction(v) && v.body?.type === 'CallExpression' && unwrap(v.body.callee)?.type === 'Identifier') h = localIn(root, unwrap(v.body.callee).name) ?? h;
     return h;
   };
-  /** The first mutation fired in a function or, two calls deep, in a function of the component it calls. @param {Node} fn @returns {{ m: Mutation, call: Node, path: [Node, number][] } | null} */
+  /** The first mutation fired in a function or, two calls deep, in a function of the component it calls. @param {Node} fn @returns {{ m: Mutation, call: Node, waited: boolean, path: [Node, number][] } | null} */
   const firstFire = (fn, depth = 0) => {
-    /** @type {{ m: Mutation, call: Node, path: [Node, number][] } | null} */
+    /** @type {{ m: Mutation, call: Node, waited: boolean, path: [Node, number][] } | null} */
     let hit = null;
-    walk(fn, (x) => {
+    walk(fn, (x, ps) => {
       if (hit) return false;
       if (x !== fn && isFunction(x)) return false;
       if (x.type !== 'CallExpression') return;
       const m = fired(mutations, x);
-      if (m) { hit = { m, call: x, path: [[fn, x.start]] }; return; }
+      const up = ps[ps.length - 1];
+      if (m) { hit = { m, call: x, waited: up?.type === 'AwaitExpression' || up?.type === 'ReturnStatement', path: [[fn, x.start]] }; return; }
       const c = unwrap(x.callee);
       const inner = depth < 2 && c?.type === 'Identifier' ? localIn(root, c.name) : null;
       const deep = inner && inner !== fn ? firstFire(inner, depth + 1) : null;
@@ -563,17 +572,21 @@ function doubleSubmit(file, parsed, root, ctx, out) {
       const el = parents[parents.length - 1];
       const tag = el?.type === 'JSXOpeningElement' ? el.name : null;
       const tagName = tag?.type === 'JSXIdentifier' ? tag.name : '';
-      if (n.name.name === 'handleSubmit' && !/form/i.test(tagName)) return;
+      if (n.name.name === 'handleSubmit' && tagName !== 'Form') return;
       const elem = parents[parents.length - 2];
       const v = n.value?.type === 'JSXExpressionContainer' ? unwrap(n.value.expression) : null;
       const h = handlerOf(v);
       if (!h || !elem) return;
       const form = n.name.name === 'onSubmit' || n.name.name === 'handleSubmit';
       const where = tagName ? `\`<${tagName}>\`` : 'the element';
+      // a component handed a handler that waits for the send (`<ConfirmationDialog onSubmit={async …}>`) can hold its
+      // own busy state while the promise is out (Outline's does); one handed `m.mutate(…)` gets nothing to wait on
+      const handsOver = /^[A-Z]/.test(tagName) && !/form$/i.test(tagName) && ['onSubmit', 'onConfirm', 'onAction'].includes(n.name.name);
       // ── a mutation hook fired from the control, whose "one is out" flag the control never asks for
       const fire = mutations.length ? firstFire(h) : null;
       if (fire && fire.m.twice && !seen.has(fire.call)) {
         const { m, call, path } = fire;
+        if (handsOver && fire.waited) return;
         seen.add(call);
         if (path.some(([fn, at]) => heldBefore(fn, at, ctx, m.flags))) return;
         // the flag read anywhere but as a picture inside the control itself (a label, a spinner) may be what stops the
@@ -588,7 +601,7 @@ function doubleSubmit(file, parsed, root, ctx, out) {
           const shown = x.start >= elem.start && x.end <= elem.end && !path.some(([fn]) => x.start >= fn.start && x.end <= fn.end);
           if (!shown) asked = true;
         });
-        if (asked || stops(elem, form, m.flags)) return;
+        if (asked || stops(elem, form, m.flags, root)) return;
         const flagName = m.name ? `${m.name}.isPending` : [...m.flags][0] ?? 'isPending';
         out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: call, machine: null, scope: scope(parents), detail: `${n.name.name}:${callText(call)}`,
           message: `Pressing ${where} again before \`${callText(call)}\` answers sends it again: the mutation's pending flag is not used to stop it, and nothing is set before the call.`,
@@ -596,7 +609,7 @@ function doubleSubmit(file, parsed, root, ctx, out) {
         return;
       }
       const first = awaitsIn(h, h.start, h.end)[0];
-      if (!first || seen.has(first)) return;
+      if (!first || seen.has(first) || handsOver) return;
       // spec 21.2: what the called function does decides where it can be read; else its name
       const fact = factOf(first);
       if (!(fact.changes ?? (fact.leaves !== false && changes(first.argument, 0, fact.leaves === true)))) return;
@@ -606,7 +619,7 @@ function doubleSubmit(file, parsed, root, ctx, out) {
       /** @type {Set<string>} */
       const sets = new Set();
       walk(h, (x) => { const sc = setterCall(ctx, x); if (sc) sets.add(sc.field); });
-      if (stops(elem, form, sets)) return;
+      if (stops(elem, form, sets, root)) return;
       out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: first, machine: null, scope: scope(parents), detail: `${n.name.name}:${callText(first.argument)}`,
         message: `Pressing ${where} again before \`${callText(first.argument)}\` answers sends it again: nothing is set before the await, and ${where} is not disabled while it waits.`,
         fix: `Hold a busy state before the await and disable ${where} with it (\`disabled={saving}\`), or return early while a send is out.` }));
