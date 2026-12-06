@@ -54,7 +54,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
     const used = new Map();
     walk(owner.node, (n, parents) => {
       const sc = setterCall(ctx, n);
-      if (sc) writes.push({ field: sc.field, value: sc.value ? unwrap(sc.value) : null, node: n, parents: [...parents], fn: [...parents].reverse().find(p => isFunction(p) && p !== owner.node) ?? null });
+      if (sc) writes.push({ field: sc.field, value: sc.value ? unwrap(sc.value) : null, node: n, parents: [...parents], fn: hostFunction(parents, owner.node) });
       if (n.type === 'Identifier' && owner.react?.state.has(n.name) && isReference(n, parents[parents.length - 1]) && fieldOf(ctx, n) === n.name) used.set(n.name, (used.get(n.name) ?? 0) + 1);
     });
     const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
@@ -157,43 +157,122 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
     walk(cls.node, (n, parents) => {
       if (n.type === 'AssignmentExpression' && n.operator === '=') {
         const f = thisMember(n.left);
-        if (f) writes.push({ field: f, value: unwrap(n.right), node: n, parents: [...parents], fn: [...parents].reverse().find(p => isFunction(p)) ?? null });
+        if (f) writes.push({ field: f, value: unwrap(n.right), node: n, parents: [...parents], fn: hostFunction(parents, null) });
+      }
+      // a React class's state: `this.setState({ loading: true })` writes each key it names
+      if (n.type === 'CallExpression' && thisMember(n.callee) === 'setState') {
+        for (const [key, value] of literalKeys(n.arguments[0])) writes.push({ field: key, value, node: n, parents: [...parents], fn: hostFunction(parents, null) });
       }
       const test = n.type === 'IfStatement' || n.type === 'ConditionalExpression' ? n.test : n.type === 'LogicalExpression' ? n : null;
-      if (test) walk(test, (u) => { if (isFunction(u)) return false; const f = thisMember(u); if (f) tested.set(f, (tested.get(f) ?? 0) + 1); });
+      if (test) walk(test, (u) => {
+        if (isFunction(u)) return false;
+        const f = thisMember(u) ?? (u.type === 'MemberExpression' && !u.computed && thisMember(u.object) === 'state' ? u.property?.name : null);
+        if (f) tested.set(f, (tested.get(f) ?? 0) + 1);
+      });
     });
-    const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
     const method = (/** @type {Write} */ w) => {
       const m = w.parents.find(p => p.type === 'MethodDefinition' || p.type === 'PropertyDefinition');
       const k = m ? keyName(m.key, m.computed) : null;
       return k ? `${cls.name}.${k}` : cls.name;
     };
-    for (const w of writes) {
-      // a table does not cover the failure path (spec 21.1): the check runs whether a table binds the field or not
-      if (!w.fn || !tested.get(w.field) || !isSet(w.value)) continue;
-      const releases = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, /** @type {Node} */ (w.fn)) && literal(r.value) && !same(r.value, w.value));
-      if (!releases.length) continue;
-      const fn = /** @type {Node} */ (w.fn);
-      const firstRelease = Math.min(...releases.map(r => r.node.start));
-      const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, true, () => handlesOwnMethod(cls.node, a)));
-      const anyWait = awaitsIn(fn, w.node.end, firstRelease)[0];
-      const exit = anyWait ? earlyReturn(fn, anyWait, releases) : null;
-      if (exit) {
-        const v = show(w.value);
-        out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: method(w), detail: w.field,
-          message: `\`${cls.name}.${w.field}\` is set to ${v} before the await on line ${at(anyWait)}, and the \`return\` on line ${at(exit)} leaves before it is put back: on that path \`${w.field}\` stays ${v} for the life of the object.`,
-          fix: `Put it back in a \`finally\` around the work, so every way out puts it back.` }));
-        continue;
-      }
-      if (!risky || releasedOnFailure(fn, risky, releases)) continue;
-      const v = show(w.value);
-      const reason = reasonOf(file, risky);
-      out.push(withEvidence(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: method(w), detail: w.field,
-        message: `\`${cls.name}.${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails${reason.text}, \`${w.field}\` stays ${v} for the life of the object, and every test of it after that takes the wrong branch.`,
-        fix: `Put it back in a \`finally\`: \`try { await … } finally { this.${w.field} = ${show(releases[0].value, true)} }\`.` }), reason.evidence));
-    }
+    fieldWaits(file, parsed, out, { name: cls.name, root: cls.node, writes, tested, scope: method, life: 'for the life of the object, and every test of it after that takes the wrong branch',
+      back: (f, v) => writes.some(w => w.field === f && w.node.type === 'CallExpression') ? `this.setState({ ${f}: ${v} })` : `this.${f} = ${v}` });
+  }
+  // ── a Zustand store: `create((set) => ({ load: async () => { set({ loading: true }); await …; set({ loading: false }) } }))`
+  walk(parsed.program, (n, parents) => {
+    if (!isFunction(n) || n.params?.[0]?.type !== 'Identifier' || n.params[0].name !== 'set') return;
+    const made = unwrap(n.body);
+    if (made?.type !== 'ObjectExpression' && !(n.body?.type === 'BlockStatement' && n.body.body.some((/** @type {Node} */ s) => s.type === 'ReturnStatement' && unwrap(s.argument)?.type === 'ObjectExpression'))) return;
+    if (!parents.some(p => p.type === 'CallExpression')) return;
+    const decl = [...parents].reverse().find(p => p.type === 'VariableDeclarator' && p.id?.type === 'Identifier');
+    const name = decl?.id.name ?? 'store';
+    /** @type {Write[]} */
+    const writes = [];
+    walk(n, (u, up) => {
+      if (u.type !== 'CallExpression' || unwrap(u.callee)?.type !== 'Identifier' || unwrap(u.callee).name !== 'set') return;
+      const chain = [...parents, ...up];
+      for (const [key, value] of literalKeys(u.arguments[0])) writes.push({ field: key, value, node: u, parents: chain, fn: hostFunction(up, n) });
+    });
+    const method = (/** @type {Write} */ w) => {
+      const m = w.parents.slice(parents.length).find(p => p.type === 'Property' && !p.computed && isFunction(unwrap(p.value)));
+      const k = m ? keyName(m.key) : null;
+      return k ? `${name}.${k}` : name;
+    };
+    fieldWaits(file, parsed, out, { name, root: n, writes, tested: new Map(), scope: method, life: 'in the store, and everything that shows it keeps waiting', back: (f, v) => `set({ ${f}: ${v} })` });
+    return false;
+  });
+  return out;
+}
+
+/** A field that says by its name that something is being waited for: components test it even when its owner does not. */
+const BUSY = /^_?(is)?(busy|loading|loader|pending|fetching|saving|submitting|deleting|uploading|refreshing)([A-Z_]\w*)?$|(Loading|Loader|Pending|Fetching|Saving|Submitting)$/;
+/** A call that runs its callback now, in the same step: a write inside it belongs to the function around it. */
+const SYNC = /^(runInAction|action|transaction|batch|batchedUpdates|unstable_batchedUpdates|startTransition|flushSync|untracked)$/;
+
+/**
+ * The function a write runs in, looking through callbacks that run at once (`runInAction(() => { this.loader = true })`).
+ * @param {Node[]} parents @param {Node | null} stop the owner's own function, which is no handler @returns {Node | null}
+ */
+function hostFunction(parents, stop) {
+  for (let i = parents.length - 1; i >= 0; i--) {
+    const p = parents[i];
+    if (p === stop) return null;
+    if (!isFunction(p)) continue;
+    const call = parents[i - 1];
+    if (call?.type === 'CallExpression' && call.arguments.some((/** @type {Node} */ a) => unwrap(a) === p) && SYNC.test(calleeName(call) ?? '')) continue;
+    return p;
+  }
+  return null;
+}
+
+/** The keys an object literal sets to a plain value: `{ loading: true, error: null }`. @param {Node | null | undefined} arg @returns {[string, Node][]} */
+function literalKeys(arg) {
+  const o = unwrap(arg);
+  if (o?.type !== 'ObjectExpression') return [];
+  /** @type {[string, Node][]} */
+  const out = [];
+  for (const p of o.properties) {
+    if (p.type !== 'Property' || p.computed) continue;
+    const k = keyName(p.key), v = unwrap(p.value);
+    if (k && v && literal(v)) out.push([k, v]);
   }
   return out;
+}
+
+/**
+ * The stuck wait on an owner's fields (a class's `this.x`, a React class's state, a Zustand store's keys): set before
+ * an await and put back only when it succeeds, or left set by an early return. A field is read when its owner tests it,
+ * or when its name says it is a wait (`loading`, `isSaving`): a store's flag is tested by the components that show it.
+ * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {any[]} out
+ * @param {{ name: string, root: Node, writes: Write[], tested: Map<string, number>, scope: (w: Write) => string, life: string, back: (field: string, value: string) => string }} o
+ */
+function fieldWaits(file, parsed, out, o) {
+  const { writes } = o;
+  const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
+  for (const w of writes) {
+    // a table does not cover the failure path (spec 21.1): the check runs whether a table binds the field or not
+    if (!w.fn || !(o.tested.get(w.field) || BUSY.test(w.field)) || !isSet(w.value)) continue;
+    const releases = writes.filter(r => r.field === w.field && r !== w && r.node.start > w.node.end && inFunction(r, /** @type {Node} */ (w.fn)) && literal(r.value) && !same(r.value, w.value));
+    if (!releases.length) continue;
+    const fn = /** @type {Node} */ (w.fn);
+    const firstRelease = Math.min(...releases.map(r => r.node.start));
+    const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, true, () => handlesOwnMethod(o.root, a)));
+    const anyWait = awaitsIn(fn, w.node.end, firstRelease)[0];
+    const exit = anyWait ? earlyReturn(fn, anyWait, releases) : null;
+    if (exit) {
+      const v = show(w.value);
+      out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: o.scope(w), detail: w.field,
+        message: `\`${o.name}.${w.field}\` is set to ${v} before the await on line ${at(anyWait)}, and the \`return\` on line ${at(exit)} leaves before it is put back: on that path \`${w.field}\` stays ${v} ${o.life.split(',')[0]}.`,
+        fix: `Put it back in a \`finally\` around the work, so every way out puts it back.` }));
+      continue;
+    }
+    if (!risky || releasedOnFailure(fn, risky, releases)) continue;
+    const v = show(w.value);
+    const reason = reasonOf(file, risky);
+    out.push(withEvidence(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: o.scope(w), detail: w.field,
+      message: `\`${o.name}.${w.field}\` is set to ${v} before the await on line ${at(risky)} and put back only when it succeeds: if \`${callText(risky.argument)}\` fails${reason.text}, \`${w.field}\` stays ${v} ${o.life}.`,
+      fix: `Put it back in a \`finally\`: \`try { await … } finally { ${o.back(w.field, show(releases[0].value, true))} }\`.` }), reason.evidence));
+  }
 }
 
 /** Spec 21.2: what the calls of this file do, where it can be read. @type {((wait: Node) => import('./facts.mjs').CallFact) | null} */
@@ -260,6 +339,9 @@ function leavesPage(arg, depth = 0) {
     return list?.type === 'ArrayExpression' && list.elements.some((/** @type {Node} */ e) => e && leavesPage(e, depth));
   }
   if (OUT.test(name) || /Mutation|Query|Request|Api|Fetch|Upload|Download/.test(name)) return true;
+  // a method of something named as a way out (`this.workspaceService.userWorkspaces()`, `api.members()`)
+  const via = unwrap(/** @type {Node} */ (u).callee);
+  if (via?.type === 'MemberExpression' && /(service|api|client|repository|sdk)$/i.test(sourceName(via.object)?.split('.').pop() ?? '')) return true;
   // a function of this file, whatever its name: it leaves the page when its body awaits or returns a call that does
   // (`const runCheck = () => fetch(…)`), two calls deep
   const c = unwrap(/** @type {Node} */ (u).callee);

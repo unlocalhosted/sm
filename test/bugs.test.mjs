@@ -77,3 +77,17 @@ test('a component behind a wrapper is read like any other: observer, connect(…
     ]);
   } finally { remove(root); }
 });
+
+test('a store flag held across a request: a MobX class, a write inside runInAction, a Zustand store and a React class state are stuck when the request fails; a finally, a release in both branches, and a field that is no wait are clean', () => {
+  const root = repo({ 'stores.ts': fixture('bugs', 'stores.ts') }, { config: { schema: 1, include: ['*.ts'], exclude: [] } });
+  try {
+    const r = sm(root, ['check', 'stores.ts']);
+    const stuck = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stuck-wait');
+    assert.deepEqual(stuck.map((/** @type {any} */ f) => f.key).sort(), [
+      'sm/stuck-wait|stores.ts|Invite.onSubmit|submitting|1',
+      'sm/stuck-wait|stores.ts|MemberStore.load|isLoading|1',
+      'sm/stuck-wait|stores.ts|WorkspaceStore.fetchWorkspaces|loader|1',
+      'sm/stuck-wait|stores.ts|useProjects.load|loading|1',
+    ]);
+  } finally { remove(root); }
+});
