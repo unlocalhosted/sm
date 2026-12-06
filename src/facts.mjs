@@ -270,7 +270,8 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
     at.step = step;
     /**
      * Whether the component a file exports keeps a busy state of its own around a handler it is handed: the function
-     * that calls the prop also calls a state setter (Supabase's ConfirmationModal: `onConfirm(); setLoading(true)`).
+     * that calls the prop also sets a state to `true` or a name (Supabase's ConfirmationModal: `onConfirm(); setLoading(true)`).
+     * Setting a value back (`setIsEditing(false)`) holds nothing.
      * `null` when the file cannot be found or read. @param {string} source the import's specifier @param {string} prop
      * @returns {boolean | null}
      */
@@ -295,7 +296,8 @@ export async function openFacts({ root, dir, on, version, calls = {} }) {
             if (!fn) return;
             walk(fn, (x) => {
               const cc = x.type === 'CallExpression' ? unwrap(x.callee) : null;
-              if (cc?.type === 'Identifier' && /^set[A-Z]/.test(cc.name)) yes = true;
+              const v = cc?.type === 'Identifier' && /^set[A-Z]/.test(cc.name) ? unwrap(x.arguments?.[0]) : null;
+              if (v?.type === 'Literal' && (v.value === true || (typeof v.value === 'string' && v.value !== ''))) yes = true;
             });
           });
           return yes;

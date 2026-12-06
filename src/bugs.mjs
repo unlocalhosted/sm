@@ -549,17 +549,16 @@ function doubleSubmit(file, parsed, root, ctx, out) {
     if (h && isFunction(v) && v.body?.type === 'CallExpression' && unwrap(v.body.callee)?.type === 'Identifier') h = localIn(root, unwrap(v.body.callee).name) ?? h;
     return h;
   };
-  /** The first mutation fired in a function or, two calls deep, in a function of the component it calls. @param {Node} fn @returns {{ m: Mutation, call: Node, waited: boolean, path: [Node, number][] } | null} */
+  /** The first mutation fired in a function or, two calls deep, in a function of the component it calls. @param {Node} fn @returns {{ m: Mutation, call: Node, path: [Node, number][] } | null} */
   const firstFire = (fn, depth = 0) => {
-    /** @type {{ m: Mutation, call: Node, waited: boolean, path: [Node, number][] } | null} */
+    /** @type {{ m: Mutation, call: Node, path: [Node, number][] } | null} */
     let hit = null;
-    walk(fn, (x, ps) => {
+    walk(fn, (x) => {
       if (hit) return false;
       if (x !== fn && isFunction(x)) return false;
       if (x.type !== 'CallExpression') return;
       const m = fired(mutations, x);
-      const up = ps[ps.length - 1];
-      if (m) { hit = { m, call: x, waited: up?.type === 'AwaitExpression' || up?.type === 'ReturnStatement', path: [[fn, x.start]] }; return; }
+      if (m) { hit = { m, call: x, path: [[fn, x.start]] }; return; }
       const c = unwrap(x.callee);
       const inner = depth < 2 && c?.type === 'Identifier' ? localIn(root, c.name) : null;
       const deep = inner && inner !== fn ? firstFire(inner, depth + 1) : null;
@@ -579,15 +578,16 @@ function doubleSubmit(file, parsed, root, ctx, out) {
       if (!h || !elem) return;
       const form = n.name.name === 'onSubmit' || n.name.name === 'handleSubmit';
       const where = tagName ? `\`<${tagName}>\`` : 'the element';
-      // a component handed a handler that waits for the send (`<ConfirmationDialog onSubmit={async …}>`) can hold its
-      // own busy state while the promise is out (Outline's does); one handed `m.mutate(…)` gets nothing to wait on
+      // a component from another file that is handed the handler can hold its own busy state once it is pressed
+      // (Outline's ConfirmationDialog, Supabase's ConfirmationModal): read there; unknown is reported, as before
       const custom = /^[A-Z]/.test(tagName) && !/form$/i.test(tagName) && ['onSubmit', 'onConfirm', 'onAction'].includes(n.name.name);
-      const handsOver = custom;
+      const from = custom && FACTS?.holds && PROGRAM ? PROGRAM.body.find((/** @type {Node} */ s) => s.type === 'ImportDeclaration' && s.specifiers.some((/** @type {Node} */ sp) => sp.local?.name === tagName)) : null;
+      const handsOver = !!from && FACTS.holds(from.source.value, n.name.name) === true;
       // ── a mutation hook fired from the control, whose "one is out" flag the control never asks for
       const fire = mutations.length ? firstFire(h) : null;
       if (fire && fire.m.twice && !seen.has(fire.call)) {
         const { m, call, path } = fire;
-        if (handsOver && fire.waited) return;
+        if (handsOver) return;
         seen.add(call);
         if (path.some(([fn, at]) => heldBefore(fn, at, ctx, m.flags))) return;
         // the flag read anywhere but as a picture inside the control itself (a label, a spinner) may be what stops the
@@ -603,11 +603,6 @@ function doubleSubmit(file, parsed, root, ctx, out) {
           if (!shown) asked = true;
         });
         if (asked || stops(elem, form, m.flags, root)) return;
-        // a dialog from another file that holds its own busy state once its confirm is pressed
-        if (custom && FACTS?.holds && PROGRAM) {
-          const from = PROGRAM.body.find((/** @type {Node} */ s) => s.type === 'ImportDeclaration' && s.specifiers.some((/** @type {Node} */ sp) => sp.local?.name === tagName));
-          if (from && FACTS.holds(from.source.value, n.name.name) === true) return;
-        }
         const flagName = m.name ? `${m.name}.isPending` : [...m.flags][0] ?? 'isPending';
         out.push(finding({ rule: 'sm/double-submit', file, lines: parsed.lines, node: call, machine: null, scope: scope(parents), detail: `${n.name.name}:${callText(call)}`,
           message: `Pressing ${where} again before \`${callText(call)}\` answers sends it again: the mutation's pending flag is not used to stop it, and nothing is set before the call.`,
