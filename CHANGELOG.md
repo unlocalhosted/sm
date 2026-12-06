@@ -27,8 +27,8 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
 - **New rule `sm/timer-leak`**, advice: an interval an effect starts and its cleanup does not clear, a `setTimeout`
   loop that survives the cleanup, a delayed spinner whose timer is not cleared on every way out, and a timer kept in
   a ref that no cleanup clears. It reports 2 of the 3 mined timer fixes before the fix and none after (the third
-  commit is not a fix). On seven public apps it reports 15 findings; 2 do harm, the rest are timers that only set the
-  state of a component that is gone. It stays advice until a shape is real three times in four on ten findings.
+  commit is not a fix). On seven public apps it reports 5 findings, 2 of them real. It stays advice until a shape is
+  real three times in four on ten findings.
 - Known clients: tRPC's `mutateAsync` (its hooks wrap TanStack Query's, so it throws on an error). Apollo's
   `useMutation` function stays out: no page of its docs says what its promise does on an error.
 - A finding in a component written as an arrow with no state of its own is now keyed `module.<Name>` (was `module`),

@@ -2805,7 +2805,10 @@ Four shapes, each with its `detail` in the key:
    `clearTimeout(handle)` is on every way out: in a `finally`, after a `try` that catches, or both in the `catch` and
    on the way through. Otherwise the timer can fire after the work is over, and its value is the last one.
 4. **`unmount:<ref>`**. A timer kept in a ref's `.current` that no effect's cleanup clears, when it is a
-   `setInterval`, or a `setTimeout` whose callback sets state (Outline `useIdle`, 3cc39e6).
+   `setInterval`, or a `setTimeout` whose callback turns a state on or moves it (`setIdle(true)`, Outline `useIdle`,
+   3cc39e6). A callback that only puts a state back off, or back to the literal it started with (`setCopied(false)`,
+   `setLabel(null)`, `setState('idle')`), is not reported: it ends a note it showed, and fired late it changes
+   nothing. It is also the fix `sm/timer-overlap` gives.
 
 All four are advice. Numbers, on the seven public apps (57,000 files), every finding read:
 
@@ -2814,12 +2817,13 @@ All four are advice. Numbers, on the seven public apps (57,000 files), every fin
 | interval | 6 | 1 | five were count-ups that clear themselves at the last frame: no longer reported | 0 |
 | again | 2 | 0 | both put their handles in a map the cleanup clears: no longer reported | 0 |
 | spinner | 1 | 0 | the awaited call catches its own failure, so it cannot throw | 1 |
-| unmount | 21 | 2 | seven had a cleanup given by name (`useEffect(() => clearTimers, [])`): now read | 14 |
+| unmount | 21 | 2 | seven had a cleanup given by name (`useEffect(() => clearTimers, [])`): now read; ten only put a state back off: no longer reported | 4 |
 
-The 14 `unmount` findings left are all what the rule says, a timer no cleanup clears. In 12 the late timer only sets
-the state of a component that is gone, which React ignores. Two do more: Mattermost's user search sends its filter to
-the store after the page is left, and Plane's `useAutoScroller` leaves an interval running. No shape reaches 10
-findings at three real in four, so none is an error.
+The 4 `unmount` findings left are all what the rule says, a timer no cleanup clears. Two do harm: Mattermost's user
+search sends its filter to the store after the page is left, and Plane's `useAutoScroller` leaves an interval
+running. The other two (Outline `Sidebar` and `useHover`) set a hover state on a component that is gone, which React
+ignores. That is 5 findings on seven apps, 2 of them real. No shape reaches 10 findings at three real in four, so
+none is an error.
 
 Of the three mined `timer-leak` fixes the rule reports two before the fix and none after: Outline `useIdle`
 (`unmount`) and Supabase `LiveButton` (`again`). The third label, Excalidraw 26d2296, is not a fix: that commit adds
