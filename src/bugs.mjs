@@ -1634,7 +1634,10 @@ function classOverlap(file, parsed, out, cls, writes, scope) {
     let handed = null;
     if (open.asked && !data) walk(h, (n, parents) => {
       if (handed) return false;
-      if (n.type !== 'CallExpression' || n.start < open.wait.end || !thisMember(n.callee) || parents.some(p => p.type === 'CatchClause')) return;
+      // only a method named as the answer's landing, called for what it does: `this.parseTitle(page)` computes, and
+      // `this.addLinks(issueId, response)` keeps each answer in its own place (2 of 10 such calls read were real)
+      if (n.type !== 'CallExpression' || n.start < open.wait.end || parents.some(p => p.type === 'CatchClause') || parents[parents.length - 1]?.type !== 'ExpressionStatement') return;
+      if (!/^(on[A-Za-z]*(fetch|load|search|result|response)|(set|replace)[A-Z])/i.test(thisMember(n.callee) ?? '')) return;
       if (n.arguments.some((/** @type {Node} */ a) => unwrap(a)?.type === 'Identifier' && open.answer.has(unwrap(a).name))) handed = n;
     });
     let callers = 0, onUpdate = false;
