@@ -3231,12 +3231,21 @@ plan, `.state/fault/plan.json` unless `--plan` names another:
 - A probe is `prep` steps (run normally), then `trigger` steps (run with the fault). A step is `{click}`, `{fill, value}`,
   `{type, value}`, `{press}` or `{wait}`; `click`, `fill` and `type` take a Playwright selector.
 - `file` and `line` (on the plan or a probe) are where findings point. Phase 1 does not find the line itself.
+- A plan covers more than one page. A probe may carry `url`, the page it starts on (a full URL, or a path read against
+  the plan's `url`), and `ready`, a Playwright selector or `text=…` that means that page is drawn. A probe's values win
+  over the plan's. See 23.10.
+- A probe may carry `label`, the control's name as a person sees it ("Create new Task"). A finding's message starts
+  with it, and a probe's `file` and `line` are the finding's place (a `file` with no `line` is line 1 of that file).
+- A step waits up to 15 s for its control; `stepTimeoutMs` on the plan changes that, and `timeout` on a step changes
+  it for that step.
+- `quietMs` (1500), `busyHoldMs` (6000) and `judgeMaxMs` (15000) on the plan set how long a failed request's page is
+  watched before it is judged (23.4).
 
 ### 23.2 The four faults
 
 | Kind | What is done to the trigger's requests | Reported |
 | --- | --- | --- |
-| `fail-once` | Each is answered 500 (`transport: "abort"`: the connection fails). `endpoint` limits it to one. | 23.5: stuck-busy, unhandled-failure, blank-on-fail, crash |
+| `fail-once` | Each endpoint's first request is answered 500 (`transport: "abort"`: the connection fails), and the next one is answered normally, so an app's own retry gets through. `times: N` fails it N times in a row first, which shows what the app does when its retries run out. `endpoint` limits it to one. | 23.5: stuck-busy, unhandled-failure, blank-on-fail, crash |
 | `slow` | The first is held `delayMs` (1200), and the steps do not wait for the page between them. | crash |
 | `reverse-order` | The first is held; later ones to the same endpoint are answered; then the first is let go. | stale-view, crash |
 | `double-trigger` | The first mutating request is held, and the last step's control is pressed again 50 ms later, as a person would: a disabled or covered control refuses the press. `after: "response"` presses again right after the first answer. | duplicate-mutation, crash |
@@ -3252,7 +3261,7 @@ shows something, the fault once more; only what shows both times is a finding (`
 
 A probe whose steps did not run (a selector that is not on the page, `ready` that never showed) was not checked. Its
 entry in `probes` has `status: "not-run"` and a `reason` (`the steps did not run with no fault: locator.click: Timeout
-3000ms exceeded.`), where a probe that ran has `status: "ran"`. Steps that ran with no fault and stopped under the
+15000ms exceeded.`), where a probe that ran has `status: "ran"`. Steps that ran with no fault and stopped under the
 fault are `not-run` too. The run then exits 2, whatever the other probes found, and the text format names each one
 first. A probe that ran lists the endpoints its fault met in `faulted`.
 
@@ -3263,6 +3272,17 @@ after two frames, with a ceiling of 4.5 s. What sm puts in the page only watches
 unhandled rejections. It answers nothing and replaces nothing. It also sets `globalThis.__plumbInterceptOff = true`
 before the page's scripts run, so React Plumber's dev overlay leaves the requests to Playwright.
 
+**Before the first step** the page must be drawn. With `ready`, sm waits up to 30 s for it to show; if it never does
+the probe is `not-run`. With no `ready`, sm waits until the page has no request in flight and has started none for
+1000 ms, up to 30 s, then goes on. This count is every request the page makes, to a route or to its own server; an
+event stream or a web socket is not counted. A page that polls never goes quiet: give it `ready`.
+
+**After a failed request** an app may send it again. Under `fail-once` the page is read only when no request is in
+flight and none has started for `quietMs` (1500). If a control is still busy then, it is watched for `busyHoldMs`
+(6000) more; a request that starts in that time is a retry, and the wait begins again. `judgeMaxMs` (15 s) ends the
+watch either way. A retry that is answered and frees the control is the app handling the failure: nothing is
+reported. If the ceiling comes while a request is still out, stuck-busy is not reported.
+
 ### 23.5 Rules
 
 Every rule compares the faulted run with the run that had no fault. A button that was already disabled, or an error
@@ -3270,7 +3290,7 @@ the page always logs, is not reported.
 
 | Rule | Level | Fires when |
 | --- | --- | --- |
-| `sm/runtime-stuck-busy` | error | After a failed request a control is disabled or busy (`aria-busy`, a progress bar, a spinner class) that was free before the press and is free after the same press with no failure. It is looked at again after `busyHoldMs` (2500). |
+| `sm/runtime-stuck-busy` | error | After a failed request a control is disabled or busy (`aria-busy`, a progress bar, a spinner class) that was free before the press and is free after the same press with no failure. It is judged after the app's retries have ended (23.4). The message names the control by its words (`the button "Saving..."`), with its place only when that starts at an id. |
 | `sm/runtime-unhandled-failure` | error, or advice | After a failed request a promise rejection was caught by nothing. Error when the page also looks exactly as before the press (the person is not told); advice otherwise. |
 | `sm/runtime-blank-on-fail` | advice | After a failed request the page has no text, where the normal run had 20 characters or more. |
 | `sm/runtime-duplicate-mutation` | error | The second press sent the same `POST`, `PUT`, `PATCH` or `DELETE` again with the same body (keys sorted, UUIDs and clock times replaced), where one press sends one. Not when each request carries its own idempotency key. Also when one press alone sends it twice. |
@@ -3395,3 +3415,29 @@ whole path the page is not drawn and the probe is `not-run`.
 **Stated limits.** A batch is not split into its operations. `fail-once` answers 500; a GraphQL server that answers 200
 with `errors` is not imitated. A GraphQL request sent by GET, and a subscription over a socket, are not read. Batches
 and persisted queries have no test.
+
+### 23.10 What a real app needed (2026-12-07)
+
+A run on Twenty's dev server showed four gaps, all closed here. The plan fields are the contract with React Plumber's
+recorder, which writes them.
+
+- **The page was not drawn yet.** Twenty's dev page takes about 7 s to draw; a step gave up after 3 s and the plan had
+  no `ready`, so both probes were `not-run`. Now a step waits 15 s (`stepTimeoutMs`), and with no `ready` the first
+  step waits for the network to go quiet (23.4).
+- **A plan had one page.** A probe recorded on People opened Tasks, the plan's `url`. A probe now carries its own
+  `url` and `ready`.
+- **A finding pointed at the plan.** It read `div>div>div>div>div>button ("New Task...")` at
+  `.state/fault/plan.json:1`. A probe now carries `label`, `file` and `line`, and stuck-busy names the control by its
+  words.
+- **The judge was early.** Twenty sends a failed request again after about 5 s; sm looked once more after 2.5 s and
+  `fail-once` failed the retry as well, so a control the app would have freed was reported. Now the first failure is
+  followed by a normal answer, and the page is watched as 23.4 says. `times` asks for the other case on purpose.
+
+Proof (`test/fault.test.mjs`, pages in `test/fixtures/fault/`): `late.html` is not ready until 5 s after it loads and is
+probed with `ready` and without it; one plan runs probes on two pages and each finding is at its probe's file and
+line under its label; `retry.html` retries 1 s and 3 s after a failure and is not reported, and with `times: 3` its
+three tries all fail, it gives up with its button disabled, and that is reported.
+
+**Limits.** A retry that comes later than `quietMs` plus `busyHoldMs` after the failure (7.5 s by default) is not
+waited for: raise `busyHoldMs`. A true stuck-busy finding costs the `busyHoldMs` watch in each of its two faulted
+runs. `fail-once` no longer fails a second request to the same endpoint in one probe: use `times`.

@@ -5,6 +5,17 @@
 Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were
 not there before. They are real; `sm baseline write --allow-growth` accepts them as known.
 
+- **`sm fault` waits for a real app.** A probe used to click within 3 s of load, so on a page that takes 7 s to draw
+  it did not run. A step now waits 15 s (`stepTimeoutMs`). A probe can carry `ready`, a selector that means the page
+  is drawn; without one, the first step waits until the page has asked for nothing for a second (up to 30 s).
+- **A probe has its own page and its own place.** A probe can carry `url`, so one plan covers several pages, and
+  `label`, `file` and `line`: a finding starts with the control's name and points at the probe's own line.
+  A stuck control is named by its words (`the button "Saving..."`) and no longer by a chain of `div`s.
+- **An app that retries is not called stuck.** `fail-once` used to fail every request, the app's retry included, and
+  looked at the page 2.5 s later. It now fails each endpoint once and answers the next request, and the page is read
+  only when no request is in flight and none has started for `quietMs` (1500 ms), up to `judgeMaxMs` (15 s). A control
+  that is still busy is watched for `busyHoldMs` (now 6000 ms, was 2500). `"times": 3` on a probe fails the endpoint
+  three times in a row, to show what the app does when its retries run out. Spec sections 23.4 and 23.10.
 - **`sm fault` replays a GraphQL app.** Every request to `/graphql` used to be one endpoint with one answer, so a plan
   recorded on a real app drew the wrong data and crashed. An endpoint is now `POST /graphql CreateOneTask`. A route
   takes `"op"` (one operation) and `"vars"` (the variables a request must carry), and routes with the same match
