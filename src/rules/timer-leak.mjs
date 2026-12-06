@@ -129,8 +129,8 @@ export function timerLeak(file, parsed) {
     // each effect's cleanup: the function it returns, and what that function names (one call deep)
     for (const e of effects) {
       const body = e.fn.body;
-      if (body?.type !== 'BlockStatement') { e.cleanups.push(body); namesIn(body, e.names); continue; }   // `useEffect(() => subscribe(…))`
-      walk(body, (n) => {
+      if (body?.type !== 'BlockStatement') e.cleanups.push(unwrap(body));   // `useEffect(() => clearTimers, [])`, `useEffect(() => subscribe(…))`
+      else walk(body, (n) => {
         if (isFunction(n)) return false;
         if (n.type === 'ReturnStatement' && n.argument) e.cleanups.push(unwrap(n.argument));
       });
@@ -151,7 +151,12 @@ export function timerLeak(file, parsed) {
       }
     }
     const inside = (/** @type {Node} */ n, /** @type {Node} */ box) => n.start >= box.start && n.end <= box.end;
-    for (const t of timers) t.effect = effects.find(e => inside(t.call, e.fn)) ?? null;
+    for (const t of timers) {
+      t.effect = effects.find(e => inside(t.call, e.fn)) ?? null;
+      // a handle put somewhere else (`timers.set(index, id)`, `ids.push(id)`) is cleared from there: not followed
+      const h = t.handle;
+      if (h && !h.includes('.')) walk(owner, (u) => { if (u.type === 'CallExpression' && !/^clear/.test(calleeName(u) ?? '') && u.arguments.some((/** @type {Node} */ a) => unwrap(a)?.type === 'Identifier' && unwrap(a).name === h)) t.handle = undefined; });
+    }
     /** names any cleanup of the component uses */
     const anyCleanup = new Set(effects.flatMap(e => [...e.names]));
     /** True when a handle is named by the cleanup that should clear it: the effect's own for a local, any effect's for a ref. @param {Timer} t */
@@ -196,6 +201,8 @@ export function timerLeak(file, parsed) {
       // ── interval: setInterval in an effect, not cleared by its cleanup
       if (t.timer === 'setInterval' && t.effect) {
         if (cleared(t)) continue;
+        // an interval that clears itself (a count-up that ends at its last frame) stops by its own means
+        if (t.handle && clearsItself(t.call, t.handle)) continue;
         // the effect hands the work to a cleanup we cannot read (`return stop`, `return subscribe(…)`)
         if (t.effect.cleanups.some(c => !isFunction(c) && !(c.type === 'Identifier' && named.has(c.name)))) continue;
         const h = t.handle ?? 'id';
@@ -298,6 +305,13 @@ function selfOf(t, named) {
 function calls(node, name) {
   let hit = false;
   walk(node, (u) => { if (u.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && unwrap(u.callee).name === name) hit = true; });
+  return hit;
+}
+
+/** True when a timer's own callback clears it: `if (frame === last) clearInterval(id)`. @param {Node} call @param {string} handle */
+function clearsItself(call, handle) {
+  let hit = false;
+  walk(call, (u) => { if (u.type === 'CallExpression' && /^clear(Interval|Timeout)$/.test(calleeName(u) ?? '') && handleText(u.arguments[0]) === handle) hit = true; });
   return hit;
 }
 

@@ -204,9 +204,11 @@ function staleProps(file, parsed, name, fnNode, usages, out) {
 }
 
 /**
- * The set shape in a class component: `this.setState({ items: [...this.state.items, x] })` after a wait, or with a
- * local taken from `this.state` (`const { items } = this.state`). `setState` is applied later, so two runs that come
- * back together both start from the same `items`; the updater form (`this.setState(s => …)`) gets the current one.
+ * The set shape in a class component. With a local taken from `this.state` before the wait (`const { items } =
+ * this.state; await …; this.setState({ items: [...items, x] })`) it is the same bug as in a function, and an error.
+ * `this.setState({ items: [...this.state.items, x] })` after a wait reads the state of that moment, so only a change
+ * not applied yet is lost (two answers in one tick): advice, `detail` `class:<state>` (0 real of 3 read, spec 21.3.2).
+ * The updater form (`this.setState(s => …)`) is never reported.
  * @param {string} file @param {any} parsed @param {any[]} out
  */
 function classSets(file, parsed, out) {
@@ -239,17 +241,24 @@ function classSets(file, parsed, out) {
         const key = prop.type === 'Property' ? keyName(prop.key, prop.computed) : null;
         if (!key || !prop.value || told.has(`${member?.start}|${key}`)) continue;
         const box = unwrap(prop.value);
-        let merged = false;
+        /** @type {'old' | 'now' | null} */
+        let merged = null;
+        // taken before the wait: ahead of the await, or outside the callback that runs later
+        const old = (/** @type {Node} */ decl) => !!member && decl.start >= member.start && (w.wait ? decl.end <= w.wait.start : decl.end <= w.fn.start);
         walk(prop.value, (u, ps) => {
           const whole = [prop, ...ps];
           const direct = u.type === 'MemberExpression' && !u.computed && keyName(u.property) === key && thisMember(u.object) === 'state';
-          const local = u.type === 'Identifier' && isReference(u, whole[whole.length - 1]) && member && taken.some(t => t.name === u.name && t.key === key && t.decl.start >= member.start && t.decl.end <= c.node.start);
-          if ((direct || local) && mergedAt(u, whole, box)) merged = true;
+          const local = u.type === 'Identifier' && isReference(u, whole[whole.length - 1]) ? taken.find(t => t.name === u.name && t.key === key && !!member && t.decl.start >= member.start && t.decl.end <= c.node.start) : null;
+          if (!(direct || local) || !mergedAt(u, whole, box)) return;
+          if (local && old(local.decl)) merged = 'old';
+          else merged ??= 'now';
         }, []);
         if (!merged) continue;
         told.add(`${member?.start}|${key}`);
-        out.push(finding({ rule: RULE, level: 'error', file, lines: parsed.lines, node: c.node, machine: null, scope: method ? `${name}.${method}` : name, detail: `set:${key}`,
-          message: `\`this.setState(…)\` on line ${at(c.node)} runs after ${waitWords(w, at)} and works out the next \`${key}\` from the one this run read: a change to \`${key}\` that has not been applied yet, or was made while it waited (a second click, another answer), is overwritten.`,
+        out.push(finding({ rule: RULE, level: merged === 'old' ? 'error' : 'advice', file, lines: parsed.lines, node: c.node, machine: null, scope: method ? `${name}.${method}` : name, detail: `${merged === 'old' ? 'set' : 'class'}:${key}`,
+          message: merged === 'old'
+            ? `\`this.setState(…)\` on line ${at(c.node)} runs after ${waitWords(w, at)} and works out the next \`${key}\` from the one taken from \`this.state\` before the wait: a change to \`${key}\` made while it waited (a second click, another answer) is overwritten.`
+            : `\`this.setState(…)\` on line ${at(c.node)} runs after ${waitWords(w, at)} and works out the next \`${key}\` from \`this.state.${key}\`: \`setState\` is applied later, so a change to \`${key}\` that is not applied yet (another answer in the same tick) is overwritten.`,
           fix: `Use the updater form, which gets the current state: \`this.setState(state => ({ ${key}: … state.${key} … }))\`.` }));
       }
     }

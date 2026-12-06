@@ -177,3 +177,43 @@ export function useIdleFixed(ms: number) {
   }, [onActivity]);
   return isIdle;
 }
+
+// look-alike: a count-up that clears its own interval at the last frame
+export function CountUp({ to }: { to: number }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let frame = 0;
+    const counter = setInterval(() => {
+      frame++;
+      setCount(to * frame / 60);
+      if (frame === 60) clearInterval(counter);
+    }, 16);
+  }, [to]);
+  return <b>{count}</b>;
+}
+
+// look-alike: every timer is put in a map, and the cleanup clears the map
+export function Blink() {
+  const [on, setOn] = useState(false);
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const map = timers.current;
+    function schedule(index: number) {
+      const timer = setTimeout(() => { setOn(v => !v); schedule(index); }, 400);
+      map.set(index, timer);
+    }
+    schedule(0);
+    return () => { map.forEach(clearTimeout); map.clear(); };
+  }, []);
+  return <i data-on={on} />;
+}
+
+// look-alike: the cleanup is a function of the component, given by name
+export function Hover() {
+  const [open, setOpen] = useState(false);
+  const openTimer = useRef<number>();
+  const clearTimers = () => window.clearTimeout(openTimer.current);
+  const scheduleOpen = () => { clearTimers(); openTimer.current = window.setTimeout(() => setOpen(true), 300); };
+  useEffect(() => clearTimers, []);
+  return <span onMouseEnter={scheduleOpen}>{String(open)}</span>;
+}

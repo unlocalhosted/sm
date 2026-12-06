@@ -35,18 +35,20 @@ test('stale-closure, the set shape wider: one step away, a toggle, a copied Set,
     assert.deepEqual(stale.map((/** @type {any} */ f) => f.key.replace(/^sm\/stale-closure\|wider\.tsx\|/, '').replace(/\|1$/, '')).sort(), [
       'Feed.onMessage|set:messages',
       'Gallery.addTaken|set:items',
-      'Gallery.add|set:items',
+      'Gallery.add|class:items',
       'Hop.add|set:files',
       'Menu|set:open',
       'Picked.pick|set:picked',
       'Toggle.flip|set:open',
       'useCart.add|set:items',
     ]);
-    assert.ok(stale.every((/** @type {any} */ f) => f.level === 'error'));
+    // a class that reads `this.state` after the wait has the state of that moment: advice; everything else is an error
+    assert.deepEqual(stale.filter((/** @type {any} */ f) => f.level !== 'error').map((/** @type {any} */ f) => f.key.split('|')[2]), ['Gallery.add']);
     const by = (/** @type {string} */ part) => stale.find((/** @type {any} */ f) => f.key.includes(part));
     assert.match(by('Feed.onMessage').message, /after the `on` that keeps this function/);
-    assert.match(by('Gallery.add|').message, /^`this\.setState\(…\)` on line \d+ runs after the await on line \d+/);
-    assert.match(by('Gallery.add|').fix, /this\.setState\(state =>/);
+    assert.match(by('Gallery.add|').message, /^`this\.setState\(…\)` on line \d+ runs after the await on line \d+ .* from `this\.state\.items`/);
+    assert.match(by('Gallery.addTaken|').message, /taken from `this\.state` before the wait/);
+    assert.match(by('Gallery.addTaken|').fix, /this\.setState\(state =>/);
     assert.match(by('useCart.add').message, /`get\(\)` gave before the wait/);
     assert.match(by('useCart.add').fix, /set\(state =>/);
   } finally { remove(root); }
