@@ -586,6 +586,7 @@ async function faultCommand(args, flags, cwd) {
   const format = formatOf(flags);
   const { fault } = await import('./fault/index.mjs');
   const { code, answer } = await fault(args, flags, cwd);
+  if (answer.command === 'fault scrub') { if (format === 'text') process.stdout.write(`sm fault scrub: ${answer.said}${answer.leaks.length ? `\n  Still there: ${answer.leaks.join('; ')}` : ''}\n`); else emit(answer); return code; }
   const findings = answer.findings;
   if (format === 'text') {
     const shown = findings.map((/** @type {any} */ f) => ({ ...f, fix: `${f.fix}\n  Replay: ${f.runtime.replay}` }));

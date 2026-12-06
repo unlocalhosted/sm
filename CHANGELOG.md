@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`sm fault scrub` takes the secrets out of a fault plan.** A plan made from real answers (React Plumber's overlay
+  can record one) loses its auth and cookie headers, the values of fields named like a secret, and anything that looks
+  like a JWT, an API key, a private key or an email. What replaces a value has the same type, so the page still reads
+  the answer. `--check` writes nothing and exits 1 when a plan is not safe to commit. Spec section 23.8.
+
 ## 0.14.0 (2026-12-06)
 
 Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were

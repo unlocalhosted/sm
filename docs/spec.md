@@ -3293,5 +3293,27 @@ reverse-order), a debug request sent twice (supabase `dfc8793`, double-trigger),
 **Stated limits.** The plan is written by hand: sm does not yet pick the triggers, find the line, or build answers from
 a HAR, a schema or types. `slow` reports only a crash. `reverse-order` cannot tell two answers apart when they carry
 the same words. A page that never stops changing reaches the 4.5 s ceiling and stuck-busy is then not reported. One
-browser, one probe at a time. Not built from the design: the HAR scrubber, `sm fault record`, the early-idle and
+browser, one probe at a time. Not built from the design: `sm fault record` (React Plumber's overlay records, 23.8), the early-idle and
 unfilled-form rules, `--serve`, a `fault` block in `.state/config.json`.
+
+### 23.8 The scrubber
+
+A plan made from real answers must not carry what was secret in them. `src/fault/scrub.mjs` is the one place that
+decides: React Plumber's recorder runs it on every answer before anything is written to disk, and
+`sm fault scrub [<plan>] [--check]` runs it on a plan file in place (`.state/fault/plan.json` by default).
+
+- **Headers** that say who is asking are dropped: `authorization`, `cookie`, `set-cookie`, and any whose name holds
+  `token`, `key`, `secret`, `session`, `auth`, `csrf`, `signature`.
+- **Fields named like a secret** (`password`, `accessToken`, `api_key`, `pin`, `session`, …, by the words of the name)
+  lose their value. What replaces it has the same type (`"<redacted>"`, `0`, the same keys), so the page reads the
+  answer as before.
+- **Values that look like a secret** are replaced wherever they stand, in JSON, a text body or a header: a JWT, a
+  `Bearer` value, the API keys of the common services, a private key block, the password in a URL, 32 or more hex
+  digits, an unbroken run of 40 or more mixed characters. An email becomes `someone@example.com`.
+- A **query** value that is a secret no longer narrows the route; a **path** part that is one becomes `*`. The words
+  a probe types into a password field are replaced.
+
+The answer is `{ command, leaks, receipt, said, written, schema }`; `receipt` counts what was taken out. `--check`
+writes nothing and exits 1 when something secret-like is still there. Proof: `test/fault-scrub.test.mjs`, a plan
+holding 17 made-up secrets of every kind above, through the real command: none is left in the file, and what was not
+secret is unchanged. A secret of a kind not listed here is not found: read a plan before committing it.

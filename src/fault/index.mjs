@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { UsageError } from '../config.mjs';
 import { KINDS, loadPlaywright, readPlan, runPlan } from './driver.mjs';
 import { findingsOf } from './report.mjs';
+import { leaksIn, receiptText, scrubPlan } from './scrub.mjs';
 
 export const PLAN = '.state/fault/plan.json';
 
@@ -15,7 +16,8 @@ export const PLAN = '.state/fault/plan.json';
  */
 export async function fault(args, flags, cwd) {
   const [sub, target] = args;
-  if (sub !== 'run' && sub !== 'replay') throw new UsageError('unknown-command', 'Unknown fault command. Commands: fault run [--plan <file>], fault replay <finding.replay.json>.');
+  if (sub === 'scrub') return scrub(target, flags, cwd);
+  if (sub !== 'run' && sub !== 'replay') throw new UsageError('unknown-command', 'Unknown fault command. Commands: fault run [--plan <file>], fault replay <finding.replay.json>, fault scrub [<plan>] [--check].');
   const planPath = resolve(cwd, sub === 'replay' ? target ?? '' : typeof flags.plan === 'string' ? flags.plan : PLAN);
   if (sub === 'replay' && !target) throw new UsageError('bad-args', '`fault replay` needs the replay file a finding names: sm fault replay <finding.replay.json>.');
   if (!existsSync(planPath)) throw new UsageError('no-plan', `No fault plan at ${relative(cwd, planPath) || planPath}. A plan lists the routes to answer and the probes to run (spec 23.1).`);
@@ -44,4 +46,22 @@ export async function fault(args, flags, cwd) {
     code: errors ? 1 : 0,
     answer: { command: `fault ${sub}`, findings, flakySuppressed: result.flakySuppressed, ms: result.ms, probes: result.probes, unmatched: result.unmatched, schema: 1 },
   };
+}
+
+/**
+ * `sm fault scrub [<plan>] [--check]` (spec 23.8): takes what a recording must not keep out of a plan, in place. With
+ * `--check` nothing is written, and the exit is 1 when the plan still holds something secret-like.
+ * @param {string | undefined} target @param {Record<string, string | boolean>} flags @param {string} cwd
+ * @returns {{ code: number, answer: Record<string, any> }}
+ */
+function scrub(target, flags, cwd) {
+  const planPath = resolve(cwd, target ?? PLAN);
+  if (!existsSync(planPath)) throw new UsageError('no-plan', `No fault plan at ${relative(cwd, planPath) || planPath}.`);
+  let raw;
+  try { raw = JSON.parse(readFileSync(planPath, 'utf8')); } catch (error) { throw new UsageError('bad-plan', `${relative(cwd, planPath)} is not valid JSON: ${/** @type {Error} */ (error).message}`); }
+  const before = leaksIn(raw);
+  const { plan, receipt } = scrubPlan(raw);
+  const leaks = flags.check ? before : leaksIn(plan);
+  if (!flags.check) writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+  return { code: leaks.length ? 1 : 0, answer: { command: 'fault scrub', findings: [], leaks, plan: relative(cwd, planPath).split('\\').join('/'), receipt, said: receiptText(receipt), written: !flags.check, schema: 1 } };
 }
