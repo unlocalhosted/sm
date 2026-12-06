@@ -26,3 +26,30 @@ test('stale-closure: a state read after a wait, a setter worked out from the old
     assert.match(by('updater:stored').message, /^`value\(stored\)` works out the next value/);
   } finally { remove(root); }
 });
+
+test('stale-closure, the set shape wider: one step away, a toggle, a copied Set, a listener added once, a class, a Zustand action; fixes and look-alikes are clean', () => {
+  const root = repo({ 'wider.tsx': fixture('stale-closure', 'wider.tsx') }, { config });
+  try {
+    const r = sm(root, ['check', 'wider.tsx']);
+    const stale = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stale-closure');
+    assert.deepEqual(stale.map((/** @type {any} */ f) => f.key.replace(/^sm\/stale-closure\|wider\.tsx\|/, '').replace(/\|1$/, '')).sort(), [
+      'Feed.onMessage|set:messages',
+      'Gallery.addTaken|set:items',
+      'Gallery.add|class:items',
+      'Hop.add|set:files',
+      'Menu|set:open',
+      'Picked.pick|set:picked',
+      'Toggle.flip|set:open',
+      'useCart.add|set:items',
+    ]);
+    // a class that reads `this.state` after the wait has the state of that moment: advice; everything else is an error
+    assert.deepEqual(stale.filter((/** @type {any} */ f) => f.level !== 'error').map((/** @type {any} */ f) => f.key.split('|')[2]), ['Gallery.add']);
+    const by = (/** @type {string} */ part) => stale.find((/** @type {any} */ f) => f.key.includes(part));
+    assert.match(by('Feed.onMessage').message, /after the `on` that keeps this function/);
+    assert.match(by('Gallery.add|').message, /^`this\.setState\(…\)` on line \d+ runs after the await on line \d+ .* from `this\.state\.items`/);
+    assert.match(by('Gallery.addTaken|').message, /taken from `this\.state` before the wait/);
+    assert.match(by('Gallery.addTaken|').fix, /this\.setState\(state =>/);
+    assert.match(by('useCart.add').message, /`get\(\)` gave before the wait/);
+    assert.match(by('useCart.add').fix, /set\(state =>/);
+  } finally { remove(root); }
+});

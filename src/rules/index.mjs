@@ -2,8 +2,9 @@
 import { copiedOnce } from './copied-once.mjs';
 import { staleAfterAwait } from './stale-after-await.mjs';
 import { notReady } from './not-ready.mjs';
+import { timerLeak } from './timer-leak.mjs';
 
-const RULES = [copiedOnce, staleAfterAwait, notReady];
+const RULES = [copiedOnce, staleAfterAwait, notReady, timerLeak];
 
 /**
  * @param {string} file @param {any} parsed @param {any[]} machines @param {any} facts
