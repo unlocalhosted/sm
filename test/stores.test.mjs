@@ -1,0 +1,39 @@
+// Spec 21.6: the real CLI on the store and cache shapes (TanStack Query, MobX, Redux thunks), each beside its fix, and
+// look-alikes that must stay clean.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture, remove, repo, sm } from './helpers.mjs';
+
+const config = { schema: 1, include: ['**/*.ts', '**/*.tsx'], exclude: [] };
+/** The findings of one rule on one file, as `function|detail`. @param {any} json @param {string} rule @param {string} file */
+const keys = (json, rule, file) => json.findings.filter((/** @type {any} */ f) => f.rule === rule && f.file === file).map((/** @type {any} */ f) => f.key.split('|').slice(2, 4).join('|'));
+
+test('no-rollback: onMutate writes the cache and nothing puts it back; an onError rollback, an onSettled refetch and handlers written elsewhere are clean', () => {
+  const root = repo({ 'rollback.tsx': fixture('stores', 'rollback.tsx') }, { config });
+  try {
+    const r = sm(root, ['check', 'rollback.tsx']);
+    assert.deepEqual(keys(r.json, 'sm/no-rollback', 'rollback.tsx'), [
+      'useToggleTodo|useMutation:setQueryData',
+      'useRenameTodo|useMutation:setQueriesData',
+      'StarButton|useMutation:setData',
+    ]);
+    const first = r.json.findings.find((/** @type {any} */ f) => f.rule === 'sm/no-rollback');
+    assert.equal(first.level, 'advice');
+    assert.match(first.message, /there is no `onError`/);
+    assert.match(first.fix, /onError/);
+  } finally { remove(root); }
+});
+
+test('no-failure-action: a thunk dispatches a request action before an await and no failure; a catch that dispatches, a finally, a failure by value and a .catch are clean', () => {
+  const root = repo({ 'thunks.ts': fixture('stores', 'thunks.ts') }, { config });
+  try {
+    const r = sm(root, ['check', 'thunks.ts']);
+    assert.deepEqual(keys(r.json, 'sm/no-failure-action', 'thunks.ts'), [
+      'loadUsers|USERS_REQUEST',
+      'loadUsersAgain|fetchUsersRequest',
+      'refreshUsers|setLoading',
+    ]);
+    const again = r.json.findings.find((/** @type {any} */ f) => f.key.includes('loadUsersAgain'));
+    assert.match(again.message, /the `catch` dispatches nothing/);
+  } finally { remove(root); }
+});
