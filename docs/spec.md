@@ -3237,7 +3237,7 @@ plan, `.state/fault/plan.json` unless `--plan` names another:
 - A probe may carry `label`, the control's name as a person sees it ("Create new Task"). A finding's message starts
   with it, and a probe's `file` and `line` are the finding's place (a `file` with no `line` is line 1 of that file).
 - A step waits up to 15 s for its control; `stepTimeoutMs` on the plan changes that, and `timeout` on a step changes
-  it for that step.
+  it for that step. The page has 30 s to load; `loadTimeoutMs` on the plan changes that.
 - `quietMs` (1500), `busyHoldMs` (6000) and `judgeMaxMs` (15000) on the plan set how long a failed request's page is
   watched before it is judged (23.4).
 
@@ -3265,6 +3265,16 @@ entry in `probes` has `status: "not-run"` and a `reason` (`the steps did not run
 fault are `not-run` too. The run then exits 2, whatever the other probes found, and the text format names each one
 first. A probe that ran lists the endpoints its fault met in `faulted`.
 
+Two more cases are `not-run`, because the fault tested nothing (23.11):
+
+- **The fault met no request.** The steps ran and sent nothing the fault is for. The reason names the endpoint, what
+  the steps did send, and how many requests had no route: `no request met the fault: the steps sent no
+  \`POST /graphql CreateOneTask\`. The page may not be drawn as it was when the probe was recorded: 14 requests had
+  no route.` One exception: a `double-trigger` whose press sent only a query to its endpoint ran, and has nothing to
+  repeat.
+- **The page threw before the first step.** An uncaught error while the page drew means it is not the page the probe
+  was written for. A `ResizeObserver loop` notice is not counted.
+
 ### 23.4 When the page has settled
 
 The page is read only when no answer has been on its way for 250 ms and the document has not changed for 250 ms, read
@@ -3272,16 +3282,26 @@ after two frames, with a ceiling of 4.5 s. What sm puts in the page only watches
 unhandled rejections. It answers nothing and replaces nothing. It also sets `globalThis.__plumbInterceptOff = true`
 before the page's scripts run, so React Plumber's dev overlay leaves the requests to Playwright.
 
-**Before the first step** the page must be drawn. With `ready`, sm waits up to 30 s for it to show; if it never does
+**Before the first step** the page must be drawn. It has `loadTimeoutMs` (30 s) to load; a dev server that hands
+out thousands of modules to each fresh context on a busy machine needs more (23.11). With `ready`, sm waits up to 30 s for it to show; if it never does
 the probe is `not-run`. With no `ready`, sm waits until the page has no request in flight and has started none for
-1000 ms, up to 30 s, then goes on. This count is every request the page makes, to a route or to its own server; an
-event stream or a web socket is not counted. A page that polls never goes quiet: give it `ready`.
+1000 ms, up to 30 s, then goes on. This count is every request sm answers, from a route, a file or the page's own
+server; an event stream or a web socket is not counted. A page that polls never goes quiet: give it `ready`.
+
+**Requests that are not waited for.** A real page is never silent, so three kinds of request do not hold a wait
+open (23.11):
+
+- one that no route answers. sm aborts it and the app sends it again for ever. It is still listed in `unmatched`;
+- one that has been out for 5 s, or that was already out when the trigger began: a stream or a long poll;
+- after the trigger, one to an endpoint the page had already asked for before it. That is the page's own loading and
+  polling. The endpoint the fault is for always counts, so a retry is seen.
 
 **After a failed request** an app may send it again. Under `fail-once` the page is read only when no request is in
 flight and none has started for `quietMs` (1500). If a control is still busy then, it is watched for `busyHoldMs`
 (6000) more; a request that starts in that time is a retry, and the wait begins again. `judgeMaxMs` (15 s) ends the
 watch either way. A retry that is answered and frees the control is the app handling the failure: nothing is
-reported. If the ceiling comes while a request is still out, stuck-busy is not reported.
+reported. If the ceiling comes while a request is still out, stuck-busy is not reported. Here the document does not
+have to be still: it is given 1.5 s to draw, so a toast that counts down for 6 s does not delay the check.
 
 ### 23.5 Rules
 
@@ -3441,3 +3461,35 @@ three tries all fail, it gives up with its button disabled, and that is reported
 **Limits.** A retry that comes later than `quietMs` plus `busyHoldMs` after the failure (7.5 s by default) is not
 waited for: raise `busyHoldMs`. A true stuck-busy finding costs the `busyHoldMs` watch in each of its two faulted
 runs. `fail-once` no longer fails a second request to the same endpoint in one probe: use `times`.
+
+### 23.11 What a rerun with no backend needed (2026-12-07)
+
+A third run on Twenty, from a saved plan with no backend, missed the bug plumber reports live: when `CreateOneTask`
+fails twice Twenty gives up, shows a toast, and leaves "Create new Task" disabled. sm reported only the uncaught
+rejection, as advice.
+
+- **Why.** Twenty keeps an event stream open (`POST /metadata OnEventSubscription`). The plan has no route for it, so
+  sm aborted it, and Twenty asked again every second. Each try counted as a request that had just started, so the
+  network was never quiet for `quietMs`, the judge ran to `judgeMaxMs`, and stuck-busy is not reported at the ceiling.
+  The button itself was read correctly the whole time (`button:disabled`, "New Task...").
+- **What changed.** The three kinds of request in 23.4 are not waited for. The wait is about the failed request and
+  what the press started, not about what the page does at rest.
+- **A second cause, found on the rerun.** With the stream out of the count the probe was still not settled. Twenty's
+  toast counts down for 6 s and changes the document the whole time. After each retry sm waited up to 4.5 s for a
+  still document, never got one, and the 15 s ceiling came before the busy watch ended. After a failed request the
+  check no longer needs a still document (23.4).
+- **A slow load.** Twenty's dev server took over 30 s to load a fresh context on a busy machine, and both probes were
+  `not-run`. `loadTimeoutMs` on the plan raises the 30 s.
+- **A false pass.** An earlier plan lacked one answer, the page drew "Failed to fetch", the press sent nothing, and
+  the run said `no findings from 2 probes` with exit 0. A fault that met no request is now `not-run` and the run
+  exits 2 (23.3). So is a page that threw before the first step.
+
+Proof (`test/fault.test.mjs`, `test/fixtures/fault/stream.html`): a tasks page with a stream no route answers that it
+opens again every 300 ms, a poll every 500 ms and a long poll that stays out for a minute. It retries a failed create
+once, shows a toast that counts down for 8 s and gives up with its button disabled. With `times: 2` sm reports `sm/runtime-stuck-busy` at error
+level with `settled: true`; the fixed page and the page whose retry is answered report nothing. The same page with
+the list's answer taken out of the plan, and with an error thrown while it draws, is `not-run` and exits 2.
+
+**Limits.** A poll the page first sends after the trigger is new to sm and is waited for; if it never stops, the
+judge reaches its ceiling and stuck-busy is not reported. With no `ready`, a poll still holds the wait before the
+first step for its 30 s. A `fail-once` probe with no `endpoint` fails the poll too, and then waits for it.

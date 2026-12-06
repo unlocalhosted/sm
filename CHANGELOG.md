@@ -16,6 +16,18 @@ not there before. They are real; `sm baseline write --allow-growth` accepts them
   only when no request is in flight and none has started for `quietMs` (1500 ms), up to `judgeMaxMs` (15 s). A control
   that is still busy is watched for `busyHoldMs` (now 6000 ms, was 2500). `"times": 3` on a probe fails the endpoint
   three times in a row, to show what the app does when its retries run out. Spec sections 23.4 and 23.10.
+- **A page that is never quiet is still judged.** On a real app `sm fault` missed a button left disabled after its
+  request failed twice. The app kept asking for an event stream the plan had no answer for, once a second, so the
+  network never looked quiet and the stuck-busy check was skipped. Three kinds of request no longer hold the wait
+  open: one that no route answers, one that has been out for 5 s or was out before the press (a stream, a long poll),
+  and, after the press, one to an endpoint the page had already been asking for (its polling). The failed endpoint
+  always counts, so a retry is still seen. A toast that counts down no longer delays the check either: after
+  a failed request the page does not have to stop changing. `loadTimeoutMs` on a plan gives a slow dev server more
+  than 30 s to load. Spec sections 23.4 and 23.11.
+- **A fault that met no request is not a pass.** A plan with one answer missing drew an error page, the press sent
+  nothing, and `sm fault run` said "no findings from 2 probes" with exit 0. That probe is now `not-run` with the
+  reason (`no request met the fault: the steps sent no \`POST /graphql CreateOneTask\``) and the run exits 2. A page
+  that throws an error before the first step is `not-run` too.
 - **`sm fault` replays a GraphQL app.** Every request to `/graphql` used to be one endpoint with one answer, so a plan
   recorded on a real app drew the wrong data and crashed. An endpoint is now `POST /graphql CreateOneTask`. A route
   takes `"op"` (one operation) and `"vars"` (the variables a request must carry), and routes with the same match
