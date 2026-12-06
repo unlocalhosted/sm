@@ -91,12 +91,15 @@ export class Invite extends Component<{ email: string }, { submitting: boolean }
   };
   render() { return null; }
 }
-// stuck-wait: no (a store's bound actions answer with the failure; by name alone they do not throw)
-export class Invite3 extends Component<{ actions: { send(): Promise<{ error?: unknown }> } }, { submitting: boolean }> {
+// stuck-wait: no (a class component's props are a store's bound actions: they answer with the failure)
+export class Invite3 extends Component<{ actions: { send(): Promise<{ error?: unknown }> }; savePreferences(): Promise<{ error?: unknown }>; load(): Promise<{ error?: unknown }> }, { submitting: boolean }> {
   state = { submitting: false };
   onSubmit = async () => {
+    const { load } = this.props;
     this.setState({ submitting: true });
     await this.props.actions.send();
+    await this.props.savePreferences();
+    await load();
     this.setState({ submitting: false });
   };
   render() { return null; }

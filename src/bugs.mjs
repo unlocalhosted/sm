@@ -35,6 +35,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
   const out = [];
   PROGRAM = parsed.program;
   LOCAL = new Map();
+  CLASS_PROPS = null;
   FACTS = facts;
   FACT = new WeakMap();
   for (const [name, fnNode] of topLevelFunctions(parsed.program)) {
@@ -290,8 +291,10 @@ function fieldWaits(file, parsed, out, o) {
   for (const w of writes) {
     // a table does not cover the failure path (spec 21.1): the check runs whether a table binds the field or not
     if (!w.fn || !(o.tested.get(w.field) || (BUSY.test(w.field) && !o.hidden?.has(w.field))) || !isSet(w.value)) continue;
+    // a wait kept in `setState`: the component's props are bound actions
+    const bound = w.node.type === 'CallExpression' && thisMember(w.node.callee) === 'setState';
     const chain = thenOnly(w.fn, w, writes);
-    if (chain) {
+    if (chain && !(bound && viaClassProps(chain))) {
       const v = show(w.value);
       out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: o.scope(w), detail: w.field,
         message: `\`${o.name}.${w.field}\` is set to ${v} before \`${callText(chain)}\` on line ${at(chain)} and put back only in its \`.then\`: if the call fails, nothing runs and \`${w.field}\` stays ${v} ${o.life}.`,
@@ -302,7 +305,7 @@ function fieldWaits(file, parsed, out, o) {
     if (!releases.length) continue;
     const fn = /** @type {Node} */ (w.fn);
     const firstRelease = Math.min(...releases.map(r => r.node.start));
-    const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => canFail(fn, a, true, () => handlesOwnMethod(o.root, a)));
+    const risky = awaitsIn(fn, w.node.end, firstRelease).find(a => !(bound && viaClassProps(a.argument)) && canFail(fn, a, true, () => handlesOwnMethod(o.root, a)));
     const anyWait = awaitsIn(fn, w.node.end, firstRelease)[0];
     if (anyWait && !leadsTo(w, anyWait)) continue;
     // a method of the owner that puts the value back, called on the way to the return (`this.handleError(e); return;`)
@@ -399,6 +402,10 @@ function staysOrLeaves(fn, w, writes, component) {
     if (n.type !== 'CallExpression') return;
     const name = calleeName(n) ?? '';
     if (GOES.test(name)) out = true;
+    // a function of this file that puts the value back (`handleClose()` after the request)
+    const callee = unwrap(n.callee);
+    const local = callee?.type === 'Identifier' ? localFunction(callee.name) : null;
+    if (local && writes.some(r => r.field === w.field && r.node.start >= local.start && r.node.end <= local.end)) out = true;
   });
   return out;
 }
@@ -584,6 +591,28 @@ function viaStore(call) {
   if (c?.type === 'Identifier') return c.name === 'dispatch';
   return c?.type === 'MemberExpression' && /^(actions|dispatch)$/i.test(sourceName(c.object)?.split('.').pop() ?? '');
 }
+/**
+ * A call of a function handed in as a class component's prop: `this.props.savePreferences(…)`, or a name taken out of
+ * `this.props`. In a component that keeps its wait in `setState`, these are a store's actions bound by `connect` far
+ * more often than not (Mattermost: 5 of 5 read), and such actions answer with their failure.
+ * @param {Node | null | undefined} call
+ */
+function viaClassProps(call) {
+  const u = unwrap(call);
+  if (u?.type !== 'CallExpression') return false;
+  if (['all', 'race', 'any'].includes(calleeName(u) ?? '')) { const list = unwrap(u.arguments[0]); return list?.type === 'ArrayExpression' && list.elements.every((/** @type {Node} */ e) => e && viaClassProps(e)); }
+  const c = unwrap(u.callee);
+  if (c?.type === 'MemberExpression') return (sourceName(c.object) ?? '').startsWith('this.props');
+  if (c?.type !== 'Identifier' || !PROGRAM) return false;
+  if (!CLASS_PROPS) {
+    const names = CLASS_PROPS = new Set();
+    const take = (/** @type {Node} */ pattern) => { for (const q of pattern.properties ?? []) { const v = q.value ?? q.argument; if (v?.type === 'Identifier') names.add(v.name); else if (v?.type === 'ObjectPattern') take(v); } };
+    walk(PROGRAM, (n) => { if (n.type === 'VariableDeclarator' && n.id?.type === 'ObjectPattern' && (sourceName(n.init) ?? '').startsWith('this.props')) take(n.id); });
+  }
+  return CLASS_PROPS.has(c.name);
+}
+/** @type {Set<string> | null} names taken out of `this.props` anywhere in the file: `const { getMembers } = this.props` */
+let CLASS_PROPS = null;
 
 /** The file being read, so a call can be followed to the function it names. @type {Node | null} */
 let PROGRAM = null;
@@ -792,11 +821,16 @@ function awaitsIn(fn, from, to) {
 
 /** The wait is on the write's own way: in the write's block, or after a block that does not leave the function. @param {Write} w @param {Node} wait */
 function leadsTo(w, wait) {
-  const block = [...w.parents].reverse().find(p => p.type === 'BlockStatement' || isFunction(p));
-  if (!block || (wait.start >= block.start && wait.end <= block.end)) return true;
-  // the write's branch leaves the function before the wait: `if (!valid) { setState('error'); return; }`
-  const last = block.type === 'BlockStatement' ? block.body[block.body.length - 1] : null;
-  return !(last?.type === 'ReturnStatement' || last?.type === 'ThrowStatement');
+  for (let i = w.parents.length - 1; i >= 0; i--) {
+    const block = w.parents[i];
+    if (isFunction(block)) return true;
+    if (block.type !== 'BlockStatement') continue;
+    if (wait.start >= block.start && wait.end <= block.end) return true;
+    // the write's branch leaves the function before the wait: `if (!valid) { setState('error'); return; }`
+    const last = block.body[block.body.length - 1];
+    if (last?.type === 'ReturnStatement' || last?.type === 'ThrowStatement') return false;
+  }
+  return true;
 }
 
 /** A value that starts a wait: `true`, or a string state. @param {Node | null} v */

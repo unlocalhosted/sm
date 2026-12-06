@@ -154,3 +154,26 @@ export function Form({ valid, send }: { valid: boolean; send: () => Promise<void
   };
   return <button disabled={submitState === 'loading'} onClick={submit}>Send</button>;
 }
+// stuck-wait: no (success calls a function of the file that puts it back)
+export function DeleteDialog({ isOpen, remove, onClose }: { isOpen: boolean; remove: () => Promise<void>; onClose: () => void }) {
+  const [isDeleteLoading, setIsDeleteLoading] = useState(false);
+  const finishDelete = () => { onClose(); setIsDeleteLoading(false); };
+  const onDelete = async () => {
+    setIsDeleteLoading(true);
+    try { await remove(); finishDelete(); } catch { setIsDeleteLoading(false); }
+  };
+  return isOpen ? <button disabled={isDeleteLoading} onClick={onDelete}>Delete</button> : null;
+}
+// stuck-wait: no (a last state in a branch whose outer block returns)
+export function Form2({ seen, redirect, send }: { seen: boolean; redirect?: string; send: () => Promise<void> }) {
+  const [submitState, setSubmitState] = useState<'idle' | 'loading' | 'error' | 'success'>('idle');
+  const submit = async () => {
+    if (seen) {
+      if (redirect) { window.location.href = redirect; } else { setSubmitState('error'); }
+      return;
+    }
+    setSubmitState('loading');
+    try { await send(); setSubmitState('success'); } catch { setSubmitState('error'); }
+  };
+  return <button disabled={submitState === 'loading'} onClick={submit}>Send</button>;
+}
