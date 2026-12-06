@@ -29,7 +29,7 @@ const PROBES = {
 /** Runs the real command on one page. @param {keyof typeof PROBES} page @param {boolean} fixed @param {string[]} [more] */
 function run(page, fixed, more = []) {
   const cwd = mkdtempSync(join(tmpdir(), 'sm-fault-'));
-  writeFileSync(join(cwd, 'plan.json'), JSON.stringify({ dir: fixture('fault'), url: `http://sm-fault.test/${page}.html${fixed ? '?fixed' : ''}`, file: `src/${page}.js`, line: 7, busyHoldMs: 400, routes: ROUTES, probes: [PROBES[page]] }));
+  writeFileSync(join(cwd, 'plan.json'), JSON.stringify({ dir: fixture('fault'), url: `http://sm-fault.localhost/${page}.html${fixed ? '?fixed' : ''}`, file: `src/${page}.js`, line: 7, busyHoldMs: 400, routes: ROUTES, probes: [PROBES[page]] }));
   const r = spawnSync(process.execPath, [BIN, 'fault', 'run', '--plan', 'plan.json', ...more], { cwd, encoding: 'utf8' });
   return { cwd, status: r.status, stdout: r.stdout, stderr: r.stderr };
 }

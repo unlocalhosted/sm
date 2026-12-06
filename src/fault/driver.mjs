@@ -61,7 +61,8 @@ async function settle(page, ctl, quietMs = 250, maxWaitMs = 4500) {
  * @returns {Promise<import('./oracle.mjs').Run>}
  */
 async function runOnce(browser, plan, probe, faulted, traceTo = null) {
-  const url = plan.url ?? 'http://sm-fault.test/';
+  // A `.localhost` name is a secure context, so `crypto.randomUUID`, the clipboard and service workers behave as on https. Nothing is asked of DNS: every request is answered here.
+  const url = plan.url ?? 'http://sm-fault.localhost/';
   const context = await browser.newContext();
   if (traceTo) await context.tracing.start({ screenshots: true, snapshots: true });
   await context.addInitScript(initScript);
