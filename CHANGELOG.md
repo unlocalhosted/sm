@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.1 (2026-12-07)
+
+- **Three entry points for code that uses sm.** `@unlocalhosted/sm/states` reads a file's machines (`draftFile`,
+  `readSidecar`, `reach`), `@unlocalhosted/sm/trace` records the steps they take (`instrument`), and
+  `@unlocalhosted/sm/scrub` takes secrets out of recorded answers (`scrubRoute`, `scrubPlan`, `leaksIn` and the rest).
+  These are the parts React Plumber uses, and they keep their names and shapes within a minor version.
+- **Files inside `src/` can no longer be imported.** The package now lists what it exports, so an import such as
+  `@unlocalhosted/sm/src/trace.mjs` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. Use the entry points above. The `sm`
+  command is unchanged.
+
 ## 0.14.0 (2026-12-07)
 
 Upgrading redrafts every generated table once: run `sm sync` and commit `.state/`. Some findings will appear that were

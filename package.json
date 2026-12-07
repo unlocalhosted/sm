@@ -1,6 +1,6 @@
 {
   "name": "@unlocalhosted/sm",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "A deterministic state oracle for coding agents: machines declared as data, checked statically, queried as JSON.",
   "license": "MIT",
   "author": "Vijay Singh",
@@ -19,6 +19,12 @@
   "type": "module",
   "bin": {
     "sm": "src/bin.mjs"
+  },
+  "exports": {
+    "./states": "./src/api/states.mjs",
+    "./trace": "./src/api/trace.mjs",
+    "./scrub": "./src/api/scrub.mjs",
+    "./package.json": "./package.json"
   },
   "files": [
     "src",
