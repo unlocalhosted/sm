@@ -1303,7 +1303,7 @@ home states for `sm draft` (18.5) in a field that is not printed (`_home`).
 | `sm/write-state` | error | a target is not a state | `` `<field>` is set to `'<x>'`, which is not a state of `<id>` (states: <sorted list>). `` | `` Add `<x>` to `states` in <sidecar>, or set one of <list>. `` |
 | `sm/write-initial` | error | the declaration initializer is a string literal other than `initial` | `` `<field>` starts as `'<x>'`, but `<id>` starts in `<initial>`. `` | `` Set `initial` to `<x>` in <sidecar>, or initialize the field with `'<initial>'`. `` |
 | `sm/write-transition` | error | the source is a known set and a state `<s>` in it has no event in `on` whose target is the written state `<x>` | `` `<field>` goes from `<s>` to `<x>`, but no event of `<s>` leads there. `` | `` Add an event to `<s>.on` that points at `<x>` in <sidecar>, or guard this write with the state it belongs to. `` |
-| `sm/source-unknown` | advice | the target is a state and the source is unknown | `` `<field>` is set to `'<x>'` with no guard that says which state it leaves. `` | `` Wrap the write in `if (this.<field> === '<from>')`, or make an earlier `if (this.<field> !== '<from>') return;` the last thing before it (no await between), so the transition can be checked. `` |
+| `sm/source-unknown` | advice | the target is a state and the source is unknown | `` `<field>` is set to `'<x>'` with no guard that says which state it leaves. `` | `` Wrap the write in `if (this.<field> === '<from>')`, or make an earlier `if (this.<field> !== '<from>') return;` the last thing before it (no await between), so the transition can be checked. `` Writes from callbacks that run later (a timer's, an answer's, `after(300, () => …)`) are one finding per machine when there are two or more, key detail `later`: `` `<field>` is set from <n> callbacks that run later, and none says which state it leaves: line <l> (`'<x>'`), …`` (2026-12-11). Draft and prove still read them one by one. |
 | `sm/target-unknown` | advice | the assigned value is not a string literal (or conditional of literals), or the operator is not `=`, or an update; the initializer is not a string literal | `` `<field>` is set to something that is not a state name the oracle can read. `` | `` Assign a string literal state name, one per branch, so the write can be checked. `` |
 
 One `write-transition` per missing `(s, x)` pair, keyed `<rule>|<file>|<Owner.method>|<s>-><x>|<n>`; `write-state`
@@ -2851,8 +2851,9 @@ calls (a function written inside it, a timer's callback, is not run by it):
 - **error**: another setter given an updater that does not give the same state twice (an append `[...t, x]`, a count
   `s + n`, a toggle), a reducer's `dispatch`, or a timer (`setTimeout`, `requestAnimationFrame`, a helper named
   `after…` or `schedule…`). The state ends up different, or changes again later.
-- **advice**: a call that acts outside the state by its name (`play…`, `report…`, `track…`, `on…`, `notify…`,
-  `navigate…`): a sound or a report happens twice.
+- **advice**: a call that acts outside the state by its name (`report…`, `track…`, `on…`, `notify…`, `navigate…`):
+  a report or a callback happens twice. One advice per component lists every such updater, key detail `outside`. A
+  sound (`play…`) is not reported: it is heard twice only while developing, and an app that plays sounds plays many.
 - **not reported**: a setter given a plain value (the same value twice), or an updater that gives the same result
   twice: it returns its argument or a value that does not read it, `Math.max(prev, x)`, `new Set(prev).add(x)`,
   `{ ...prev, k: v }`, a `filter`, or keeps its argument when a test of it says it is done
@@ -2861,8 +2862,8 @@ calls (a function written inside it, a timer's callback, is not run by it):
 Message: ``The updater passed to `setItems` also calls `setTray`. React runs an updater twice in StrictMode
 during development, and may run it again when it redoes a render, so this runs twice, and it does not give the same
 result twice.`` Fix: keep the updater to the next value, decide the rest in the handler from the state the render read
-(or a ref), and call the others there. Measured on a private learning app of 3,700 files: 28 errors and 121 advice
-(almost all a sound played inside an updater); every error read by hand doubled something. On seven public apps: none.
+(or a ref), and call the others there. Measured on a private learning app of 3,700 files: 28 errors, every one read by hand doubling something, and 88 advice,
+one per component (121 one per updater, sounds included, before they were grouped). On seven public apps: none.
 
 ### 21.4 How a component is used by the files that render it (2026-12-04)
 

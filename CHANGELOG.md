@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.1 (2026-12-11)
+
+0.15.0 and 0.16.0 were tagged but not published to npm; their changes reach npm with this release.
+
+- **Timer writes with no guard are one note per machine.** Writes from callbacks that run later (`setTimeout`, an
+  answer's `.then`, a helper like `after(300, () => …)`) used to be one `source-unknown` note each. They are now one
+  note per machine that lists each line, with key detail `later`. On the learning app: 495 notes became 296.
+- **`sm/impure-updater`'s advice is one note per component,** and a sound played inside an updater is left alone:
+  it plays twice only while developing.
+
 ## 0.16.0 (2026-12-11)
 
 0.15.0 was tagged but never published to npm; its changes, listed below, reach npm with this release.

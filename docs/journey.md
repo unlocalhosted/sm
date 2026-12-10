@@ -696,6 +696,13 @@ every finding the same. Plumb keeps all 61 checks under everystate, tla-ts and S
 **Media hooks.** The lesson table before and after: eleven states with a way out to everywhere and none back, then a
 straight line from `predict` to `done`.
 
+**Then the flood.** Two kinds of note were true but came in hundreds. 495 said a write had no guard naming the state it
+left, and most were timers: `after(1200, () => setPhase('find-bug'))`. The person can move the phase during those 1.2
+seconds, so each note is right, but one per timer buries the few that matter. They are now one note per machine that
+lists every timer line: 296 notes in all, 115 of them grouped. The updater check had 121 advice notes, almost all a
+sound played inside an updater. A sound heard twice only while developing is not worth a note, so sounds are left out,
+and a callback such as `onScore` gets one note per component: 88. The 34 errors are the same before and after.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -730,12 +737,10 @@ what exists, and in the order it should be built:
 - From the run on a private learning app (chapters 22 and 23, 2026-12-11):
   - A phase that starts from a value sm cannot read (`useState(init.lit)`) is not drafted. Flags in the same spot
     are drafted with a note; a phase could be drafted the same way.
-  - 495 notes say a write has no guard naming the state it leaves. Most are timers (`after(1200, () =>
-    setPhase('find-bug'))`): the person can move the phase in those 1.2 seconds, so the note is true, but one note per
-    timer is a lot to read.
+  - Timer writes with no guard are grouped, not judged. sm could tell which timers can fire after the person has moved
+    on (nothing clears them when the state is left) and report only those.
   - Whether a request changed the server is read from the name of what is awaited. A write named `fetchResult` or a
     read named `submitQuery` is taken by its name.
-  - The updater check's advice (121 there, almost all `playSound`) is a flood when an app plays sounds in updaters.
 
 - A Zod or Effect schema only names states (2026-12-10). Two uses are parked until the work on it is picked up:
   the schema as the full list of states (a declared state nothing sets, a set value the schema does not allow), and
@@ -850,4 +855,4 @@ what exists, and in the order it should be built:
   reports. [Chapter 22](#22-run-on-a-private-learning-app-2026-12-11)
 - Numbered steps get tables, a handler called from another handler is read in its caller's state, a new check finds
   updaters that do things twice, and a late answer that changed the server is no longer to be dropped. On the same
-  app, findings went from 1,121 to 862. [Chapter 23](#23-closing-the-four-gaps-from-the-learning-app-2026-12-11)
+  app, findings went from 1,121 to 630, with timer notes grouped per machine. [Chapter 23](#23-closing-the-four-gaps-from-the-learning-app-2026-12-11)
