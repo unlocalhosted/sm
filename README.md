@@ -24,7 +24,9 @@ your code ──read──▶ machines it finds ──write──▶ .state/mach
 1. sm parses your files and looks for values whose next state depends on their current state. A wizard's step counts; a tab bar does not, because any tab can follow any other.
 2. Each machine gets a JSON table in `.state/machines/` listing its states and the events that move between them.
 3. `sm check` compares the code against its table and runs the bug checks below, including on state that has no table.
-4. `sm prove` uses [everystate](https://www.npmjs.com/package/everystate) to test every order of events against the tables and print the exact steps that let a late answer land or break a promise you added (such as "the notice only shows while sending").
+4. `sm prove` uses [everystate](https://www.npmjs.com/package/everystate) to test every order of events against the tables and print the exact steps that let a late answer land or break a promise you added (such as "the notice only shows while sending"). To run [tla-ts](https://github.com/aidenybai/tla-ts) or [Spock](https://spock.leostera.dev/) instead, install it and pass `--prover tla-ts` or `--prover spock`, or set `"prover"` in `.state/config.json`. All three give the same verdicts on the same tables.
+
+sm also finds machines written with Zod or Effect: a union tagged on `status`, `_tag` or `type`, a `z.enum` value, a value kept in an Effect `Ref`. It reads them; it never changes your code.
 
 ## Setup
 
@@ -95,10 +97,10 @@ Playwright is an optional peer dependency (`npm install --save-dev playwright`) 
 | Reads existing code | yes | no | no | no |
 | Finds unwritten machines | yes | no | no | no |
 | Finds bugs without a model | yes | no | no | no |
-| Tries every order of events | yes, via everystate | yes | no | yes |
+| Tries every order of events | yes, via everystate, tla-ts or Spock | yes | no | yes |
 | Runs inside your app | no | no | yes | no |
 
-XState is for writing state machines explicitly in your app, while everystate and Spock verify models written by hand. sm starts from existing code to find the machines already in it, and calls everystate under the hood when you run `sm prove`.
+XState is for writing state machines explicitly in your app, while everystate and Spock verify models written by hand. sm starts from existing code to find the machines already in it, and calls everystate (or tla-ts or Spock, if you choose one) when you run `sm prove`.
 
 ## Accuracy and limits
 

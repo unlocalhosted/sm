@@ -174,6 +174,14 @@ export function guardedByRun(w, fn) {
 }
 
 
+/** The generator an Effect runs (`Effect.gen(function* () { … })`): handed to a call, but it is the code that waits. @param {Node} fn @param {Node | undefined} parent */
+export function effectBody(fn, parent) {
+  if (!fn.generator || parent?.type !== 'CallExpression' || !parent.arguments.includes(fn)) return false;
+  const c = unwrap(parent.callee);
+  const name = c?.type === 'MemberExpression' && !c.computed ? keyName(c.property) : c?.type === 'CallExpression' ? keyName(unwrap(c.callee)?.property) : null;
+  return !!name && /^(gen|fn|fnUntraced)$/.test(name);
+}
+
 /**
  * The function a late write waits in, when the write is the step of an answer: it stands after an await in its own
  * function, or in a `.then`/`.catch`/`.finally` callback (the function around the promise chain waits). Null for a
@@ -189,7 +197,7 @@ export function waiterOf(chain) {
     const call = chain[j - 1], c = unwrap(call?.type === 'CallExpression' ? call.callee : null);
     return call?.type === 'CallExpression' && call.arguments.includes(chain[j]) && c?.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(keyName(c.property) ?? '');
   };
-  if (!handedOn(chain[i], chain.slice(0, i))) return chain[i];
+  if (!handedOn(chain[i], chain.slice(0, i)) || effectBody(chain[i], chain[i - 1])) return chain[i];
   if (!settles(i)) return null;
   // the function around the chain, past any further then-callbacks (`a.then(() => b.then(() => …))`)
   for (let j = i - 1; j >= 0; j--) if (isFunction(chain[j]) && !settles(j)) return handedOn(chain[j], chain.slice(0, j)) ? null : chain[j];

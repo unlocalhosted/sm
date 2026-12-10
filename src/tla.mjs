@@ -14,6 +14,7 @@ import { camel, cmp } from './findings.mjs';
 import { checkModel } from './model.mjs';
 import { loadProver } from './prover/index.mjs';
 import { waiterOf, guardedByRun } from './pins.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, keepsTag } from './schemas.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
 /** @typedef {import('./parse.mjs').Node} Node */
@@ -69,6 +70,15 @@ export async function factsOf(root, c, code) {
     const named = events.filter(e => e.startsWith(base));
     return named.length ? named : events;
   };
+  const schemas = indexSchemas(parsed.program);
+  /** The states a written value names: strings and Zod enum members, or with a tag, the tag each object or constructor sets. @param {Node | null} v */
+  const valuesOf = (v) => {
+    const x = v && unwrap(v);
+    if (!x) return [];
+    if (x.type === 'ConditionalExpression') return [...valuesOf(x.consequent), ...valuesOf(x.alternate)];
+    if (x.type === 'LogicalExpression') return [...valuesOf(x.left), ...valuesOf(x.right)];
+    return c.tag ? taggedValues(x, schemas).filter(([k]) => k === c.tag).map(([, s]) => s) : plainValues(x, schemas);
+  };
   const eventsOf = (n) => {
     if (n.type === 'CallExpression' && callee(n) === send && !config) return literalsOf(unwrap(n.arguments[0]));
     if (!config) return null;
@@ -76,9 +86,14 @@ export async function factsOf(root, c, code) {
     let value;
     if (n.type === 'AssignmentExpression' && n.operator === '=' && field(n.left) === c.field) value = n.right;
     else if (n.type === 'CallExpression' && owner.react) { const sc = setterCall(ctx, n); if (sc?.field === c.field) value = sc.value; }
+    // an Effect ref written: `Ref.set(state, Open())`; an updater's answer is what it returns
+    if (value === undefined && n.type === 'CallExpression') {
+      const rc = refCall(n);
+      if (rc?.op === 'write' && field(rc.target) === c.field) { const f = rc.value && unwrap(rc.value); value = f && isFunction(f) && f.body?.type !== 'BlockStatement' ? unwrap(f.body) : rc.value; }
+    }
     if (value === undefined) return null;
-    const targets = literalsOf(value ?? null);
-    if (!targets.length && !(owner.react && value && isFunction(unwrap(value)))) unreadable = true;
+    const targets = valuesOf(value ?? null);
+    if (!targets.length && !(value && (isFunction(unwrap(value)) || (c.tag && keepsTag(value, c.tag))))) unreadable = true;
     return mine(leadingTo(targets));
   };
   const callee = (/** @type {Node} */ n) => { const x = unwrap(n.callee); return isClass ? thisMember(x) : x?.type === 'Identifier' ? x.name : null; };
@@ -94,7 +109,7 @@ export async function factsOf(root, c, code) {
     /** @type {Set<string>} */ const calls = new Set(); /** @type {Set<string>} */ const lateCalls = new Set();
     let bumps = false;
     /** @type {number[]} */ const awaits = [];
-    walk(fn, (n) => { if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false; if (n.type === 'AwaitExpression') awaits.push(n.end); });
+    walk(fn, (n) => { if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false; if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && n.delegate && !refCall(unwrap(n.argument) ?? n))) awaits.push(n.end); });
     walk(fn, (n, parents) => {
       if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
       if (token && ((n.type === 'UpdateExpression' && field(n.argument) === token) || (n.type === 'AssignmentExpression' && field(n.left) === token))) bumps = true;

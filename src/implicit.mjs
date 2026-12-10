@@ -11,6 +11,7 @@ import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
 import { handedOn, nameOf, refsOf, guardedBy } from './pins.mjs';
 import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, TAGS } from './schemas.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -19,7 +20,7 @@ import { shadowedIdentifiers } from './scope.mjs';
 /**
  * @typedef {{ name: string, decl: Node | null, init: Node | null,
  *   writes: { node: Node, value: Node, site: Node, fn: Node | null, parents: Node[] }[],
- *   compared: Set<string>, comparedNum: Set<number>, tested: number, counted: boolean }} Field
+ *   compared: Set<string>, comparedNum: Set<number>, tested: number, counted: boolean, tagged: Map<string, Set<string>> }} Field
  */
 
 /**
@@ -31,6 +32,8 @@ import { shadowedIdentifiers } from './scope.mjs';
  */
 export function implicitFindings(file, parsed, machines, mode, options = {}) {
   const out = [];
+  // states declared with Zod or Effect (src/schemas.mjs): what a write or a test names, read as a string is
+  options = { ...options, schemas: indexSchemas(parsed.program) };
   for (const stmt of parsed.program.body) {
     const cls = topLevelClass(stmt);
     if (cls) out.push(...ownerImplicit(file, parsed, machines, mode, cls.name, null, options));
@@ -42,7 +45,7 @@ export function implicitFindings(file, parsed, machines, mode, options = {}) {
 }
 
 /** The strings a written value can be: a literal, the sides of a condition, an updater's answer. @param {Node | null | undefined} v @returns {string[]} */
-function stringsOf(v) {
+export function stringsOf(v) {
   const u = v && unwrap(v);
   if (!u) return [];
   if (isStringLiteral(u)) return [u.value];
@@ -62,8 +65,10 @@ function boundFields(machines, owner, fn) {
   return set;
 }
 
-/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode @param {string} name @param {string | null} [fn] a React owner (18.3) */
+/** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode @param {string} name @param {string | null} [fn] a React owner (18.3) @param {any} [options] */
 function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = {}) {
+  const S = options.schemas ?? indexSchemas(parsed.program);
+  const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S);
   const owner = findOwner(parsed.program, name, fn);
   if (!owner) return [];
   const isClass = owner.kind === 'class';
@@ -75,7 +80,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
   /** @type {Map<string, Field>} */
   const fields = new Map();
   const get = (/** @type {string} */ f) => {
-    if (!fields.has(f)) fields.set(f, { name: f, decl: null, init: null, writes: [], compared: new Set(), comparedNum: new Set(), tested: 0, counted: false });
+    if (!fields.has(f)) fields.set(f, { name: f, decl: null, init: null, writes: [], compared: new Set(), comparedNum: new Set(), tested: 0, counted: false, tagged: new Map() });
     return /** @type {Field} */ (fields.get(f));
   };
   // Declarations and their initial values.
@@ -83,7 +88,8 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     for (const m of members) {
       if (m.type !== 'PropertyDefinition' || m.static) continue;
       const k = keyName(m.key, m.computed);
-      if (k) { const f = get(k); f.decl = m; f.init = m.value ? unwrap(m.value) : null; }
+      // an Effect ref holds its first value: `state = Ref.unsafeMake(Idle())`
+      if (k) { const f = get(k); f.decl = m; const made = refMade(m.value); f.init = made !== undefined ? made : m.value ? unwrap(m.value) : null; }
     }
   } else if (isFn) {
     // a function owner's `let`s, state and refs (14.2, 18.1); state starts as useState's argument, a ref as useRef's
@@ -97,6 +103,15 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
       const s = stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt;
       if (s?.type !== 'VariableDeclaration' || s.kind === 'const') continue;
       for (const d of s.declarations) if (d.id?.type === 'Identifier') { const f = get(d.id.name); f.decl = d; f.init = d.init ? unwrap(d.init) : null; }
+    }
+    // a module's Effect ref is a `const` that holds state all the same: `const state = Ref.unsafeMake(Idle())`
+    for (const stmt of parsed.program.body) {
+      const s = stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt;
+      if (s?.type !== 'VariableDeclaration' || s.kind !== 'const') continue;
+      for (const d of s.declarations) {
+        const made = refMade(d.init);
+        if (d.id?.type === 'Identifier' && made !== undefined) { const f = get(d.id.name); f.decl = d; f.init = made; }
+      }
     }
   }
   /** The nearest function the node runs in, and the member or top-level statement it belongs to. @param {Node[]} parents */
@@ -128,6 +143,28 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
       }
     });
   }
+  /** @type {Map<string, string>} a name that holds a ref's value (`const s = yield* Ref.get(state)`) → the field */
+  const aliases = new Map();
+  /** The field a value is, read directly, through a ref's read, or through such a name. @param {Node | null | undefined} x */
+  const subjectOf = (x) => {
+    let u = x && unwrap(x);
+    if (u?.type === 'YieldExpression' || u?.type === 'AwaitExpression') u = unwrap(u.argument);
+    if (!u) return null;
+    const rg = refCall(u);
+    if (rg?.op === 'get') u = rg.target;
+    const f = fieldOf(ctx, u);
+    if (f && fields.has(f)) return f;
+    return u.type === 'Identifier' && aliases.has(u.name) ? /** @type {string} */ (aliases.get(u.name)) : null;
+  };
+  /** `state.status`, `this.state._tag`, `s._tag` (s a ref's value): [field, tag]. @param {Node | null | undefined} x @returns {[string, string] | null} */
+  const tagRead = (x) => {
+    const u = x && unwrap(x);
+    if (u?.type !== 'MemberExpression' || u.computed) return null;
+    const k = keyName(u.property);
+    const f = k && TAGS.includes(k) ? subjectOf(u.object) : null;
+    return f ? [f, /** @type {string} */ (k)] : null;
+  };
+  const tagOf = (/** @type {string} */ f, /** @type {string} */ k) => { const t = get(f).tagged; if (!t.has(k)) t.set(k, new Set()); return /** @type {Set<string>} */ (t.get(k)); };
   walk(owner.node, (node, parents) => {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
     // a React setter call writes its state (18.1); an updater writes what it returns
@@ -148,6 +185,21 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
       const f = fieldOf(ctx, node.type === 'UpdateExpression' ? node.argument : node.left);
       if (f && fields.has(f)) get(f).counted = true;
     }
+    // an Effect ref written: `Ref.set(state, Loading())`, `Ref.update(state, s => …)`; and a read kept in a name
+    const rc = refCall(node);
+    if (rc?.op === 'write') {
+      const f = fieldOf(ctx, rc.target);
+      if (f && fields.has(f)) { const w = where(parents); get(f).writes.push({ node, value: rc.value ?? node, site: w.site, fn: w.fn, parents: [...parents] }); }
+    }
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
+      const f = subjectOf(node.init);
+      if (f && unwrap(node.init)?.type !== 'Identifier') aliases.set(node.id.name, f);
+    }
+    // a test of a tagged value: `state.status === 'a'`, `$is('A')(state)`, `Match.value(state).pipe(Match.tag('A', …))`
+    const tt = tagTest(node, S);
+    if (tt) { const f = subjectOf(tt.subject); if (f) for (const t of tt.tags) tagOf(f, '_tag').add(t); }
+    const ma = isFunction(node) ? matchArm(node, parents[parents.length - 1]) : null;
+    if (ma) { const f = subjectOf(ma.subject); if (f) for (const t of ma.values) tagOf(f, ma.tag).add(t); }
     if (node.type === 'AssignmentExpression' && node.operator === '=') {
       const f = fieldOf(ctx, node.left);
       if (f && fields.has(f)) { const w = where(parents); get(f).writes.push({ node, value: unwrap(node.right), site: w.site, fn: w.fn, parents: [...parents] }); }
@@ -157,13 +209,18 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
       for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) {
         const f = fieldOf(ctx, a);
         const lit = unwrap(b);
-        if (f && fields.has(f) && isStringLiteral(lit)) get(f).compared.add(lit.value);
+        const said = stringsOf(lit);
+        if (f && fields.has(f) && said.length === 1) get(f).compared.add(said[0]);
+        const tg = tagRead(a);
+        if (tg && said.length === 1) tagOf(tg[0], tg[1]).add(said[0]);
         if (f && fields.has(f) && lit?.type === 'Literal' && typeof lit.value === 'number' && ['===', '!=='].includes(node.operator)) get(f).comparedNum.add(lit.value);
       }
     }
     if (node.type === 'SwitchStatement') {
       const f = fieldOf(ctx, node.discriminant);
-      if (f && fields.has(f)) for (const c of node.cases) { const t = c.test && unwrap(c.test); if (isStringLiteral(t)) get(f).compared.add(t.value); }
+      if (f && fields.has(f)) for (const c of node.cases) { const t = c.test && stringsOf(c.test); if (t?.length === 1) get(f).compared.add(t[0]); }
+      const tg = tagRead(node.discriminant);
+      if (tg) for (const c of node.cases) { const t = c.test && stringsOf(c.test); if (t?.length === 1) tagOf(tg[0], tg[1]).add(t[0]); }
     }
     // the fields one condition reads together (18.3: React booleans are one machine when read or written together)
     const parent = parents[parents.length - 1];
@@ -232,6 +289,31 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
       `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`);
     r._states = states;   // for \`sm draft\` (18.5): the values read here, setter functions included
     out.push(r);
+  }
+
+  // tagged: an object (or an Effect tagged enum) whose tag is written as two or more literals from two or more places
+  // and steered on by its tag: `setState({ status: 'loading' })` and `state.status === 'loading'`, `Ref.set(state,
+  // Loading())` and `$is('Loading')(state)`. A write that copies the value and keeps its tag (`{ ...s, data }`) moves
+  // nothing; any other write the code does not spell out leaves it out (the history test).
+  for (const f of candidates) {
+    for (const [k, compared] of [...f.tagged].sort(([a], [b]) => cmp(a, b))) {
+      const tags = (/** @type {Node | null | undefined} */ v) => taggedValues(v, S).filter(([t]) => t === k).map(([, x]) => x);
+      const written = new Set(f.writes.flatMap(w => tags(w.value)));
+      for (const x of tags(f.init)) written.add(x);
+      const tagWrites = f.writes.filter(w => tags(w.value).length).length;
+      if (written.size < 2 || tagWrites < 2 || ![...compared].some(v => written.has(v))) continue;
+      const states = [...new Set([...written, ...compared])].sort(cmp);
+      if (history && !history(f, states.length, w => tags(w.value).length > 0 || keepsTag(w.value, k))) continue;
+      // and a write that sets the tag is itself pinned (by a test of the value, or a wait): a value only ever set from a
+      // button and put back to nothing on close is a choice of which dialog is open, not a machine
+      const setsTag = { ...f, writes: f.writes.filter(w => tags(w.value).length > 0) };
+      if (history && !history(setsTag, states.length, () => true)) continue;
+      const r = report(at(f), `tagged:${f.name}:${k}`,
+        `\`${ref(f.name)}\` is a machine without a table${besideText}: its \`${k}\` holds ${listed(states)}, is written from ${tagWrites} places and steered on by ${compared.size} test${compared.size > 1 ? 's' : ''} of it.`);
+      r._states = states;
+      r._tag = k;
+      out.push(r);
+    }
   }
 
   // a numbered phase (a walkthrough's step 0..4): numbers written from two or more places, compared with the numbers it
@@ -416,7 +498,7 @@ function historyOf(ctx, owner) {
     walk(w0.fn, (n) => {
       if (waited) return false;
       if (n !== w0.fn && isFunction(n)) return false;
-      if (n.type === 'AwaitExpression' && n.start >= w0.node.end && n.end <= w.node.start) waited = true;
+      if (isWait(n) && n.start >= w0.node.end && n.end <= w.node.start) waited = true;
     });
     return waited;
   });
@@ -431,7 +513,7 @@ function historyOf(ctx, owner) {
     walk(/** @type {Node} */ (w.fn), (n) => {
       if (waited) return false;
       if (n !== w.fn && isFunction(n)) return false;
-      if (n.type === 'AwaitExpression' && n.end <= w.node.start) waited = true;
+      if (isWait(n) && n.end <= w.node.start) waited = true;
     });
     return waited;
   };
@@ -443,6 +525,12 @@ function historyOf(ctx, owner) {
   };
 }
 
+/** A wait: an await, or an Effect generator's `yield*` of anything but a ref's read or write. @param {Node} n */
+function isWait(n) {
+  return n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && n.delegate && !refCall(unwrap(n.argument) ?? n));
+}
+
+/** A write of nothing (`null`, `undefined`): a value cleared, one of a machine's resting states. @param {Node | null | undefined} v */
 /** A write of nothing (`null`, `undefined`): a value cleared, one of a machine's resting states. @param {Node | null | undefined} v */
 function isNothing(v) {
   const u = v && unwrap(v);

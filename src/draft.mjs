@@ -16,6 +16,7 @@ import { shadowedIdentifiers } from './scope.mjs';
 import { readSidecar } from './sidecar.mjs';
 import { graphFindings } from './graph.mjs';
 import { kebab, cmp } from './findings.mjs';
+import { indexSchemas, plainValues, taggedValues, refMade } from './schemas.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Owner} Owner */
@@ -24,6 +25,8 @@ import { kebab, cmp } from './findings.mjs';
 /** @typedef {{ id: string, file: string, sidecar: string, table: any, open: Open[], waits: Wait[] }} Draft */
 
 const NAME = /^[a-z][a-zA-Z0-9]*$/;
+/** A state name a sidecar takes as the code spells it (machine.mjs). */
+const STATE_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const LATER = { setTimeout: 'Timeout', setInterval: 'Interval', requestAnimationFrame: 'Frame', queueMicrotask: 'Microtask', requestIdleCallback: 'Idle', then: 'Then', catch: 'Catch', finally: 'Finally' };
 const MAX_STATES = 16;
 
@@ -74,6 +77,11 @@ function eventParts(parents, ownerNode) {
       const c = unwrap(parent.callee);
       const callee = c?.type === 'Identifier' ? c.name : keyName(c?.property);
       if (callee && /^use(Layout|Insertion)?Effect$/.test(callee)) name = 'effect';
+      // `const connect = Effect.gen(function* () { … })`, `Effect.fn('name')(function* () { … })`: the constant's name
+      else if (callee && /^(gen|fn|fnUntraced|suspend|sync|promise|tryPromise)$/.test(callee)) {
+        const d = parents.slice(0, i - 1).reverse().find(x => x.type === 'VariableDeclarator' || isFunction(x));
+        if (d?.type === 'VariableDeclarator' && d.id?.type === 'Identifier') name = d.id.name; else continue;
+      }
       else if (callee && /^use(Callback|Memo)$/.test(callee)) {
         // `const go = useCallback(() => …, [])` is `go`
         const d = parents[i - 2];
@@ -82,6 +90,13 @@ function eventParts(parents, ownerNode) {
     }
     const n = name && camel(name);
     if (n) return { name: n, suffix };
+  }
+  // no function around it: a module's constant made of an Effect (`const close = Ref.update(…)`) is named by it
+  for (let i = parents.length - 1; i >= 0 && parents[i] !== ownerNode; i--) {
+    if (isFunction(parents[i])) break;
+    const d = parents[i];
+    const c = d.type === 'VariableDeclarator' && d.id?.type === 'Identifier' ? camel(d.id.name) : null;
+    if (c) return { name: c, suffix };
   }
   return { name: 'render', suffix };
 }
@@ -167,11 +182,11 @@ function statesWith(edges, states) {
  * so each write it reads comes back with the states it can leave.
  * @param {string} file @param {any} parsed @param {Owner} owner @param {string} field @param {string[]} values @param {string} initial
  */
-function phaseTable(file, parsed, owner, field, values, initial) {
+function phaseTable(file, parsed, owner, field, values, initial, tag = null) {
   /** @type {any} */
   const states = {};
   for (const v of values) states[v] = { on: {}, ignores: [], flight: null, final: false, is: null };
-  const t = { id: 'draft', form: 'config', owner: owner.kind === 'class' ? owner.name : 'module', function: owner.kind === 'function' ? owner.name : null, field, flags: [], token: null, send: null, initial, cancel: [], states, flights: {}, domains: {}, queue: [], serialCalls: false, promises: [] };
+  const t = { id: 'draft', form: 'config', owner: owner.kind === 'class' ? owner.name : 'module', function: owner.kind === 'function' ? owner.name : null, field, flags: [], token: null, send: null, initial, cancel: [], states, flights: {}, domains: {}, queue: [], serialCalls: false, promises: [], ...(tag ? { tag } : {}) };
   const m = /** @type {any} */ ({ id: 'draft', file: 'draft', table: t, owner });
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const found = configFindings(file, parsed, m, shadowed);
@@ -394,16 +409,34 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
     let id;
     if (shape === 'phase') {
       const field = rest;
-      const init = initOf(owner, field);
-      const stateValues = /** @type {any} */ (f)._states && (!init || isStringLiteral(init))
-        ? { values: /** @type {string[]} */ (/** @type {any} */ (f)._states), initial: init ? init.value : /** @type {any} */ (f)._states[0] }
+      let init = initOf(owner, field);
+      const made = refMade(init);
+      if (made !== undefined) init = made;
+      // a string, or a Zod enum's member (`Stage.enum.draft`)
+      const start = init ? plainValues(init, indexSchemas(parsed.program)) : [];
+      const stateValues = /** @type {any} */ (f)._states && (!init || start.length === 1)
+        ? { values: /** @type {string[]} */ (/** @type {any} */ (f)._states), initial: init ? start[0] : /** @type {any} */ (f)._states[0] }
         : valuesOf(owner, field);
       if (!stateValues) { skipped.push({ file, machine: `${label}.${field}`, reason: 'Its values are numbers, not state names; write its table by hand.' }); continue; }
-      const bad = stateValues.values.filter(v => !NAME.test(v));
-      if (bad.length) { skipped.push({ file, machine: `${label}.${field}`, reason: `Its values ${bad.map(v => `\`${v}\``).join(', ')} are not state names (lower camel case); write its table by hand.` }); continue; }
+      const bad = stateValues.values.filter(v => !STATE_NAME.test(v));
+      if (bad.length) { skipped.push({ file, machine: `${label}.${field}`, reason: `Its values ${bad.map(v => `\`${v}\``).join(', ')} are not names a table can hold; write its table by hand.` }); continue; }
       const drafted = phaseTable(file, parsed, owner, field, stateValues.values, stateValues.initial);
       id = unique(`${base}-${kebab(field)}`, taken);
       table = { schema: 1, id, binding: { ...binding, field }, initial: stateValues.initial, states: drafted.states };
+      open = drafted.open; waits = drafted.waits;
+    } else if (shape === 'tagged') {
+      // an object (or an Effect tagged enum) whose tag is the state: `{ status: 'loading' }`, `State.Loading()`
+      const [field, tag] = rest.split(':');
+      const values = /** @type {string[]} */ (/** @type {any} */ (f)._states);
+      const init = initOf(owner, field);
+      const made = refMade(init);
+      const start = taggedValues(made !== undefined ? made : init, indexSchemas(parsed.program)).filter(([k]) => k === tag).map(([, x]) => x);
+      const initial = start.length === 1 ? start[0] : values[0];
+      const bad = values.filter(v => !STATE_NAME.test(v));
+      if (bad.length) { skipped.push({ file, machine: `${label}.${field}`, reason: `Its values ${bad.map(v => `\`${v}\``).join(', ')} are not names a table can hold; write its table by hand.` }); continue; }
+      const drafted = phaseTable(file, parsed, owner, field, values, initial, tag);
+      id = unique(`${base}-${kebab(field)}`, taken);
+      table = { schema: 1, id, binding: { ...binding, field, tag }, initial, states: drafted.states };
       open = drafted.open; waits = drafted.waits;
     } else if (shape === 'flags' || shape === 'latch') {
       const flags = rest.split(',').sort(cmp);

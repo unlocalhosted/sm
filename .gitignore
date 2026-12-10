@@ -3,3 +3,4 @@ node_modules/
 .state/cache/
 .state/log.1.jsonl
 .state/open.json
+.DS_Store

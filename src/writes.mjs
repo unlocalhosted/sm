@@ -7,6 +7,7 @@ import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
 import { deferred, handedOn, runsNow, nameOf, refsOf } from './pins.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm } from './schemas.mjs';
 
 export { deferred };
 
@@ -22,8 +23,11 @@ export { deferred };
  *   writers: Set<string>, scope: string, shadowed: Set<Node>, out: any[], seen: Set<Node>, stale: boolean,
  *   prev: { name: string, v: string } | null, kept: boolean,
  *   aliases: Map<string, Node>, aliasing: boolean, refs: Map<string, Node[][]> | null, madeWith: Map<Node, { k: K, stale: boolean }>,
- *   collect: Map<number, K> | null, fn: Node | null, scans: Map<Node, Scan>, closed: boolean | null
+ *   collect: Map<number, K> | null, fn: Node | null, scans: Map<Node, Scan>, closed: boolean | null,
+ *   tag: string | null, S: import('./schemas.mjs').Schemas, snaps: Map<string, string>
  * }} Ctx
+ * `tag`: the field holds an object and this property of it is the state (binding.tag); `S`: the file's Zod and Effect
+ * schemas, so `Status.enum.a`, `{ status: 'a' }` and `State.A()` read as the state they name.
  * @typedef {{ writes: { v: string, values: string[] | null, start: number, end: number, looped: boolean, top: Node | null }[], calls: { start: number, top: Node | null }[] }} Scan
  * `prev`: inside an updater (`setX(prev => …)`), its parameter reads the current value of `v` (18.1).
  * `stale`: in this function, a React state variable no longer reads the current value (after an await, or in a callback
@@ -53,9 +57,19 @@ export function configFindings(file, parsed, m, shadowed, options = {}) {
     file, lines: parsed.lines, m, t, owner, isClass: owner.kind === 'class', field: t.field, flags: t.flags, vars: new Set(t.field ? [t.field] : t.flags),
     writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(), stale: false, prev: null, kept: false,
     aliases: new Map(), aliasing: false, refs: null, madeWith: new Map(), collect: options.collect ?? null, fn: null, scans: new Map(), closed: null,
+    tag: t.field ? t.tag ?? null : null, S: indexSchemas(parsed.program), snaps: new Map(),
   };
   ctx.writers = writers(ctx);
   ctx.aliases = aliases(ctx);
+  // a ref's value read into a name (`const now = yield* Ref.get(state)`): a test of the name is a test of the ref
+  walk(owner.node, (n) => {
+    if (n.type !== 'VariableDeclarator' || n.id?.type !== 'Identifier' || !n.init) return;
+    let u = unwrap(n.init);
+    if (u?.type === 'YieldExpression') u = unwrap(u.argument);
+    const rc = u && refCall(u);
+    const v = rc?.op === 'get' ? varOf(ctx, rc.target) : null;
+    if (v) ctx.snaps.set(n.id.name, v);
+  });
   initializers(ctx);
   walk(owner.node, (node, parents) => {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
@@ -110,8 +124,11 @@ function closed(ctx) {
   const decl = v ? ctx.owner.fields.get(v) : null;
   if (!v || !decl) return false;
   const react = ctx.owner.react;
-  const init = react?.state.get(v)?.init ?? react?.refs.get(v)?.init ?? unwrap(ctx.isClass ? decl.value : decl.init);
-  if (!isStringLiteral(init) || !(init.value in ctx.t.states)) return false;
+  let init = react?.state.get(v)?.init ?? react?.refs.get(v)?.init ?? unwrap(ctx.isClass ? decl.value : decl.init);
+  const made = refMade(init);
+  if (made !== undefined) init = made;
+  const start = oneValue(ctx, init);
+  if (start === undefined || !(start in ctx.t.states)) return false;
   const all = scan(ctx, ctx.owner.node);
   ctx.closed = all.writes.every(w => w.v !== v || (!!w.values && w.values.every(x => x in ctx.t.states)));
   return ctx.closed;
@@ -124,6 +141,7 @@ function varOf(ctx, node) {
   if (ctx.isClass) { const f = thisMember(n); return f && ctx.vars.has(f) ? f : null; }
   if (n.type === 'Identifier') {
     if (ctx.prev && n.name === ctx.prev.name) return ctx.prev.v;
+    if (ctx.snaps?.has(n.name) && !ctx.shadowed.has(n)) return /** @type {string} */ (ctx.snaps.get(n.name));
     return ctx.vars.has(n.name) && !ctx.shadowed.has(n) && !ctx.owner.react?.refs.has(n.name) ? n.name : null;
   }
   const r = refOf(ctx, n);
@@ -134,6 +152,59 @@ function varOf(ctx, node) {
 function setterWrite(ctx, node) {
   const sc = ctx.owner.react ? setterCall(ctx, node) : null;
   return sc && ctx.vars.has(sc.field) ? sc : null;
+}
+
+/**
+ * An Effect ref written as a setter is (`Ref.set(state, Loading())`; `Ref.update(state, s => …)` decides on its
+ * parameter, as a React updater does), or null. @param {Ctx} ctx @param {Node} node
+ * @returns {{ field: string, value: Node | null, prev: string | null } | null}
+ */
+function refWrite(ctx, node) {
+  const rc = refCall(node);
+  const v = rc?.op === 'write' ? varOf(ctx, rc.target) : null;
+  if (!rc || !v) return null;
+  const f = rc.value;
+  if (f && (f.type === 'ArrowFunctionExpression' || f.type === 'FunctionExpression')) {
+    const p = f.params?.[0];
+    return { field: v, value: f.body?.type !== 'BlockStatement' ? unwrap(f.body) : null, prev: p?.type === 'Identifier' ? p.name : null };
+  }
+  return { field: v, value: f, prev: null };
+}
+
+/** A write the way a setter makes it: a React setter, or an Effect ref's. @param {Ctx} ctx @param {Node} node */
+const anyWrite = (ctx, node) => setterWrite(ctx, node) ?? refWrite(ctx, node);
+
+/** An Effect value: a call on `Effect`, a ref, `Layer` or `Stream` (`Ref.update(…)`, `Effect.gen(…)`), run later by whoever runs it. @param {Node} init */
+function isEffect(init) {
+  const u = unwrap(init);
+  const c = u?.type === 'CallExpression' ? unwrap(u.callee) : null;
+  const on = c?.type === 'MemberExpression' ? unwrap(c.object) : null;
+  const name = on?.type === 'Identifier' ? on.name : on?.type === 'MemberExpression' ? (on.property?.name ?? null) : null;
+  return !!name && /^(Effect|Ref|SubscriptionRef|SynchronizedRef|Layer|Stream|STM)$/.test(name);
+}
+
+/** A wait: an await, or an Effect generator's `yield*` of anything but a ref's own read or write. @param {Node} n */
+const isWait = (n) => n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await) || (n.type === 'YieldExpression' && !!n.delegate && !refCall(unwrap(n.argument) ?? n));
+
+/**
+ * The variable a test reads as the state: the field itself, or with a `tag`, the field's tag (`state.status`,
+ * `this.state._tag`, a ref's read `(yield* Ref.get(state))._tag`). @param {Ctx} ctx @param {Node} node
+ */
+function readOf(ctx, node) {
+  if (!ctx.tag) return varOf(ctx, node);
+  const n = unwrap(node);
+  if (n?.type !== 'MemberExpression' || n.computed || (n.property?.name ?? n.property?.value) !== ctx.tag) return null;
+  let o = unwrap(n.object);
+  if (o?.type === 'YieldExpression') o = unwrap(o.argument);
+  const rc = o && refCall(o);
+  return varOf(ctx, rc?.op === 'get' ? rc.target : o);
+}
+
+/** The one state a value names, or undefined: `'a'`, `Status.enum.a`; with a tag, `{ status: 'a' }` or `State.A()`. @param {Ctx} ctx @param {Node | null | undefined} v */
+function oneValue(ctx, v) {
+  const xs = ctx.tag ? taggedValues(v, ctx.S).filter(([k]) => k === ctx.tag).map(([, x]) => x) : plainValues(v, ctx.S);
+  const u = v && unwrap(v);
+  return xs.length === 1 && u?.type !== 'ConditionalExpression' ? xs[0] : undefined;
 }
 
 /** True when a variable is React state, whose reads in a stale function say nothing (18.2). @param {Ctx} ctx @param {string} v */
@@ -156,7 +227,7 @@ function writers(ctx) {
     let writes = false;
     walk(fn, node => {
       if (node !== fn && isFunction(node)) return false;
-      if ((node.type === 'AssignmentExpression' && varOf(ctx, node.left)) || (node.type === 'UpdateExpression' && varOf(ctx, node.argument)) || setterWrite(ctx, node)) writes = true;
+      if ((node.type === 'AssignmentExpression' && varOf(ctx, node.left)) || (node.type === 'UpdateExpression' && varOf(ctx, node.argument)) || anyWrite(ctx, node)) writes = true;
     });
     if (writes) out.add(name);
   }
@@ -180,7 +251,7 @@ function flagValue(rhs) {
 /** @param {Node} node */
 function containsAwait(node) {
   let found = false;
-  walk(node, n => { if (found || (isFunction(n) && n !== node)) return false; if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await)) found = true; });
+  walk(node, n => { if (found || (isFunction(n) && n !== node)) return false; if (isWait(n)) found = true; });
   return found;
 }
 
@@ -189,10 +260,10 @@ function effects(ctx, node) {
   let found = false;
   walk(node, n => {
     if (found || (isFunction(n) && n !== node)) return false;
-    if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await)) found = true;
+    if (isWait(n)) found = true;
     else if (n.type === 'AssignmentExpression' && varOf(ctx, n.left)) found = true;
     else if (n.type === 'UpdateExpression' && varOf(ctx, n.argument)) found = true;
-    else if (setterWrite(ctx, n)) found = true;
+    else if (anyWrite(ctx, n)) found = true;
     else if (calledMethod(ctx, n) && ctx.writers.has(/** @type {string} */ (calledMethod(ctx, n)))) found = true;
   });
   return found;
@@ -214,6 +285,20 @@ function truth(ctx, test, want) {
     return k;
   }
   if (t.type === 'UnaryExpression' && t.operator === '!') return truth(ctx, t.argument, !want);
+  // an Effect tagged enum's own test: `$is('Loading')(state)`, `State.$is('Loading')(state)`
+  const tt = ctx.tag === '_tag' ? tagTest(t, ctx.S) : null;
+  if (tt && tt.tags.length === 1 && t.type === 'CallExpression' && unwrap(t.callee)?.type === 'CallExpression') {
+    let o = tt.subject;
+    if (o?.type === 'YieldExpression') o = unwrap(o.argument);
+    const rc = o && refCall(o);
+    const v = varOf(ctx, rc?.op === 'get' ? rc.target : o);
+    if (v) {
+      const x = tt.tags[0];
+      if (want) return new Map([[v, new Set([x])]]);
+      const others = x in ctx.t.states && closed(ctx) ? Object.keys(ctx.t.states).filter(y => y !== x) : [];
+      return others.length ? new Map([[v, new Set(others)]]) : new Map();
+    }
+  }
   if (t.type === 'LogicalExpression' && (t.operator === '&&' || t.operator === '||')) {
     const l = truth(ctx, t.left, want), r = truth(ctx, t.right, want);
     return (t.operator === '&&') === want ? meet(l, r) : join(l, r);
@@ -222,15 +307,17 @@ function truth(ctx, test, want) {
     const eq = t.operator === '===' || t.operator === '==';
     const strict = t.operator === '===' || t.operator === '!==';
     const [l, r] = [unwrap(t.left), unwrap(t.right)];
-    const v = varOf(ctx, l) ?? varOf(ctx, r);
-    const lit = varOf(ctx, l) ? r : l;
+    const read = (/** @type {Node} */ x) => ctx.field ? readOf(ctx, x) : varOf(ctx, x);
+    const v = read(l) ?? read(r);
+    const lit = read(l) ? r : l;
     if (!v || !lit) return new Map();
     if (ctx.stale && isState(ctx, v)) return new Map();
     if (ctx.field) {
-      if (!strict || !isStringLiteral(lit)) return new Map();
-      if (want === eq) return new Map([[v, new Set([lit.value])]]);
+      const said = plainValues(lit, ctx.S);
+      if (!strict || said.length !== 1 || unwrap(lit)?.type === 'ConditionalExpression') return new Map();
+      if (want === eq) return new Map([[v, new Set([said[0]])]]);
       // not this state: every other state of the table, when the field holds nothing but the table's states
-      const others = lit.value in ctx.t.states && closed(ctx) ? Object.keys(ctx.t.states).filter(x => x !== lit.value) : [];
+      const others = said[0] in ctx.t.states && closed(ctx) ? Object.keys(ctx.t.states).filter(x => x !== said[0]) : [];
       return others.length ? new Map([[v, new Set(others)]]) : new Map();
     }
     const domain = ctx.t.domains[v];
@@ -291,8 +378,10 @@ function literals(ctx, rhs, prev = null) {
   const r = rhs && unwrap(rhs);
   if (!r) return null;
   if (!ctx.field) { const value = flagValue(r); return value === undefined ? null : [value]; }
-  if (isStringLiteral(r)) return [r.value];
+  const one = oneValue(ctx, r);
+  if (one !== undefined) return [one];
   if (prev && r.type === 'Identifier' && r.name === prev) return [];
+  if (ctx.tag && keepsTag(r, ctx.tag)) return [];
   if (r.type === 'ConditionalExpression') { const a = literals(ctx, r.consequent, prev), b = literals(ctx, r.alternate, prev); return a && b ? [...a, ...b] : null; }
   return null;
 }
@@ -311,7 +400,7 @@ function scan(ctx, fn) {
     if (n === fn) return;
     const top = parents.slice(1).find(isFunction) ?? null;
     const looped = parents.some(p => ['WhileStatement', 'ForStatement', 'DoWhileStatement', 'ForOfStatement', 'ForInStatement'].includes(p.type));
-    const sw = setterWrite(ctx, n);
+    const sw = anyWrite(ctx, n);
     if (sw) out.writes.push({ v: sw.field, values: literals(ctx, sw.value, sw.prev), start: n.start, end: n.end, looped, top });
     else if (n.type === 'AssignmentExpression' && varOf(ctx, n.left)) out.writes.push({ v: /** @type {string} */ (varOf(ctx, n.left)), values: n.operator === '=' ? literals(ctx, n.right) : null, start: n.start, end: n.end, looped, top });
     else if (n.type === 'UpdateExpression' && varOf(ctx, n.argument)) out.writes.push({ v: /** @type {string} */ (varOf(ctx, n.argument)), values: null, start: n.start, end: n.end, looped, top });
@@ -381,7 +470,10 @@ function entryKnowledge(ctx, fn, parents) {
   if (made) {
     if (runsNow(fn, parents)) return new Map(made.k);
     // a callback that runs later starts from where the function around it was, or went on to after setting it up
-    return handedOn(fn, parents) ? homeAfter(ctx, made.k, parents.findLast(isFunction) ?? null, fn, fn.end) : new Map();
+    if (handedOn(fn, parents)) return homeAfter(ctx, made.k, parents.findLast(isFunction) ?? null, fn, fn.end);
+    // a component's handler drawn inside a ts-pattern arm is read as a handler, from the render that drew it (below)
+    const arm = ctx.tag && ctx.owner.react ? parents.some((p, i) => isFunction(p) && matchArm(p, parents[i - 1])) : false;
+    if (!arm) return new Map();
   }
   const owner = ctx.owner;
   if (!owner.react || owner.kind !== 'function') return new Map();
@@ -414,7 +506,8 @@ function entryKnowledge(ctx, fn, parents) {
 
 /** True when every function between the owner and the end of the chain runs during the render (`items.map(…)`). @param {Node[]} chain @param {number} at */
 function inRender(chain, at) {
-  for (let i = at + 1; i < chain.length; i++) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i))) return false;
+  // a ts-pattern arm runs during the render, as a `.map` callback does
+  for (let i = at + 1; i < chain.length; i++) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i)) && !matchArm(chain[i], chain[i - 1])) return false;
   return true;
 }
 
@@ -439,6 +532,12 @@ function guardsOn(ctx, chain, at) {
     if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && c !== p.test) k = meet(k, truth(ctx, p.test, c === p.consequent));
     else if (p.type === 'LogicalExpression' && c === p.right && (p.operator === '&&' || p.operator === '||')) k = meet(k, truth(ctx, p.left, p.operator === '&&'));
     else if (p.type === 'SwitchStatement' && c !== p.discriminant) k = meet(k, caseKnowledge(ctx, p, c));
+    else if (ctx.tag && isFunction(c)) {
+      // drawn inside a ts-pattern arm: `match(state).with({ status: 'ready' }, () => <Button onClick={…} />)`
+      const arm = matchArm(c, p);
+      const v = arm && arm.tag === ctx.tag ? varOf(ctx, arm.subject) : null;
+      if (v && arm) k = meet(k, new Map([[v, new Set(arm.values)]]));
+    }
     const list = p.type === 'BlockStatement' ? p.body : p.type === 'SwitchCase' && c !== p.test ? p.consequent : null;
     if (!list) continue;
     for (const s of list.slice(0, Math.max(0, list.indexOf(c)))) {
@@ -453,14 +552,14 @@ function guardsOn(ctx, chain, at) {
 
 /** What a `case` clause of `switch (field)` knows: its labels and those of the empty clauses just before it (13.4). @param {Ctx} ctx @param {Node} sw @param {Node} clause @returns {K} */
 function caseKnowledge(ctx, sw, clause) {
-  const v = ctx.field ? varOf(ctx, sw.discriminant) : null;
+  const v = ctx.field ? readOf(ctx, sw.discriminant) : null;
   if (!v) return new Map();
   /** @type {string[]} */
   let labels = [];
   let known = true, fell = false;
   for (const c of sw.cases) {
     if (!c.test) known = false;
-    else { const t = unwrap(c.test); if (isStringLiteral(t)) labels.push(t.value); else known = false; }
+    else { const t = plainValues(c.test, ctx.S); if (t.length === 1) labels.push(t[0]); else known = false; }
     if (c === clause) return known && !fell && labels.length ? new Map([[v, new Set(labels)]]) : new Map();
     if (!c.consequent.length) continue;
     fell = !leaves(c.consequent[c.consequent.length - 1]);
@@ -537,8 +636,11 @@ function statement(ctx, s, k) {
   switch (s.type) {
     case 'BlockStatement': return block(ctx, s.body, k);
     case 'ExpressionStatement': return { k: expression(ctx, s.expression, k), stop: false };
+    case 'ExportNamedDeclaration': return s.declaration ? statement(ctx, s.declaration, k) : { k, stop: false };
     case 'VariableDeclaration':
-      for (const d of s.declarations) if (d.init) k = expression(ctx, d.init, k);
+      // an Effect made here runs when it is run, not here: `const close = Ref.update(state, …)` is read with nothing
+      // known, and leaves what is known as it was
+      for (const d of s.declarations) if (d.init) { if (isEffect(d.init)) expression(ctx, d.init, new Map()); else k = expression(ctx, d.init, k); }
       return { k, stop: false };
     case 'ReturnStatement': case 'ThrowStatement':
       if (s.argument) k = expression(ctx, s.argument, k);
@@ -614,7 +716,13 @@ function expression(ctx, e, k) {
   let kk = k;
   walk(e, (node, parents) => {
     // a function is its own walk, also when it is the whole expression (`const go = () => { … }`, `return () => { … }`)
-    if (isFunction(node)) { ctx.madeWith.set(node, { k: kk, stale: ctx.stale }); return false; }
+    if (isFunction(node)) {
+      // a ts-pattern arm runs only in the states its pattern names: `match(state).with({ status: 'ready' }, () => …)`
+      const arm = ctx.tag ? matchArm(node, parents[parents.length - 1]) : null;
+      const v = arm && arm.tag === ctx.tag ? varOf(ctx, arm.subject) : null;
+      ctx.madeWith.set(node, { k: v ? meet(kk, new Map([[v, new Set(/** @type {any} */ (arm).values)]])) : kk, stale: ctx.stale });
+      return false;
+    }
     // an arm runs only when its test went its way: `enabled ? setOff(true) : setOn(true)`, `open && close()`. After
     // it, either arm may have run. With nothing in it that changes what is known, it is read straight through.
     if ((node.type === 'ConditionalExpression' || node.type === 'LogicalExpression') && effects(ctx, node)) {
@@ -637,8 +745,8 @@ function expression(ctx, e, k) {
       }
       return false;
     }
-    if (node.type === 'AwaitExpression') { kk = homeAfter(ctx, kk, ctx.fn, null); ctx.stale = true; return; }
-    const sw = setterWrite(ctx, node);
+    if (isWait(node)) { kk = homeAfter(ctx, kk, ctx.fn, null); ctx.stale = true; return; }
+    const sw = anyWrite(ctx, node);
     if (sw) {
       if (ctx.seen.has(node)) return;
       ctx.seen.add(node);
@@ -703,7 +811,11 @@ function write(ctx, a, v, rhs, op, k, updater = false) {
     forget(next, v);
     return next;
   }
+  const was = ctx.kept;
+  ctx.kept = false;
   const arms = targets(ctx, rhs, k, updater);
+  if (!updater && arms && !arms.length && ctx.kept) { ctx.kept = was; return next; }
+  if (!updater) ctx.kept = was;
   if (!arms) {
     report(ctx, a, 'sm/target-unknown', '', `\`${v}\` is set to something that is not a state name the oracle can read.`,
       'Assign a string literal state name, one per branch, so the write can be checked.', 'advice');
@@ -754,8 +866,11 @@ function write(ctx, a, v, rhs, op, k, updater = false) {
 function targets(ctx, rhs, k, updater = false) {
   const r = unwrap(rhs);
   if (!r) return null;
-  if (isStringLiteral(r)) return [{ to: r.value, k }];
+  const one = oneValue(ctx, r);
+  if (one !== undefined) return [{ to: one, k }];
   if (updater && r.type === 'Identifier' && ctx.prev && r.name === ctx.prev.name) { ctx.kept = true; return []; }
+  // a copy that keeps the tag (`{ ...s, data }`) changes the data, not the state
+  if (ctx.tag && keepsTag(r, ctx.tag)) { ctx.kept = true; return []; }
   if (r.type === 'ConditionalExpression') {
     const a = targets(ctx, r.consequent, meet(k, truth(ctx, r.test, true)), updater);
     const b = targets(ctx, r.alternate, meet(k, truth(ctx, r.test, false)), updater);
@@ -781,7 +896,7 @@ function thrownFrom(ctx, block, k) {
   const points = [];
   walk(block, (n) => {
     if (n !== block && isFunction(n)) return false;
-    if ((n.type === 'CallExpression' && !setterWrite(ctx, n)) || n.type === 'NewExpression' || n.type === 'AwaitExpression' || n.type === 'ThrowStatement') points.push(n.start);
+    if ((n.type === 'CallExpression' && !anyWrite(ctx, n)) || n.type === 'NewExpression' || isWait(n) || n.type === 'ThrowStatement') points.push(n.start);
   });
   const waited = homeAfter(ctx, k, ctx.fn, null);
   for (const v of ctx.vars) {
@@ -828,14 +943,17 @@ function initializers(ctx) {
     const decl = ctx.owner.fields.get(ctx.field);
     if (!decl) return;
     ctx.scope = `${ctx.owner.name}.${ctx.field}`;
-    const v = init(decl);
+    let v = init(decl);
+    const made = refMade(v);
+    if (made !== undefined) v = made;
     if (!v) return;
-    if (!isStringLiteral(v)) {
+    const start = oneValue(ctx, v);
+    if (start === undefined) {
       report(ctx, v, 'sm/target-unknown', '', `\`${ctx.field}\` starts as something that is not a state name the oracle can read.`,
         `Initialize it with \`'${ctx.t.initial}'\` so the start can be checked.`, 'advice');
-    } else if (v.value !== ctx.t.initial) {
-      report(ctx, v, 'sm/write-initial', v.value, `\`${ctx.field}\` starts as \`'${v.value}'\`, but \`${ctx.m.id}\` starts in \`${ctx.t.initial}\`.`,
-        `Set \`initial\` to \`${v.value}\` in ${ctx.m.file}, or initialize the field with \`'${ctx.t.initial}'\`.`);
+    } else if (start !== ctx.t.initial) {
+      report(ctx, v, 'sm/write-initial', start, `\`${ctx.field}\` starts as \`'${start}'\`, but \`${ctx.m.id}\` starts in \`${ctx.t.initial}\`.`,
+        `Set \`initial\` to \`${start}\` in ${ctx.m.file}, or initialize the field with \`'${ctx.t.initial}'\`.`);
     }
     return;
   }

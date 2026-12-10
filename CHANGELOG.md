@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **`sm prove` can run tla-ts or Spock.** `--prover tla-ts` or `--prover spock` (or `"prover"` in
+  `.state/config.json`) checks the tables with that checker instead of everystate. Each is an optional peer
+  dependency: install it to use it. If the one you name is missing, sm says so and stops; it never falls back to
+  another. On React Plumber's 61 checks all three give the same verdicts, steps and state counts. A raw `tla`
+  promise works only under everystate and tla-ts.
+- **Machines written with Zod or Effect.** sm now finds state kept as a tagged union (`{ status: 'uploading' }`,
+  `{ _tag: 'Open' }`, `State.Open()`), as a `z.enum` value (`Stage.enum.review`), or in an Effect `Ref`. It reads
+  tag tests in `if`, `switch`, `$is`, `$match`, Effect's `Match.tag` and ts-pattern's `match(…).with(…)`, and treats
+  `yield*` inside `Effect.gen` as a wait. A generated table for such a value records the tag in `binding.tag`.
+- **State names in sidecars can be spelled as the code spells them** (`Opening`, `unverified-email`).
+
 ## 0.14.1 (2026-12-07)
 
 - **Three entry points for code that uses sm.** `@unlocalhosted/sm/states` reads a file's machines (`draftFile`,

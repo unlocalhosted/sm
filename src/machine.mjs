@@ -6,6 +6,7 @@ import { finding, camel, kebab, listed, cmp } from './findings.mjs';
 import { unwrap, keyName, topLevelClass, walk, isFunction, isStringLiteral } from './parse.mjs';
 // promises.mjs reads promises with this file's helpers; the two import each other, used only at call time
 import { readPromises, canonicalPromises } from './promises.mjs';
+import { refMade } from './schemas.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 
@@ -13,7 +14,10 @@ const NAME_RE = /^[a-z][a-zA-Z0-9]*$/;
 const ID_RE = /^[a-z][a-z0-9-]*$/;
 const FILE_KEYS = ['cancel', 'field', 'flights', 'function', 'id', 'initial', 'owner', 'promises', 'send', 'states', 'token'];
 const CONFIG_KEYS = ['binding', 'cancel', 'flights', 'id', 'initial', 'promises', 'schema', 'states'];
-const BINDING_KEYS = ['field', 'file', 'flags', 'function', 'owner', 'queue', 'serialCalls', 'token'];
+const BINDING_KEYS = ['field', 'file', 'flags', 'function', 'owner', 'queue', 'serialCalls', 'tag', 'token'];
+// a sidecar names states as the code spells them (Effect's `Loading`, a Zod enum's `in_progress`): sm never asks for the
+// code to change, so only in-file tables keep to lower camel case
+const CONFIG_STATE_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const STATE_KEYS = ['final', 'flight', 'ignores', 'on'];
 const STATE_KEYS_CONFIG = ['final', 'flight', 'ignores', 'is', 'on'];
 const FLIGHT_KEYS = ['checksPhase', 'ifLeft', 'timeout'];
@@ -47,8 +51,9 @@ const MEANING = {
  *   initial: string, cancel: string[],
  *   states: Record<string, { on: Record<string, string>, ignores: string[], flight: string | null, final: boolean, is: Record<string, boolean | null | 'set'> | null }>,
  *   flights: Record<string, { ifLeft: string, timeout: string | null, checksPhase: boolean }>, domains: Record<string, 'boolean' | 'nullable'>,
- *   queue: string[], serialCalls: boolean, promises: import('./promises.mjs').Promise_[] }} Table
- * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, flags: string[], token: string | null, send: string | null, initial: string, cancel: string[],
+ *   queue: string[], serialCalls: boolean, promises: import('./promises.mjs').Promise_[], tag?: string }} Table
+ * `tag`: the field holds an object and this property of it is the state (`state.status`, an Effect enum's `_tag`).
+ * @typedef {{ id: string, form: 'file' | 'config', owner: string, function: string | null, field: string | null, tag?: string, flags: string[], token: string | null, send: string | null, initial: string, cancel: string[],
  *   states: { name: string, final: boolean, flight: string | null, ignores: string[], is: Record<string, boolean | null | 'set'> | null, on: { event: string, to: string }[] }[],
  *   flights: { name: string, ifLeft: string, timeout: string | null, checksPhase: boolean }[], promises: { name: string, kind: string, refs: string[], expr: string | null, why: string | null }[] }} Canonical
  * @typedef {{ kind: 'class' | 'module' | 'function', name: string, label: string, node: Node, fields: Map<string, Node>, methods: Map<string, Node>, lets: Set<string>, hasAsync: boolean, react?: React | null }} Owner
@@ -264,6 +269,7 @@ export function literal(m, key, value, want) {
 /** @param {Machine} m @param {string} name @param {Node} node @param {string} what */
 function checkName(m, name, node, what) {
   if (NAME_RE.test(name)) return true;
+  if (what === 'state' && m.form === 'config' && CONFIG_STATE_RE.test(name)) return true;
   m.findings.push(fmt(m, node, 'sm/machine-name-shape', name,
     `\`${name}\` is not a lower-camel domain name. Key names (\`Escape\`) are mapped in code: \`if (k === 'Escape') this.#send('escape')\`.`,
     `Rename \`${name}\` to \`${camel(name)}\`.`));
@@ -301,7 +307,7 @@ export function readTable(m) {
     if (!(v?.type === 'Literal' && v.value === 1)) shape(m, v ?? top.get('schema').key, 'schema', `\`schema\` is ${v?.type === 'Literal' ? JSON.stringify(v.value) : kindOf(v)}; this sidecar format is schema 1.`, 'Set `schema` to 1.');
   }
   /** @type {Node | null} */
-  let ownerNode = null, fieldNode = null, tokenNode = null, sendNode = null, fileNode = null, fnNode = null;
+  let ownerNode = null, fieldNode = null, tokenNode = null, sendNode = null, fileNode = null, fnNode = null, tagNode = null;
   /** @type {string[] | null} */
   let flags = null;
   /** @type {string[]} spec 15.4: the owner's methods whose callbacks run one at a time */
@@ -317,7 +323,10 @@ export function readTable(m) {
       if (be.has('file')) m.spans.file = be.get('file').key;
       if (be.has('flags')) m.spans.flags = be.get('flags').key;
       const bstr = (/** @type {string} */ k) => (be.has(k) ? literal(m, k, be.get(k).value, 'string') : null);
-      fileNode = bstr('file'); ownerNode = bstr('owner'); fieldNode = bstr('field'); tokenNode = bstr('token'); fnNode = bstr('function');
+      fileNode = bstr('file'); ownerNode = bstr('owner'); fieldNode = bstr('field'); tokenNode = bstr('token'); fnNode = bstr('function'); tagNode = bstr('tag');
+      // `tag`: the field holds an object (or an Effect tagged enum) and this property of it is the state
+      if (tagNode && !be.has('field')) shape(m, be.get('tag').key, 'binding.tag', '`binding.tag` names the property of `binding.field` that holds the state; it needs `binding.field`.', 'Bind `field` to the variable that holds the object, or remove `tag`.');
+      else if (tagNode && !/^[A-Za-z_$][\w$]*$/.test(tagNode.value)) shape(m, be.get('tag').value, 'binding.tag', `\`binding.tag\` is \`${tagNode.value}\`, which is not a property name.`, 'Name the property that tells the states apart, such as `_tag` or `status`.');
       if (!be.has('file')) missing('binding.file', bobj);
       if (!be.has('owner')) missing('binding.owner', bobj);
       if (be.has('flags')) {
@@ -541,6 +550,7 @@ export function readTable(m) {
     token: config ? (tokenNode ? tokenNode.value : null) : tokenNode ? tokenNode.value : isModule || !privateField ? 'flight' : '#flight',
     send: config ? null : sendNode ? sendNode.value : isModule || !privateField ? 'send' : '#send',
     initial: initialNode.value, cancel: [...cancel].sort(cmp), states, flights, domains, queue, serialCalls, promises,
+    ...(tagNode && fieldNode ? { tag: tagNode.value } : {}),
   };
   if (config && fileNode) m.code = fileNode.value;
   if (config && idNode) m.line = position(m.lines, idNode.start);
@@ -551,7 +561,7 @@ export function readTable(m) {
 /** @param {Table} t @returns {Canonical} */
 export function canonical(t) {
   return {
-    id: t.id, form: t.form, owner: t.owner, function: t.function, field: t.field, flags: [...t.flags].sort(cmp), token: t.token, send: t.send, initial: t.initial, cancel: [...t.cancel].sort(cmp),
+    id: t.id, form: t.form, owner: t.owner, function: t.function, field: t.field, ...(t.tag ? { tag: t.tag } : {}), flags: [...t.flags].sort(cmp), token: t.token, send: t.send, initial: t.initial, cancel: [...t.cancel].sort(cmp),
     states: Object.keys(t.states).sort(cmp).map(name => {
       const s = t.states[name];
       return {
@@ -695,12 +705,31 @@ function functionName(node, parent) {
   return null;
 }
 
+/** A call that makes an Effect value: on `Effect`, a ref, `Layer`, `Stream` or `STM` (`Effect.gen(…)`, `Ref.update(…)`). @param {Node | null | undefined} init */
+export function effectCall(init) {
+  const u = unwrap(init);
+  const c = u?.type === 'CallExpression' ? unwrap(u.callee) : null;
+  // `Effect.fn('name')(function* () { … })`: the call made by a call
+  const cc = c?.type === 'CallExpression' ? unwrap(c.callee) : c;
+  const on = cc?.type === 'MemberExpression' ? unwrap(cc.object) : null;
+  const name = on?.type === 'Identifier' ? on.name : on?.type === 'MemberExpression' && !on.computed ? keyName(on.property) : null;
+  return !!name && /^(Effect|Ref|SubscriptionRef|SynchronizedRef|Layer|Stream|STM)$/.test(name);
+}
+
 /** Every named function under `root` (first of a name wins), outside the given nodes. @param {Node} root @param {Node[]} skip */
 function namedFunctions(root, skip) {
   /** @type {Map<string, Node>} */
   const methods = new Map();
   walk(root, (node, parents) => {
     if (node !== root && skip.includes(node)) return false;
+    // an Effect made once and run later is the owner's method by its constant's name: `const close = Ref.update(…)`,
+    // `const connect = Effect.gen(function* () { … })` (the generator is the code that runs)
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && effectCall(node.init) && !methods.has(node.id.name)) {
+      const init = unwrap(node.init);
+      const body = init.arguments.map((/** @type {Node} */ a) => unwrap(a)).find((/** @type {Node} */ a) => isFunction(a) && a.generator);
+      methods.set(node.id.name, body ?? init);
+      return;
+    }
     if (!isFunction(node)) return;
     const name = functionName(node, parents[parents.length - 1]);
     if (name && !methods.has(name)) methods.set(name, node);
@@ -889,6 +918,8 @@ export function findOwner(program, name, fn = null) {
       if (s.type === 'VariableDeclaration' && (s.kind === 'let' || s.kind === 'var')) {
         for (const d of s.declarations) if (d.id?.type === 'Identifier') fields.set(d.id.name, d);
       }
+      // an Effect ref is a `const` that holds state all the same: `const state = Ref.unsafeMake(Idle())`
+      if (s.type === 'VariableDeclaration' && s.kind === 'const') for (const d of s.declarations) if (d.id?.type === 'Identifier' && refMade(d.init) !== undefined) fields.set(d.id.name, d);
     }
     if (!fields.size) return null;
     return { kind: 'module', name, label: 'module', node: program, fields, methods: namedFunctions(program, []), lets: new Set(fields.keys()), hasAsync: hasAsync(program) };
@@ -918,7 +949,7 @@ function hasAsync(node) {
   let found = false;
   walk(node, n => {
     if (found) return false;
-    if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await)) found = true;
+    if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await) || (n.type === 'YieldExpression' && n.delegate)) found = true;
     else if (n.type === 'CallExpression') {
       const callee = unwrap(n.callee);
       if (callee?.type === 'MemberExpression' && !callee.computed && callee.property?.name === 'then') found = true;
