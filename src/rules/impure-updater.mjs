@@ -7,7 +7,7 @@
 // updater only computes. Built from a run on a private learning app, where a tap in a dependency-graph step appended a
 // wrong edge twice and started two timers to remove it.
 import { finding } from '../findings.mjs';
-import { walk, unwrap, isFunction, keyName } from '../parse.mjs';
+import { walk, unwrap, isFunction, keyName, position } from '../parse.mjs';
 import { topLevelFunctions } from '../machine.mjs';
 
 /** @typedef {import('../parse.mjs').Node} Node */
@@ -16,7 +16,8 @@ const RULE = 'sm/impure-updater';
 const TIMERS = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'queueMicrotask']);
 
 // A call that does something outside the state, by its name: a sound, a report, a callback, a navigation, a timer helper.
-const ACTS = /^(on[A-Z]|report|track|log[A-Z]|play|emit|notify|announce|after|schedule|toast|alert|navigate|vibrate|speak|send)/;
+// (A sound played twice while developing is left alone: it is heard once in production, and apps play many.)
+const ACTS = /^(on[A-Z]|report|track|log[A-Z]|emit|notify|toast|alert|navigate|send)/;
 
 /**
  * True when an updater gives the same state run twice as once: it returns its argument, a value that does not read it,
@@ -87,6 +88,8 @@ export function impureUpdater(file, parsed, machines, facts) {
       if (s?.type === 'Identifier') { setters.add(s.name); if (calleeName(init) === 'useReducer') dispatchers.add(s.name); }
     });
     if (!setters.size) continue;
+    /** updaters whose only extra is a call outside the state @type {{ node: Node, setter: string, calls: string[] }[]} */
+    const quiet = [];
     walk(fn, (n) => {
       if (n.type !== 'CallExpression') return;
       const setter = calleeName(n);
@@ -112,6 +115,8 @@ export function impureUpdater(file, parsed, machines, facts) {
         else if (!setters.has(c) && ACTS.test(c)) effects.push({ node: m, what: `\`${c}\``, state: false });
       });
       if (!effects.length) return;
+      // only a sound, a report or a callback: told once for the component, below
+      if (!effects.some(e => e.state)) { quiet.push({ node: n, setter, calls: [...new Set(effects.map(e => e.what))] }); return; }
       const names = [...new Set(effects.map(e => e.what))];
       const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
       out.push(finding({
@@ -120,6 +125,17 @@ export function impureUpdater(file, parsed, machines, facts) {
         fix: `Keep the updater to working out the next value of \`${setter.replace(/^set/, '').replace(/^./, c => c.toLowerCase())}\`. Decide the rest in the handler, from the state this render read (or a ref), and call ${listed} there.`,
       }));
     });
+    if (quiet.length) {
+      // a sound or a report that happens twice only while developing: one note for the component, not one per updater
+      const calls = [...new Set(quiet.flatMap(q => q.calls))];
+      const listed = calls.length > 1 ? `${calls.slice(0, -1).join(', ')} and ${calls[calls.length - 1]}` : calls[0];
+      const lines = quiet.map(q => position(parsed.lines, q.node.start).line);
+      out.push(finding({
+        rule: RULE, level: 'advice', file, lines: parsed.lines, node: quiet[0].node, machine: null, scope: name, detail: 'outside',
+        message: `${quiet.length === 1 ? 'An updater' : `${quiet.length} updaters`} in \`${name}\` ${quiet.length === 1 ? 'calls' : 'call'} ${listed} (line${lines.length > 1 ? 's' : ''} ${lines.join(', ')}). React runs an updater twice in StrictMode during development, so ${calls.length > 1 ? 'these happen' : 'this happens'} twice there; a production build runs it once.`,
+        fix: `Call ${listed} from the handler, after the setter, instead of inside the updater.`,
+      }));
+    }
   }
   return out;
 }

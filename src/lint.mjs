@@ -53,13 +53,34 @@ export async function lintFindings(file, parsed, group) {
     const mctx = forMachine(ctx, m);
     if (m.form === 'config') {
       const { configFindings } = await import('./writes.mjs');
-      out.push(...configFindings(file, parsed, m, shadowed));
+      out.push(...laterTogether(configFindings(file, parsed, m, shadowed)));
     } else out.push(...singleWriter(mctx), ...sendRules(mctx), ...sendCalls(mctx));
   }
   if (group.some(m => m.form === 'file') || ctx.tokenOk) out.push(...flightCheck(ctx));
   out.push(...phaseClaims(ctx));
   out.push(...timerHandle(ctx));
   return out;
+}
+
+/**
+ * A machine's writes with no guard that run later (in a timer's callback, an answer's, `after(300, () => …)`) are one
+ * finding, at the first of them: the person can move the state while each waits, so each is true, and one note per
+ * timer buries the rest. Two or more only; draft and prove read the writes one by one (configFindings), not this.
+ * @param {any[]} list
+ */
+function laterTogether(list) {
+  const later = list.filter(f => f.rule === 'sm/source-unknown' && f._later);
+  if (later.length < 2) return list;
+  const first = later[0];
+  const field = /`([^`]+)` is set to/.exec(first.message)?.[1] ?? 'the state';
+  const each = later.map(f => `line ${f.line} (\`'${f.key.split('|')[3]}'\`)`);
+  const grouped = {
+    ...first,
+    key: first.key.split('|').slice(0, 3).concat('later', '').join('|'),
+    message: `\`${field}\` is set from ${later.length} callbacks that run later, and none says which state it leaves: ${each.join(', ')}. While each waits, the person can move \`${field}\` on, and the callback then moves it again.`,
+    fix: `Where a callback should only finish its own step, check the state when it runs (an updater, \`prev => prev === '<from>' ? '<to>' : prev\`, or an early return), or clear its timer when the state is left. Where any state may take it, nothing needs to change.`,
+  };
+  return [...list.filter(f => !later.includes(f)), grouped];
 }
 
 /** The context of one machine's own rules: its field, send, events. @param {Ctx} ctx @param {Machine} m */

@@ -389,6 +389,8 @@ function analyseFunction(ctx, fn, parents) {
   const made = ctx.madeWith.get(fn);
   // a callback that runs where it is written reads what the code around it reads
   ctx.stale = deferred(fn, parents) || (!!made && made.stale && runsNow(fn, parents));
+  // a callback that runs later (a timer's, an answer's, a helper's like `after(300, …)`): its writes are told together
+  ctx.later = handedOn(fn, parents);
   if (!fn.body) return;
   ctx.fn = fn;
   const k = entryKnowledge(ctx, fn, parents);
@@ -953,6 +955,7 @@ function write(ctx, a, v, rhs, op, k, updater = false) {
       // where the function last knew the field to be (before its await, or where its timer or answer was set up)
       const home = ka.get(HOME + v);
       if (home) /** @type {any} */ (f)._home = [...home].sort(cmp);
+      if (ctx.later) /** @type {any} */ (f)._later = true;
       continue;
     }
     for (const s of [...source].sort(cmp)) {

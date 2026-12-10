@@ -161,3 +161,15 @@ test('check: a late answer to a request that changed the server is not to be dro
     assert.doesNotMatch(late.fix, /run number/);
   } finally { remove(root); }
 });
+
+test('check: writes from callbacks that run later, with no guard, are one note for the machine that lists each', () => {
+  const root = repo({ 'quiz.tsx': fixture('later', 'quiz.tsx') }, { config });
+  try {
+    assert.equal(sm(root, ['draft', '--write']).code, 0);
+    const c = sm(root, ['check', '--no-cache', '--advice']);
+    const notes = c.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/source-unknown');
+    assert.equal(notes.length, 1, c.stdout);
+    assert.match(notes[0].message, /2 callbacks that run later/);
+    assert.match(notes[0].message, /line 6 .*line 7/);
+  } finally { remove(root); }
+});

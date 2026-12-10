@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, remove, repo, sm } from './helpers.mjs';
 
-test('impure-updater: an append inside an updater is an error, a sound is advice, and what gives the same result twice is not reported', () => {
+test('impure-updater: an append inside an updater is an error, a report is advice, and a sound or what gives the same result twice is not reported', () => {
   const root = repo({ 'feed.tsx': fixture('updater', 'feed.tsx') }, { config: { schema: 1, include: ['*.tsx'], exclude: [] } });
   try {
     const c = sm(root, ['check', '--no-cache', '--advice']);
