@@ -91,8 +91,11 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     for (const s of inScope) findings.push(...s.findings);
     const checking = machines.filter(m => m.canonical && mine.has(m.id) && (m.canonical.states.some(st => st.flight) || m.canonical.promises?.length));
     const ids = [...checking.map(m => m.id), ...inScope.map(s => s.id)];
+    const proverName = typeof flags.prover === 'string' ? flags.prover : env.config.prover ?? 'everystate';
+    // a checker asked for by name must be there, even when nothing in this run needs it: never a quiet pass
+    if (!ids.length && proverName !== 'everystate') { const { loadProver } = await import('./prover/index.mjs'); await loadProver(proverName, root); }
     if (ids.length) {
-      for (const r of await prove(root, every, ids, inScope, { prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover })) {
+      for (const r of await prove(root, every, ids, inScope, { prover: proverName, cache: !flags['no-cache'] })) {
         for (const ch of r.checks ?? []) {
           if (ch.status === 'kept') continue;
           const owner = r.kind === 'system' ? `system:${r.id}` : `machine:${r.id}`;
@@ -101,7 +104,9 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
           const base = { level: 'error', file: ch.file, line: ch.line, column: 1, endLine: ch.line, endColumn: 1, machine: r.kind === 'machine' ? r.id : null };
           if (ch.status === 'error') {
             findings.push({ ...base, rule: 'sm/promise-error', key: `sm/promise-error|${ch.file}|${owner}|${ch.name}|1`,
-              message: `everystate could not check \`${ch.name}\` of \`${r.id}\`: ${ch.message}`, fix: ch.kind === 'tla' ? 'Fix the TLA+ expression (spec 16.4 lists the names it can use).' : `Run \`sm prove ${r.id}\` and read its result.` });
+              message: `${proverName} could not check \`${ch.name}\` of \`${r.id}\`: ${ch.message}`,
+              fix: ch.kind === 'tla' && proverName === 'spock' ? 'Check this promise with `--prover everystate` or `--prover tla-ts`: Spock does not read TLA+.'
+                : ch.kind === 'tla' ? 'Fix the TLA+ expression (spec 16.4 lists the names it can use).' : `Run \`sm prove ${r.id}\` and read its result.` });
           } else if (ch.kind === 'builtin') {
             // shown at the code's own line when the model found it there; the key stays on the table (the baseline's)
             const key = `sm/stale-answer|${r.file ?? ch.file}|${owner}|${r.id}|1`;

@@ -319,11 +319,15 @@ export function reproduction(trace, fields, members, promise) {
 // A verdict depends only on the model's text, its configuration and the checker that ran (its name and version): it is
 // kept under their hash in .state/cache/models, so an edit that leaves the model as it was answers at once (a system
 // took 8 s to check), and a verdict from one checker is never read as another's.
+let useCache = true;
+/** `--no-cache`: verdicts are checked again, not read back (they are still saved). @param {boolean} on */
+export function modelCache(on) { useCache = on; }
+
 /** @param {string} cacheDir @param {string} checker @param {string[]} parts @param {() => Promise<import('./prover/index.mjs').Outcome>} run */
 async function cached(cacheDir, checker, parts, run) {
   const key = createHash('sha1').update([checker, ...parts].join('\0')).digest('hex');
   const path = join(cacheDir, `${key}.json`);
-  if (existsSync(path)) { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { /* run it again */ } }
+  if (useCache && existsSync(path)) { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { /* run it again */ } }
   const r = await run();
   if (r.status === 'ok' || r.status === 'invariant' || r.status === 'liveness') { mkdirSync(cacheDir, { recursive: true }); writeFileSync(path, JSON.stringify(r)); }
   return r;

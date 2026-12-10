@@ -7,7 +7,7 @@ import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
 import { deferred, handedOn, runsNow, nameOf, refsOf } from './pins.mjs';
-import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, matchWrite, isWait } from './schemas.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchWrite, isWait, armOf } from './schemas.mjs';
 
 export { deferred };
 
@@ -62,14 +62,25 @@ export function configFindings(file, parsed, m, shadowed, options = {}) {
   ctx.writers = writers(ctx);
   ctx.aliases = aliases(ctx);
   // a ref's value read into a name (`const now = yield* Ref.get(state)`): a test of the name is a test of the ref
-  walk(owner.node, (n) => {
-    if (n.type !== 'VariableDeclarator' || n.id?.type !== 'Identifier' || !n.init) return;
-    let u = unwrap(n.init);
+  // only a name every binding of which is such a read of one variable: the same name in another function is another value
+  /** @type {Map<string, Set<string>>} */
+  const bound = new Map();
+  const bind = (/** @type {string} */ n, /** @type {string} */ v) => { if (!bound.has(n)) bound.set(n, new Set()); /** @type {Set<string>} */ (bound.get(n)).add(v); };
+  walk(owner.node, (n, up) => {
+    // an updater's parameter is the ref's value: `Ref.update(state, s => …)`
+    if (isFunction(n)) {
+      const call = up[up.length - 1];
+      const rc = call?.type === 'CallExpression' && call.arguments[1] === n ? refCall(call) : null;
+      const rv = rc?.op === 'write' ? varOf(ctx, rc.target) : null;
+      n.params.forEach((/** @type {Node} */ p, /** @type {number} */ i) => { const q = unwrap(p); if (q?.type === 'Identifier') bind(q.name, (i === 0 && rv) || ''); });
+    }
+    if (n.type !== 'VariableDeclarator' || n.id?.type !== 'Identifier') return;
+    let u = n.init && unwrap(n.init);
     if (u?.type === 'YieldExpression') u = unwrap(u.argument);
     const rc = u && refCall(u);
-    const v = rc?.op === 'get' ? varOf(ctx, rc.target) : null;
-    if (v) ctx.snaps.set(n.id.name, v);
+    bind(n.id.name, (rc?.op === 'get' ? varOf(ctx, rc.target) : null) ?? '');
   });
+  for (const [n, vs] of bound) if (vs.size === 1 && !vs.has('')) ctx.snaps.set(n, /** @type {string} */ ([...vs][0]));
   initializers(ctx);
   walk(owner.node, (node, parents) => {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
@@ -138,10 +149,11 @@ function closed(ctx) {
 function varOf(ctx, node) {
   const n = unwrap(node);
   if (!n) return null;
+  // an updater's parameter, or a name holding a ref's read: in a class too (`Ref.update(this.state, s => …)`)
+  if (n.type === 'Identifier' && ctx.prev && n.name === ctx.prev.name) return ctx.prev.v;
+  if (n.type === 'Identifier' && ctx.snaps?.has(n.name) && !ctx.shadowed.has(n)) return /** @type {string} */ (ctx.snaps.get(n.name));
   if (ctx.isClass) { const f = thisMember(n); return f && ctx.vars.has(f) ? f : null; }
   if (n.type === 'Identifier') {
-    if (ctx.prev && n.name === ctx.prev.name) return ctx.prev.v;
-    if (ctx.snaps?.has(n.name) && !ctx.shadowed.has(n)) return /** @type {string} */ (ctx.snaps.get(n.name));
     return ctx.vars.has(n.name) && !ctx.shadowed.has(n) && !ctx.owner.react?.refs.has(n.name) ? n.name : null;
   }
   const r = refOf(ctx, n);
@@ -284,7 +296,7 @@ function truth(ctx, test, want) {
   if (t.type === 'UnaryExpression' && t.operator === '!') return truth(ctx, t.argument, !want);
   // an Effect tagged enum's own test: `$is('Loading')(state)`, `State.$is('Loading')(state)`
   const tt = ctx.tag === '_tag' ? tagTest(t, ctx.S) : null;
-  if (tt && tt.tags.length === 1 && t.type === 'CallExpression' && unwrap(t.callee)?.type === 'CallExpression') {
+  if (tt && tt.kind === 'is' && tt.tags.length === 1) {
     let o = tt.subject;
     if (o?.type === 'YieldExpression') o = unwrap(o.argument);
     const rc = o && refCall(o);
@@ -380,7 +392,22 @@ function literals(ctx, rhs, prev = null) {
   if (prev && r.type === 'Identifier' && r.name === prev) return [];
   if (ctx.tag && keepsTag(r, ctx.tag)) return [];
   if (r.type === 'ConditionalExpression') { const a = literals(ctx, r.consequent, prev), b = literals(ctx, r.alternate, prev); return a && b ? [...a, ...b] : null; }
+  // `State.$match(s, { A: () => B(), B: (b) => b })`: what each arm writes; an arm that returns its argument keeps the state
+  const mw = ctx.tag === '_tag' ? matchWrite(r, ctx.S) : null;
+  if (mw) {
+    const out = [];
+    for (const arm of mw.arms) { if (arm.keeps) continue; const x = literals(ctx, arm.body, prev); if (!x) return null; out.push(...x); }
+    return out;
+  }
   return null;
+}
+
+/** The variable a match is on: the field, a name holding its read, or the read itself (`yield* Ref.get(state)`). @param {Ctx} ctx @param {Node | null | undefined} x */
+function subjectVar(ctx, x) {
+  let o = x && unwrap(x);
+  if (o?.type === 'YieldExpression') o = unwrap(o.argument);
+  const rc = o && refCall(o);
+  return o ? varOf(ctx, rc?.op === 'get' ? rc.target : o) : null;
 }
 
 /**
@@ -395,7 +422,9 @@ function scan(ctx, fn) {
   const out = { writes: [], calls: [] };
   walk(fn, (n, parents) => {
     if (n === fn) return;
-    const top = parents.slice(1).find(isFunction) ?? null;
+    // the function written inside `fn` that holds it; a pattern-match arm is `fn`'s own code, run where the match is
+    let top = null;
+    for (let j = 1; j < parents.length && !top; j++) if (isFunction(parents[j]) && !armOf(parents[j], parents.slice(0, j))) top = parents[j];
     const looped = parents.some(p => ['WhileStatement', 'ForStatement', 'DoWhileStatement', 'ForOfStatement', 'ForInStatement'].includes(p.type));
     const sw = anyWrite(ctx, n);
     if (sw) out.writes.push({ v: sw.field, values: literals(ctx, sw.value, sw.prev), start: n.start, end: n.end, looped, top });
@@ -465,12 +494,12 @@ function forget(k, v) { k.delete(v); k.delete(HOME + v); }
 function entryKnowledge(ctx, fn, parents) {
   const made = ctx.madeWith.get(fn);
   if (made) {
-    // a pattern-match arm runs where the match is: `Match.tag('A', arm)`, ts-pattern's `.with({ … }, arm)`
-    if (runsNow(fn, parents) || matchArm(fn, parents[parents.length - 1], parents[parents.length - 2])) return new Map(made.k);
+    // also a pattern-match arm, which runs where the match is (runsNow)
+    if (runsNow(fn, parents)) return new Map(made.k);
     // a callback that runs later starts from where the function around it was, or went on to after setting it up
     if (handedOn(fn, parents)) return homeAfter(ctx, made.k, parents.findLast(isFunction) ?? null, fn, fn.end);
     // a component's handler drawn inside a ts-pattern arm is read as a handler, from the render that drew it (below)
-    const arm = ctx.tag && ctx.owner.react ? parents.some((p, i) => isFunction(p) && matchArm(p, parents[i - 1], parents[i - 2])) : false;
+    const arm = ctx.tag && ctx.owner.react ? parents.some((p, i) => isFunction(p) && armOf(p, parents.slice(0, i))) : false;
     if (!arm) return new Map();
   }
   const owner = ctx.owner;
@@ -505,7 +534,7 @@ function entryKnowledge(ctx, fn, parents) {
 /** True when every function between the owner and the end of the chain runs during the render (`items.map(…)`). @param {Node[]} chain @param {number} at */
 function inRender(chain, at) {
   // a ts-pattern arm runs during the render, as a `.map` callback does
-  for (let i = at + 1; i < chain.length; i++) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i)) && !matchArm(chain[i], chain[i - 1], chain[i - 2])) return false;
+  for (let i = at + 1; i < chain.length; i++) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i))) return false;
   return true;
 }
 
@@ -532,8 +561,8 @@ function guardsOn(ctx, chain, at) {
     else if (p.type === 'SwitchStatement' && c !== p.discriminant) k = meet(k, caseKnowledge(ctx, p, c));
     else if (ctx.tag && isFunction(c)) {
       // drawn inside a ts-pattern arm: `match(state).with({ status: 'ready' }, () => <Button onClick={…} />)`
-      const arm = matchArm(c, p, chain[i - 1]);
-      const v = arm && arm.tag === ctx.tag ? varOf(ctx, arm.subject) : null;
+      const arm = armOf(c, chain.slice(0, i + 1));
+      const v = arm && arm.tag === ctx.tag ? subjectVar(ctx, arm.subject) : null;
       if (v && arm) k = meet(k, new Map([[v, new Set(arm.values)]]));
     }
     const list = p.type === 'BlockStatement' ? p.body : p.type === 'SwitchCase' && c !== p.test ? p.consequent : null;
@@ -656,14 +685,15 @@ function statement(ctx, s, k) {
     }
     case 'SwitchStatement': {
       const k0 = expression(ctx, s.discriminant, k);
-      const v = ctx.field ? varOf(ctx, s.discriminant) : null;
+      // `switch (this.s.status)` with a tag, `case Stage.enum.draft:` with a Zod enum
+      const v = ctx.field ? readOf(ctx, s.discriminant) : null;
       /** @type {string[]} */
       let labels = [];
       let known = true;
       let fell = false;
       for (const c of s.cases) {
         if (!c.test) known = false;
-        else { const t = unwrap(c.test); if (isStringLiteral(t)) labels.push(t.value); else known = false; }
+        else { const t = plainValues(c.test, ctx.S); if (t.length === 1) labels.push(t[0]); else known = false; }
         if (!c.consequent.length) continue;
         const kc = v && known && !fell ? meet(k0, new Map([[v, new Set(labels)]])) : v ? new Map() : k0;
         const r = block(ctx, c.consequent, kc);
@@ -715,9 +745,9 @@ function expression(ctx, e, k) {
   walk(e, (node, parents) => {
     // a function is its own walk, also when it is the whole expression (`const go = () => { … }`, `return () => { … }`)
     if (isFunction(node)) {
-      // a ts-pattern arm runs only in the states its pattern names: `match(state).with({ status: 'ready' }, () => …)`
-      const arm = ctx.tag ? matchArm(node, parents[parents.length - 1], parents[parents.length - 2]) : null;
-      const v = arm && arm.tag === ctx.tag ? varOf(ctx, arm.subject) : null;
+      // a pattern-match arm runs only in the states it names: `.with({ status: 'ready' }, () => …)`, `Match.tag('A', …)`, `$match`
+      const arm = ctx.tag ? armOf(node, parents) : null;
+      const v = arm && arm.tag === ctx.tag ? subjectVar(ctx, arm.subject) : null;
       ctx.madeWith.set(node, { k: v ? meet(kk, new Map([[v, new Set(/** @type {any} */ (arm).values)]])) : kk, stale: ctx.stale });
       return false;
     }
@@ -867,7 +897,7 @@ function targets(ctx, rhs, k, updater = false) {
   // `State.$match(x, { A: () => B(), B: (b) => b })`: each arm runs while x has its tag; an arm returning its argument keeps it
   const mw = ctx.tag === '_tag' ? matchWrite(r, ctx.S) : null;
   if (mw) {
-    const v = varOf(ctx, mw.subject);
+    const v = subjectVar(ctx, mw.subject);
     const out = [];
     for (const arm of mw.arms) {
       const ka = v ? meet(k, new Map([[v, new Set([arm.tag])]])) : k;

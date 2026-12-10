@@ -40,9 +40,14 @@ function runSpock(bin, dir, file) {
   const r = spawnSync(bin, ['check', file, '--filter', 'check_', '--json', '--ignore-expect', '--no-cache'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 });
   /** @type {Map<string, any>} */
   const out = new Map();
+  /** @type {string[]} */
+  const said = [];
   for (const line of (r.stdout ?? '').split('\n')) {
-    if (!line.startsWith('{')) continue;
-    try { const j = JSON.parse(line); if (j.model) out.set(j.model, j); } catch { /* not a report */ }
+    let j = null;
+    if (line.startsWith('{')) try { j = JSON.parse(line); } catch { /* not a report */ }
+    if (j?.model) out.set(j.model, j); else if (line.trim()) said.push(line.trim());
   }
-  return { reports: out, stderr: (r.stderr ?? '').trim() };
+  // what Spock said when it gave no report: its error output, else its other output, else why it did not run
+  const stderr = [(r.stderr ?? '').trim(), said.join(' '), r.error ? String(r.error.message) : ''].filter(Boolean).join(' ');
+  return { reports: out, stderr };
 }

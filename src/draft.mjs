@@ -73,8 +73,10 @@ function eventParts(parents, ownerNode) {
     else if (parent?.type === 'JSXExpressionContainer' && parents[i - 2]?.type === 'JSXAttribute') {
       const attr = parents[i - 2].name?.name ?? '';
       name = /^on[A-Z]/.test(attr) ? attr.slice(2) : attr;
-    } else if (parent?.type === 'CallExpression' && parent.arguments[0] === p) {
-      const c = unwrap(parent.callee);
+    } else if (parent?.type === 'CallExpression' && (parent.arguments[0] === p || (unwrap(parent.arguments[0])?.type === 'ThisExpression' && parent.arguments[1] === p))) {
+      // `Effect.fn('connect')(function* () { … })`: the call is made by a call; `Effect.gen(this, function* …)`
+      let c = unwrap(parent.callee);
+      if (c?.type === 'CallExpression') c = unwrap(c.callee);
       const callee = c?.type === 'Identifier' ? c.name : keyName(c?.property);
       if (callee && /^use(Layout|Insertion)?Effect$/.test(callee)) name = 'effect';
       // `const connect = Effect.gen(function* () { … })`, `Effect.fn('name')(function* () { … })`: the constant's name
@@ -122,7 +124,8 @@ function nameEdges(edges) {
   /** @type {Map<string, Set<string>>} */
   const meanings = new Map();
   for (const e of edges) meanings.set(e.event, (meanings.get(e.event) ?? new Set()).add(e.meaning ?? e.to));
-  const named = edges.map(e => ((/** @type {Set<string>} */ (meanings.get(e.event))).size > 1 ? { ...e, event: e.event + cap(e.suffix ?? e.to) } : e));
+  // a state spelled `unverified-email` is the suffix `UnverifiedEmail`: an event name is letters and digits
+  const named = edges.map(e => ((/** @type {Set<string>} */ (meanings.get(e.event))).size > 1 ? { ...e, event: e.event + cap(camel(e.suffix ?? e.to) ?? 'state') } : e));
   // two flag steps of one function whose values make the same state alone (`tick` clears `sound`; `tick` clears
   // `playing`) still share a name: each takes what it sets (`tickSoundOff`, `tickPlayingOff`)
   /** @type {Map<string, Set<string>>} */
@@ -416,7 +419,7 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
       const start = init ? plainValues(init, indexSchemas(parsed.program)) : [];
       const stateValues = /** @type {any} */ (f)._states && (!init || start.length === 1)
         ? { values: /** @type {string[]} */ (/** @type {any} */ (f)._states), initial: init ? start[0] : /** @type {any} */ (f)._states[0] }
-        : valuesOf(owner, field);
+        : valuesOf(owner, field, indexSchemas(parsed.program));
       if (!stateValues) { skipped.push({ file, machine: `${label}.${field}`, reason: 'Its values are numbers, not state names; write its table by hand.' }); continue; }
       const bad = stateValues.values.filter(v => !STATE_NAME.test(v));
       if (bad.length) { skipped.push({ file, machine: `${label}.${field}`, reason: `Its values ${bad.map(v => `\`${v}\``).join(', ')} are not names a table can hold; write its table by hand.` }); continue; }
@@ -499,17 +502,19 @@ function initOf(owner, f) {
  * A phase field's states: every string it is set to, starts as or is compared with; null when it is numbered.
  * @param {Owner} owner @param {string} field
  */
-function valuesOf(owner, field) {
+function valuesOf(owner, field, S) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   const values = new Set();
   // a start of `null` (not chosen yet, read on mount) is no state of its own: the first value it is set to is
   const raw = initOf(owner, field), init = raw?.type === 'Literal' && raw.value === null ? null : raw;
-  if (init && !isStringLiteral(init)) return null;
-  if (init) values.add(init.value);
+  const first = init ? plainValues(init, S) : [];
+  if (init && first.length !== 1) return null;
+  if (init) values.add(first[0]);
   const lits = (/** @type {Node | null} */ v) => {
     const u = unwrap(v);
-    if (isStringLiteral(u)) values.add(u.value);
+    const one = u ? plainValues(u, S) : [];
+    if (one.length === 1 && u?.type !== 'ConditionalExpression') values.add(one[0]);
     else if (u?.type === 'ConditionalExpression') { lits(u.consequent); lits(u.alternate); }
     else if ((u?.type === 'ArrowFunctionExpression' || u?.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') lits(u.body);
   };
@@ -518,11 +523,11 @@ function valuesOf(owner, field) {
     if (sc?.field === field) lits(sc.value);
     if (node.type === 'AssignmentExpression' && node.operator === '=' && fieldOf(ctx, node.left) === field) lits(node.right);
     if (node.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(node.operator)) {
-      for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) if (fieldOf(ctx, a) === field && isStringLiteral(unwrap(b))) values.add(unwrap(b).value);
+      for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) { const x = fieldOf(ctx, a) === field ? plainValues(b, S) : []; if (x.length === 1) values.add(x[0]); }
     }
-    if (node.type === 'SwitchStatement' && fieldOf(ctx, node.discriminant) === field) for (const c of node.cases) if (isStringLiteral(unwrap(c.test))) values.add(unwrap(c.test).value);
+    if (node.type === 'SwitchStatement' && fieldOf(ctx, node.discriminant) === field) for (const c of node.cases) { const x = c.test ? plainValues(c.test, S) : []; if (x.length === 1) values.add(x[0]); }
   });
   if (!values.size) return null;
   const sorted = [...values].sort(cmp);
-  return { values: sorted, initial: init ? init.value : sorted[0] };
+  return { values: sorted, initial: init ? first[0] : sorted[0] };
 }

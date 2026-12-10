@@ -936,7 +936,12 @@ export function findOwner(program, name, fn = null) {
       const key = keyName(member.key, member.computed);
       if (key === null) continue;
       if (member.type === 'PropertyDefinition') {
-        if (member.value && isFunction(unwrap(member.value))) methods.set(key, unwrap(member.value)); else fields.set(key, member);
+        if (member.value && isFunction(unwrap(member.value))) methods.set(key, unwrap(member.value));
+        // `open = Effect.gen(this, function* () { … })`: the generator is the code that runs
+        else if (member.value && effectCall(member.value)) {
+          const init = unwrap(member.value);
+          methods.set(key, init.arguments.map((/** @type {Node} */ a) => unwrap(a)).find((/** @type {Node} */ a) => isFunction(a) && a.generator) ?? init);
+        } else fields.set(key, member);
       } else if (member.type === 'MethodDefinition' && member.kind === 'method') methods.set(key, member.value);
     }
     return { kind: 'class', name, label: name, node: cls.node, fields, methods, lets: new Set(), hasAsync: hasAsync(cls.node) };

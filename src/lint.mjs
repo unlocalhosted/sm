@@ -86,6 +86,8 @@ function machineFor(ctx, field) {
 export function rebinds(ctx, node, parents) {
   if (!ctx.isClass) return false;
   const parent = parents[parents.length - 1];
+  // `Effect.gen(this, function* () { … })` runs its generator with the class's `this`
+  if (node.type === 'FunctionExpression' && parent?.type === 'CallExpression' && unwrap(parent.arguments[0])?.type === 'ThisExpression' && parent.arguments.includes(node)) return false;
   if (node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration') return parent?.type !== 'MethodDefinition';
   if (node.type === 'ClassBody') return node !== ctx.owner.node.body;
   return false;

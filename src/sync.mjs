@@ -170,7 +170,9 @@ function answers(d, f) {
   const owner = b.function ?? b.owner;
   if (owner !== scope) return false;
   const [shape, rest] = [detail.slice(0, detail.indexOf(':')), detail.slice(detail.indexOf(':') + 1)];
-  if (shape === 'phase') return b.field === rest;
+  if (shape === 'phase') return b.field === rest && !b.tag;
+  // `tagged:<field>:<tag>`
+  if (shape === 'tagged') { const at = rest.lastIndexOf(':'); return b.field === rest.slice(0, at) && b.tag === rest.slice(at + 1); }
   if (shape === 'flags' || shape === 'latch') return JSON.stringify([...(b.flags ?? [])].sort()) === JSON.stringify(rest.split(',').sort());
   return false;
 }
@@ -178,7 +180,7 @@ function answers(d, f) {
 /** @param {any} a @param {any} b */
 function sameBinding(a, b) {
   if (!a || !b) return false;
-  return a.file === b.file && a.owner === b.owner && (a.function ?? null) === (b.function ?? null) && (a.field ?? null) === (b.field ?? null)
+  return a.file === b.file && a.owner === b.owner && (a.function ?? null) === (b.function ?? null) && (a.field ?? null) === (b.field ?? null) && (a.tag ?? null) === (b.tag ?? null)
     && JSON.stringify([...(a.flags ?? [])].sort()) === JSON.stringify([...(b.flags ?? [])].sort());
 }
 

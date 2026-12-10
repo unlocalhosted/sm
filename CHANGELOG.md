@@ -4,16 +4,22 @@
 
 - **`sm prove` can run tla-ts or Spock.** `--prover tla-ts` or `--prover spock` (or `"prover"` in
   `.state/config.json`) checks the tables with that checker instead of everystate. Each is an optional peer
-  dependency: install it to use it. If the one you name is missing, sm says so and stops; it never falls back to
-  another. On React Plumber's 61 checks all three give the same verdicts, steps and state counts. A raw `tla`
-  promise works only under everystate and tla-ts.
+  dependency: install it to use it. If the one you name is missing, `prove`, `check` and `baseline` say so and stop;
+  none falls back to another. On React Plumber's 61 checks, run with no saved verdicts, all three give the same
+  verdicts, steps and state counts. A raw `tla` promise works only under everystate and tla-ts; under Spock, `check`
+  reports it and names the other two. `sm conform` replays recorded runs with everystate only and refuses another
+  `--prover`. `sm prove --no-cache` now checks again instead of reading saved verdicts.
 - **Machines written with Zod or Effect.** sm now finds state kept as a tagged union (`{ status: 'uploading' }`,
-  `{ _tag: 'Open' }`, `State.Open()`), as a `z.enum` or `z.union` of literals (`Stage.enum.review`), as an Effect
-  `Schema.Literal`, or in an Effect `Ref` or `SubscriptionRef` held by a module or a class. It reads tag tests in
-  `if`, `switch`, `$is`, `$match`, Effect's `Match.tag` and ts-pattern's `match(…).with(…)`, reads a write of a
-  `$match` result arm by arm, and treats a `yield*` inside `Effect.gen` as a wait unless it only reads or writes a
-  ref. A generated table for a tagged value records the tag in `binding.tag`. Not read yet: a `Ref` made inside a
-  function (`const s = yield* Ref.make(…)` in a service's `Effect.gen`).
+  `{ _tag: 'Open' }`, `State.Open()`, also under a renamed constructor), as a `z.enum` value (`Stage.enum.review`),
+  or in an Effect `Ref`, `SubscriptionRef` or `SynchronizedRef` held by a module or a class. It reads tag tests in
+  `if`, `switch`, `$is`, `$match`, Effect's `Match.tag` and ts-pattern's `match(…).with(…)`; a write inside a
+  match arm counts as made in the states that arm names. It reads a write of a `$match` result arm by arm, a
+  `Ref.modify` updater's new state, and a class method written as `Effect.gen(this, …)` or `Effect.fn(…)(…)`. A
+  `yield*` inside `Effect.gen` is a wait unless it only reads or writes a ref. A generated table for a tagged value
+  records the tag in `binding.tag`, and `sync`, `reach` and `trace` follow it. Not read yet: a `Ref` made inside a
+  function (`const s = yield* Ref.make(…)` in a service's `Effect.gen`), and `Ref.set(value)` written data-last.
+  When one owner uses a name both for a ref's value and for something else, sm does not take that name as the
+  value; the write it guards is drafted from every state, with a note saying so.
 - **State names in sidecars can be spelled as the code spells them** (`Opening`, `unverified-email`).
 
 ## 0.14.1 (2026-12-07)

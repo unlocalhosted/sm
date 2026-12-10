@@ -593,6 +593,34 @@ before the fix and 0 of 3 after (`bench/fault/results.json`; `node bench/fault/g
 **Media hooks.** The Playwright trace of the invoices page going back to page 2's rows after page 1 was drawn
 (`bench/fault/work/supabase-invoices/before/run-1/probe-1.trace.zip`, made by the gate; not kept in git).
 
+## 21. Other checkers, and machines written with Zod or Effect (2026-12-10)
+
+**The itch.** `sm prove` could only use everystate, and sm found no machine in code that keeps state as a Zod enum, a
+tagged union or an Effect `Ref`, which is how a growing share of TypeScript apps write it. The owner asked for tla-ts
+and Spock as checkers and for Zod and Effect machines to be read, without sm ever touching the user's code.
+
+**What we built.** `--prover tla-ts` and `--prover spock`, each an optional install that stops with an install message
+when it is missing, and a reader for tagged values, `z.enum` values and Effect refs. Then the owner asked that all of it
+be "100% accurate" before anything else was added.
+
+**How we checked it.** Neon (Gemini, at high effort) audited the code without seeing my conclusions and listed 19
+problems (`docs/research/neon-audit-2026-12-10.md`). I rebuilt each one as a small file and ran sm on it: 15 were
+real. Among them: a class method written as `Effect.gen(this, …)` was not found; a `switch` on a tag inside a method
+was drafted from every state; a state spelled `unverified-email` gave an event name that is not a name; a write in a
+`Match.tag` arm after a wait drafted three waits instead of one; `sm sync` never matched a tagged machine;
+`--no-cache` did not stop `prove` from reading saved verdicts; and an error under Spock still named everystate. The
+changelog also claimed `z.union` and `Schema.Literal` added something; they did not, and the claim is gone.
+
+**What we rejected.** Neon thought Spock's bound might count states differently from TLA+ on linked machines. Plumb's
+largest linked system gives 70,301 states under all three checkers, so that one stays as it is.
+
+**The proof.** After the fixes, every reproduction drafts the expected table. sm's suite: 209 pass, 0 fail, 14
+skipped. Plumb, run with no saved verdicts: all 61 checks agree across everystate (14 s), tla-ts (43 s) and Spock
+(7 s). Seven open-source apps (Twenty, cal.com, Documenso, Formbricks, LiveStore, effect-atom, Quilt): no machine lost,
+three new ones found, every other finding the same, key by key.
+
+**Media hooks.** One machine proved three ways: the same counterexample steps printed by everystate, tla-ts and Spock.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -629,6 +657,11 @@ what exists, and in the order it should be built:
   a failed `safeParse` of an answer as an event `sm prove` tries and `sm fault` sends. `z.discriminatedUnion` and a
   TypeScript union type are not read. Nor is a `Ref` made inside a function (`const s = yield* Ref.make(…)` in a
   service's `Effect.gen`), the usual way an Effect service keeps state: sm reads refs held by a module or a class.
+  `Ref.set(value)` written data-last is not read either. When one owner uses a name both for a ref's value and for
+  something else, the write it guards is drafted from every state. A callback inside a function (`forEach`) counts
+  as code that may run while the function waits, so a state can get more ways in than it has.
+- The Zod and Effect reader was checked on seven apps that use little of either (effect-atom and LiveStore gave no
+  machine). It has not met a large Effect codebase yet.
 - `sm fault` (chapter 20) runs a plan written by hand. It does not pick triggers from `sm check`'s findings or
   `reach`, find the line, or build answers from a HAR or types. The three real mounts stub the UI kit and app state by
   hand, and supabase's two ran on React 18 where the app had 17. Not built: HAR scrubber, `record`, early-idle and
@@ -721,3 +754,8 @@ what exists, and in the order it should be built:
   cal.com every machine it reports is real (6 of 21 were), and 8 of its 11 bug findings there are bugs a person can
   hit. [Chapter 18](#18-only-real-machines-and-the-bugs-in-them-2026-12-03)
 
+## Shipped · 2026-W50
+
+- `sm prove` can check the tables with tla-ts or Spock instead of everystate, and on plumb all three agree on all 61
+  checks. sm also finds machines kept as Zod enums, tagged unions and Effect refs, and an outside audit's 15 real
+  problems with it are fixed. [Chapter 21](#21-other-checkers-and-machines-written-with-zod-or-effect-2026-12-10)

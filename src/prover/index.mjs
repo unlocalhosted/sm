@@ -20,10 +20,14 @@ const loaded = new Map();
 /** The checker by name, loaded once. @param {string} name @param {string} root the project, where an optional checker may be installed */
 export function loadProver(name, root) {
   if (!PROVERS.includes(name)) throw new UsageError('bad-prover', `unknown prover \`${name}\`: use one of ${PROVERS.map(p => `\`${p}\``).join(', ')}`);
-  const key = `${name}\0${root}`;
-  if (!loaded.has(key)) loaded.set(key, name === 'tla-ts' ? import('./tla-ts.mjs').then(m => m.tlaTs(root))
-    : name === 'spock' ? import('./spock.mjs').then(m => m.spock(root))
-    : import('./everystate.mjs').then(m => m.everystate()));
+  const key = `${name}\0${root}\0${name === 'spock' ? process.env.SM_SPOCK ?? '' : ''}`;
+  if (!loaded.has(key)) {
+    const p = name === 'tla-ts' ? import('./tla-ts.mjs').then(m => m.tlaTs(root))
+      : name === 'spock' ? import('./spock.mjs').then(m => m.spock(root))
+      : import('./everystate.mjs').then(m => m.everystate());
+    // a checker that failed to load is asked for again next time (it may have been installed meanwhile)
+    loaded.set(key, p.catch((e) => { loaded.delete(key); throw e; }));
+  }
   return /** @type {Promise<Prover>} */ (loaded.get(key));
 }
 

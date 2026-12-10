@@ -147,7 +147,7 @@ export function buildSpockModel(members, links, promises, bound) {
   const models = ['model check_noLateMove { ..base; invariants = [State::no_late_move]; }'];
   const split = (/** @type {string} */ r) => [fid(r.slice(0, r.indexOf('.'))), r.slice(r.indexOf('.') + 1)];
   for (const p of promises) {
-    const fn = `promise_${p.name}`, model = `check_${p.name}`;
+    const fn = `promise_${p.name}`, model = `check_promise_${p.name}`;
     if (p.kind === 'tla') { checks.push({ name: p.name, kind: p.kind, why: p.why, model: null, message: `\`${p.name}\` is a TLA+ expression, which Spock cannot read: check it with \`--prover everystate\` or \`--prover tla-ts\`` }); continue; }
     if (p.kind === 'answered') { const [g, fl] = split(p.refs[0]); n(fl); L.push(`    fn ${fn}(self) -> Bool { !(self.last.kind == ${n('ignored')} && self.last.m == ${n(g)} && self.last.flight == ${n(fl)}) }`); }
     else if (p.kind === 'oneAtATime') { const [g, fl] = split(p.refs[0]); n(fl); L.push(`    fn ${fn}(self) -> Bool { { q for q in self.air if q.m == ${n(g)} && q.fl == ${n(fl)} && q.run == self.run_${g} }.len() <= 1 }`); }

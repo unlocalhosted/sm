@@ -293,7 +293,7 @@ async function baseline(env, cwd, args, flags) {
   if (args[0] !== 'write') throw new UsageError('unknown-command', 'Unknown baseline command. Commands: baseline write, baseline show.');
   const { check } = await import('./check.mjs');
   const quiet = { ...env, log: openLog(env.root, false) };
-  const { answer } = await check({ env: quiet, cwd, files: [], flags: { 'no-baseline': true, 'no-cache': flags['no-cache'] ?? false }, includeMatcher, relPath, statSync, updateIndex });
+  const { answer } = await check({ env: quiet, cwd, files: [], flags: { 'no-baseline': true, 'no-cache': flags['no-cache'] ?? false, ...(typeof flags.prover === 'string' ? { prover: flags.prover } : {}) }, includeMatcher, relPath, statSync, updateIndex });
   const keys = [...new Set(answer.findings.filter(f => f.level === 'error').map(f => f.key))].sort(cmp);
   const added = old ? keys.filter(k => !old.includes(k)) : keys;
   const removed = old ? old.filter(k => !keys.includes(k)) : [];
@@ -723,7 +723,7 @@ async function run(env, command, args, flags, cwd, argv) {
       throw new UsageError('unknown-machine', `No machine or system \`${id}\`. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}. Systems: ${systems.map(s => s.id).join(', ') || '(none)'}.`);
     }
     const { prove } = await import('./tla.mjs');
-    const results = await prove(root, machines, args, systems, { prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover });
+    const results = await prove(root, machines, args, systems, { prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover, cache: !flags['no-cache'] });
     const count = (/** @type {string} */ st) => results.flatMap(r => r.checks ?? []).filter(c => c.status === st).length;
     const failed = results.filter(r => r.status === 'broken' || r.status === 'error' || r.status === 'invalid');
     emit({ command, prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, kept: count('kept'), broken: count('broken'), errors: count('error'), invalid: results.filter(r => r.status === 'invalid').length } });
@@ -786,6 +786,8 @@ async function run(env, command, args, flags, cwd, argv) {
   if (command === 'conform') {
     asked(env.log, argv, null);
     if (!args.length) throw new UsageError('bad-args', '`conform` needs the recorded runs: sm conform <runs.jsonl…> (spec 17).');
+    // a recorded run is checked step by step with everystate; no other checker replays runs
+    if (typeof flags.prover === 'string' && flags.prover !== 'everystate') throw new UsageError('bad-prover', `\`sm conform\` checks recorded runs with everystate only; \`--prover ${flags.prover}\` is for \`sm prove\` and \`sm check\`.`);
     const texts = args.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
     const { machines, entries } = await loadMachines(env);
     updateIndex(env, machines, entries, true);
@@ -795,7 +797,7 @@ async function run(env, command, args, flags, cwd, argv) {
     const results = await conform(root, machines, systems, runs);
     const all = results.flatMap(r => r.checks);
     const count = (/** @type {string} */ st) => all.filter(c => c.status === st).length;
-    emit({ command, prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover, results, schema: 1, summary: { runs: results.length, steps: results.reduce((n, r) => n + r.steps, 0), conforms: count('conforms'), differs: count('differs'), unchecked: count('unchecked'), errors: count('error'), unreadable: bad } });
+    emit({ command, prover: 'everystate', results, schema: 1, summary: { runs: results.length, steps: results.reduce((n, r) => n + r.steps, 0), conforms: count('conforms'), differs: count('differs'), unchecked: count('unchecked'), errors: count('error'), unreadable: bad } });
     return count('differs') || count('error') ? 1 : 0;
   }
   if (command === 'diff') {

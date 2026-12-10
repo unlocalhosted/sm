@@ -5,6 +5,7 @@
 // the place a stamp names), what the write waits for (an await, and whether it is the answer or the failure), and a
 // timer it sits in. A step the code does not tie to an element (an effect, an answer from elsewhere) says so: the driver
 // cannot do it, and the state it leads to is listed as not reached, never guessed.
+import { indexSchemas, plainValues, taggedValues, refCall } from './schemas.mjs';
 import { parse, walk, unwrap, isFunction, keyName, isStringLiteral } from './parse.mjs';
 import { findOwner, topLevelFunctions } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
@@ -146,7 +147,8 @@ function tagName(n) {
  * @param {string} file @param {string} text @param {any} parsed @param {any} owner @param {Set<string>} fields
  * @param {Map<string, Trigger[]>} [children] handler props followed into child components
  */
-function writesOf(file, text, parsed, owner, fields, children = new Map()) {
+function writesOf(file, text, parsed, owner, fields, children = new Map(), tag = null) {
+  const S = indexSchemas(parsed.program);
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   const lines = parsed.lines;
@@ -218,8 +220,10 @@ function writesOf(file, text, parsed, owner, fields, children = new Map()) {
     const sc = owner.react ? setterCall(ctx, n) : null;
     if (sc && fields.has(sc.field)) { value = sc.value; field = sc.field; }
     else if (n.type === 'AssignmentExpression' && n.operator === '=') { const f = fieldOf(ctx, n.left); if (f && fields.has(f)) { value = unwrap(n.right); field = f; } }
+    else { const rc = refCall(n); const f = rc?.op === 'write' ? fieldOf(ctx, rc.target) : null; if (f && fields.has(f)) { value = rc?.value ?? null; field = f; } }
     if (!field) return;
-    const lits = (/** @type {Node | null} */ v) => { const u = unwrap(v); return isStringLiteral(u) ? [u.value] : u?.type === 'Literal' && typeof u.value === 'boolean' ? [String(u.value)] : u?.type === 'ConditionalExpression' ? [...lits(u.consequent), ...lits(u.alternate)] : []; };
+    // a state name (`'a'`, `Stage.enum.a`), or with a tag, the tag a value sets (`{ status: 'a' }`, `State.A()`)
+    const lits = (/** @type {Node | null} */ v) => { const u = unwrap(v); if (u?.type === 'ConditionalExpression') return [...lits(u.consequent), ...lits(u.alternate)]; if (u?.type === 'Literal' && typeof u.value === 'boolean') return [String(u.value)]; return tag ? taggedValues(u, S).filter(([k]) => k === tag).map(([, x]) => x) : plainValues(u, S); };
     const targets = lits(value);
     if (!targets.length) return;
     let handler = null, timer = null, effect = false, wait = null;
@@ -312,7 +316,7 @@ export async function reach(c, file, text, read = () => null) {
   parsed.text = text;
   const flags = !c.field;
   const children = await childHandlers(file, parsed, owner.node, read);
-  const writes = writesOf(file, text, parsed, owner, new Set(flags ? c.flags : [c.field]), children);
+  const writes = writesOf(file, text, parsed, owner, new Set(flags ? c.flags : [c.field]), children, c.tag ?? null);
   const isOf = new Map(c.states.map((/** @type {any} */ s) => [s.name, s.is]));
   /**
    * The writes that make a step. A phase: writes of its target. Flags: writes that set a flag the step changes to the

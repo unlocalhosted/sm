@@ -11,6 +11,7 @@
 // A step is `{ run, seq, tick, t, m, inst, from, ev, to }`: `run` is one page load, `seq` the order, `tick` the task the
 // step happened in (steps of one task happened together), `inst` which copy of the owner (an owner made twice is two
 // copies; a function's own `let`s have none and are 0).
+import { refCall } from './schemas.mjs';
 import { analyzeFile } from './analyze.mjs';
 import { walk, unwrap, isFunction, thisMember } from './parse.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
@@ -98,7 +99,7 @@ export async function instrument(file, text, options = {}) {
   for (const e of edits.sort((x, y) => y.start - x.start)) out = out.slice(0, e.start) + e.with + out.slice(e.end);
   const endpoint = options.endpoint == null ? 'null' : JSON.stringify(options.endpoint);
   // one recorder per page, shared by every file; on line 1, so no line moves
-  const head = `const __smStep = (globalThis.__smTrace ??= (${RECORDER.replace(/\n\s*/g, ' ')})(${endpoint})), __smSet = (m, f, v) => (__smStep(m, null, null, f, typeof v === 'function' ? null : v, 1), v);`;
+  const head = `const __smStep = (globalThis.__smTrace ??= (${RECORDER.replace(/\n\s*/g, ' ')})(${endpoint})), __smSet = (m, f, v, k) => (__smStep(m, null, null, f, typeof v === 'function' ? null : k && v && typeof v === 'object' ? v[k] : v, 1), v);`;
   return { text: head + out, machines: done.sort() };
 }
 
@@ -112,18 +113,27 @@ function writes(m, text, edits) {
   const fields = new Set(t.field ? [t.field] : t.flags);
   const ctx = { isClass: owner.kind === 'class', owner, shadowed: owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner)) };
   const id = JSON.stringify(m.id);
+  // a tagged machine's state is its value's tag (`binding.tag`)
+  const tag = t.tag ? `, ${JSON.stringify(t.tag)}` : '';
   let n = 0;
   walk(owner.node, (node) => {
     const sc = owner.react ? setterCall(ctx, node) : null;
     if (sc && fields.has(sc.field)) {
       const arg = node.arguments[0];
-      edits.push({ start: arg.start, end: arg.end, with: `__smSet(${id}, ${JSON.stringify(sc.field)}, ${text.slice(arg.start, arg.end)})` });
+      edits.push({ start: arg.start, end: arg.end, with: `__smSet(${id}, ${JSON.stringify(sc.field)}, ${text.slice(arg.start, arg.end)}${tag})` });
       n++;
+      return;
+    }
+    // `Ref.set(state, v)`: the value it sets (an update's function is passed on as it is, as a React updater is)
+    const rc = refCall(node);
+    if (rc?.op === 'write' && node.arguments[1] && !isFunction(unwrap(node.arguments[1]))) {
+      const f = fieldOf(ctx, rc.target);
+      if (f && fields.has(f)) { const arg = node.arguments[1]; edits.push({ start: arg.start, end: arg.end, with: `__smSet(${id}, ${JSON.stringify(f)}, ${text.slice(arg.start, arg.end)}${tag})` }); n++; }
       return;
     }
     if (node.type === 'AssignmentExpression' && node.operator === '=') {
       const f = fieldOf(ctx, node.left);
-      if (f && fields.has(f)) { edits.push({ start: node.right.start, end: node.right.end, with: `__smSet(${id}, ${JSON.stringify(f)}, ${text.slice(node.right.start, node.right.end)})` }); n++; }
+      if (f && fields.has(f)) { edits.push({ start: node.right.start, end: node.right.end, with: `__smSet(${id}, ${JSON.stringify(f)}, ${text.slice(node.right.start, node.right.end)}${tag})` }); n++; }
     }
   });
   return n > 0;

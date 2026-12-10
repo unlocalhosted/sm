@@ -11,9 +11,9 @@ import { findOwner } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 import { camel, cmp } from './findings.mjs';
-import { checkModel } from './model.mjs';
+import { checkModel, modelCache } from './model.mjs';
 import { loadProver } from './prover/index.mjs';
-import { waiterOf, guardedByRun } from './pins.mjs';
+import { waiterOf, guardedByRun, effectBody } from './pins.mjs';
 import { indexSchemas, plainValues, taggedValues, refCall, keepsTag, isWait } from './schemas.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
@@ -109,9 +109,9 @@ export async function factsOf(root, c, code) {
     /** @type {Set<string>} */ const calls = new Set(); /** @type {Set<string>} */ const lateCalls = new Set();
     let bumps = false;
     /** @type {number[]} */ const awaits = [];
-    walk(fn, (n) => { if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false; if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) awaits.push(n.end); });
+    walk(fn, (n, up) => { if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression' && !effectBody(n, up[up.length - 1])) return false; if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) awaits.push(n.end); });
     walk(fn, (n, parents) => {
-      if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
+      if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression' && !effectBody(n, parents[parents.length - 1])) return false;
       if (token && ((n.type === 'UpdateExpression' && field(n.argument) === token) || (n.type === 'AssignmentExpression' && field(n.left) === token))) bumps = true;
       const after = awaits.some(a => a <= n.start) || settles(parents);
       const events = eventsOf(n);
@@ -162,7 +162,7 @@ export async function factsOf(root, c, code) {
   const sentWithBump = new Map();
   for (const [, fn] of owner.methods) {
     walk(fn, (n, parents) => {
-      if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
+      if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression' && !effectBody(n, parents[parents.length - 1])) return false;
       const events = eventsOf(n);
       if (!events?.length) return;
       // the blocks around the send, inside its own function: a statement beside it in any of them that always writes
@@ -289,6 +289,7 @@ function fixFor(kind, refs, c, owner) {
  */
 export async function prove(root, machines, ids, systems = [], opts = {}) {
   const prover = await loadProver(opts.prover ?? 'everystate', root);
+  modelCache(opts.cache !== false);
   const dir = join(root, '.state', 'models');
   mkdirSync(dir, { recursive: true });
   const results = [];

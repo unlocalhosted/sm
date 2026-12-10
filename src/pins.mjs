@@ -12,6 +12,7 @@
 //   guardedBy(ctx, owner)        → (node, parents, name): does the node run only while `name` passed a test of itself
 //   guardedByRun(w, fn)          a write under a test that asks whether this run is still the current one
 //   waiterOf(chain)              the function a late write waits in, when the write is an answer's step (not a timer's)
+import { armOf } from './schemas.mjs';
 import { walk, unwrap, isFunction, keyName, isReference } from './parse.mjs';
 import { fieldOf } from './lint.mjs';
 
@@ -67,6 +68,8 @@ export function handedOn(fn, parents) {
 export function runsNow(fn, parents) {
   let i = parents.length - 1;
   while (i >= 0 && unwrap(parents[i]) !== parents[i] && unwrap(parents[i]) === fn) i--;   // `(fn)()`, `(fn as F)()`
+  // a pattern-match arm runs where the match is: `Match.tag('A', arm)`, ts-pattern's `.with({ … }, arm)`, `$match`
+  if (armOf(fn, parents.slice(0, i + 1))) return true;
   const call = parents[i];
   if (call?.type !== 'CallExpression') return false;
   if (unwrap(call.callee) === fn) return true;
@@ -133,6 +136,8 @@ export function guardedBy(ctx, owner, aliases = new Map()) {
     for (let i = parents.length - 1; i >= 0; i--) {
       const p = parents[i], c = parents[i + 1] ?? node;
       if (p === owner.node) return false;
+      // inside a pattern-match arm on the value: `Match.tag('A', () => …)`, `.with({ status: 'a' }, () => …)`, `$match`
+      if (isFunction(p)) { const arm = armOf(p, parents.slice(0, i)); if (arm && reads(arm.subject, name)) return true; }
       if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && c !== p.test && reads(p.test, name)) return true;
       if (p.type === 'LogicalExpression' && c === p.right && reads(p.left, name)) return true;
       if (p.type === 'SwitchStatement' && c !== p.discriminant && reads(p.discriminant, name)) return true;

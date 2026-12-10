@@ -11,7 +11,7 @@ import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
 import { handedOn, nameOf, refsOf, guardedBy } from './pins.mjs';
 import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
-import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, TAGS, isWait } from './schemas.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, TAGS, isWait, armOf } from './schemas.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -145,6 +145,27 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
   }
   /** @type {Map<string, string>} a name that holds a ref's value (`const s = yield* Ref.get(state)`) → the field */
   const aliases = new Map();
+  // A name is such an alias only when every binding of it under the owner is one, of the same field: `const s =
+  // yield* Ref.get(a)` in one function and `const s = read()` in another leave `s` no alias anywhere.
+  /** @type {Map<string, Set<string>>} name → what each binding of it holds (a field, or '' for anything else) */
+  const bindings = new Map();
+  const bind = (/** @type {string} */ n, /** @type {string} */ f) => { if (!bindings.has(n)) bindings.set(n, new Set()); /** @type {Set<string>} */ (bindings.get(n)).add(f); };
+  walk(owner.node, (n, up) => {
+    if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier') {
+      let u = n.init && unwrap(n.init);
+      if (u?.type === 'YieldExpression' || u?.type === 'AwaitExpression') u = unwrap(u.argument);
+      const rg = u && u.type !== 'Identifier' ? refCall(u) : null;
+      const f = u && u.type !== 'Identifier' ? fieldOf(ctx, rg?.op === 'get' ? rg.target : u) : null;
+      bind(n.id.name, f && fields.has(f) ? f : '');
+    }
+    if (isFunction(n)) {
+      const call = up[up.length - 1];
+      const rc = call?.type === 'CallExpression' && call.arguments[1] === n ? refCall(call) : null;
+      const f = rc?.op === 'write' ? fieldOf(ctx, rc.target) : null;
+      for (const p of n.params) { const q = unwrap(p); if (q?.type === 'Identifier') bind(q.name, f && fields.has(f) && p === n.params[0] ? f : ''); }
+    }
+  });
+  const alias = (/** @type {string} */ n, /** @type {string} */ f) => { const b = bindings.get(n); if (b && b.size === 1 && b.has(f)) aliases.set(n, f); };
   /** The field a value is, read directly, through a ref's read, or through such a name. @param {Node | null | undefined} x */
   const subjectOf = (x) => {
     let u = x && unwrap(x);
@@ -194,17 +215,17 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
         // an updater's parameter is the ref's value: `Ref.update(state, s => s._tag === 'A' ? B() : s)` tests it
         const fn = rc.value && unwrap(rc.value);
         const p0 = fn && isFunction(fn) ? unwrap(fn.params[0]) : null;
-        if (p0?.type === 'Identifier') aliases.set(p0.name, f);
+        if (p0?.type === 'Identifier') alias(p0.name, f);
       }
     }
     if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
       const f = subjectOf(node.init);
-      if (f && unwrap(node.init)?.type !== 'Identifier') aliases.set(node.id.name, f);
+      if (f && unwrap(node.init)?.type !== 'Identifier') alias(node.id.name, f);
     }
     // a test of a tagged value: `state.status === 'a'`, `$is('A')(state)`, `Match.value(state).pipe(Match.tag('A', …))`
     const tt = tagTest(node, S);
     if (tt) { const f = subjectOf(tt.subject); if (f) for (const t of tt.tags) tagOf(f, '_tag').add(t); }
-    const ma = isFunction(node) ? matchArm(node, parents[parents.length - 1], parents[parents.length - 2]) : null;
+    const ma = isFunction(node) ? armOf(node, parents) : null;
     if (ma) { const f = subjectOf(ma.subject); if (f) for (const t of ma.values) tagOf(f, ma.tag).add(t); }
     if (node.type === 'AssignmentExpression' && node.operator === '=') {
       const f = fieldOf(ctx, node.left);
@@ -281,13 +302,13 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     // a write is its string, or each string a condition picks between (`t === 'dark' ? 'light' : 'dark'`), also inside
     // an updater (`setTheme(t => …)`)
     const written = new Set(f.writes.flatMap(w => stringsOf(w.value)));
-    if (isStringLiteral(f.init)) written.add(/** @type {Node} */ (f.init).value);
+    for (const x of stringsOf(f.init)) written.add(x);
     const literalWrites = f.writes.filter(w => stringsOf(w.value).length).length;
     const steered = [...f.compared].filter(v => written.has(v));
     // Written as literals and steered on; or a string field computed from elsewhere and compared against two or more values
     // (the dock's `#health = next`).
     const byLiterals = written.size >= 2 && literalWrites >= 2 && steered.length > 0;
-    const byCompare = isStringLiteral(f.init) && f.compared.size >= 2 && f.writes.length >= 2;
+    const byCompare = stringsOf(f.init).length === 1 && f.compared.size >= 2 && f.writes.length >= 2;
     if (!byLiterals && !byCompare) continue;
     const states = [...new Set([...written, ...f.compared])].sort(cmp);
     if (history && !history(f, states.length, w => stringsOf(w.value).length > 0)) continue;
@@ -489,6 +510,8 @@ function historyOf(ctx, owner, aliases) {
       walk(body.test, (u) => { if (u.type === 'Identifier' && u.name === p0.name) hit = true; });
       if (hit) return true;
     }
+    // or matches on it: `Ref.update(state, s => State.$match(s, { … }))`
+    if (body?.type === 'CallExpression' && /^\$match$/.test(String(unwrap(body.callee)?.property?.name ?? unwrap(body.callee)?.name ?? '')) && unwrap(body.arguments[0])?.type === 'Identifier' && unwrap(body.arguments[0]).name === p0?.name) return true;
     // through a named handler: every place that names it runs under a test of the value
     for (let i = w.parents.length - 1; i >= 0; i--) {
       const fn = w.parents[i];

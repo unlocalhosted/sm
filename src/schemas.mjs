@@ -9,7 +9,7 @@
 import { walk, unwrap, isStringLiteral, keyName } from './parse.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
-/** @typedef {{ enums: Map<string, string[]>, spaces: Set<string>, ctors: Set<string>, is: Set<string>, match: Set<string> }} Schemas */
+/** @typedef {{ enums: Map<string, string[]>, spaces: Set<string>, ctors: Map<string, string>, is: Set<string>, match: Set<string> }} Schemas */
 
 /** The properties a tagged union is told apart by. */
 export const TAGS = ['_tag', 'status', 'type', 'kind', 'state', 'phase', 'step'];
@@ -17,6 +17,8 @@ const REF = /^(Ref|SubscriptionRef|SynchronizedRef)$/;
 const SETS = new Set(['set', 'getAndSet', 'setAndGet']);
 const UPDATES = new Set(['update', 'updateAndGet', 'getAndUpdate', 'updateSome', 'updateSomeAndGet']);
 const MODIFIES = new Set(['modify', 'modifySome']);
+// a SynchronizedRef's effectful writes: the new value comes out of an effect sm does not read
+const EFFECT_WRITES = new Set(['updateEffect', 'updateAndGetEffect', 'getAndUpdateEffect', 'updateSomeEffect', 'updateSomeAndGetEffect', 'getAndUpdateSomeEffect', 'modifyEffect', 'modifySomeEffect', 'setAndGetEffect']);
 
 /** The last name of a callee (`z.enum` → enum, `Eff.Data.taggedEnum` → taggedEnum). @param {Node | null | undefined} c */
 const last = (c) => { const u = unwrap(c); return u?.type === 'Identifier' ? u.name : u?.type === 'MemberExpression' && !u.computed ? keyName(u.property) : null; };
@@ -27,7 +29,7 @@ const strings = (/** @type {Node[]} */ xs) => xs.map(x => unwrap(x)).filter(isSt
 /** The file's schemas. @param {Node} program @returns {Schemas} */
 export function indexSchemas(program) {
   /** @type {Schemas} */
-  const s = { enums: new Map(), spaces: new Set(), ctors: new Set(), is: new Set(), match: new Set() };
+  const s = { enums: new Map(), spaces: new Set(), ctors: new Map(), is: new Set(), match: new Set() };
   let zod = false, effect = false;
   for (const st of program.body) if (st.type === 'ImportDeclaration') {
     const from = String(st.source?.value ?? '');
@@ -57,7 +59,7 @@ export function indexSchemas(program) {
       const k = keyName(p.key), v = unwrap(p.value);
       const local = v?.type === 'Identifier' ? v.name : null;
       if (!k || !local) continue;
-      if (k === '$is') s.is.add(local); else if (k === '$match') s.match.add(local); else if (/^[A-Z]/.test(k)) s.ctors.add(local);
+      if (k === '$is') s.is.add(local); else if (k === '$match') s.match.add(local); else if (/^[A-Z]/.test(k)) s.ctors.set(local, k);   // `{ Loading: mkLoading }`: the tag is the key
     }
   });
   // a tagged enum made in another file: its namespace is known by what is called on it here (`State.$match(…)`)
@@ -98,14 +100,17 @@ export function taggedValues(v, s) {
   const u = v && unwrap(v);
   if (!u) return [];
   if (u.type === 'ObjectExpression') {
+    // every tag the object sets: `{ type: 'upload', status: 'loading' }` is a `type` and a `status`
+    /** @type {[string, string][]} */
+    const out = [];
     for (const p of u.properties) {
       if (p.type !== 'Property' || p.computed) continue;
       const k = keyName(p.key);
       if (!k || !TAGS.includes(k)) continue;
       const val = plainValues(p.value, s);
-      if (val.length === 1) return [[k, val[0]]];
+      if (val.length === 1) out.push([k, val[0]]);
     }
-    return [];
+    return out;
   }
   const mw = u.type === 'CallExpression' ? matchWrite(u, s) : null;
   if (mw) return mw.arms.flatMap(a => a.keeps ? [] : taggedValues(a.body, s));
@@ -115,7 +120,7 @@ export function taggedValues(v, s) {
       const k = keyName(c.property);
       if (k && /^[A-Z]/.test(k)) return [['_tag', k]];
     }
-    if (c?.type === 'Identifier' && s.ctors.has(c.name)) return [['_tag', c.name]];
+    if (c?.type === 'Identifier' && s.ctors.has(c.name)) return [['_tag', /** @type {string} */ (s.ctors.get(c.name))]];
   }
   if (u.type === 'ConditionalExpression') return [...taggedValues(u.consequent, s), ...taggedValues(u.alternate, s)];
   if ((u.type === 'ArrowFunctionExpression' || u.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') return taggedValues(u.body, s);
@@ -137,10 +142,20 @@ export function refCall(node) {
   if (SETS.has(op)) return { op: 'write', target, value: node.arguments[1] ? unwrap(node.arguments[1]) : null };
   if (UPDATES.has(op)) return { op: 'write', target, value: node.arguments[1] ? unwrap(node.arguments[1]) : null };
   if (MODIFIES.has(op)) {
+    // `Ref.modify(r, s => [out, next])`, also `s => test ? [a, x] : [b, s]`: an updater whose answer is each pair's second
     const f = unwrap(node.arguments[1]);
-    const body = f && (f.type === 'ArrowFunctionExpression' || f.type === 'FunctionExpression') && f.body?.type !== 'BlockStatement' ? unwrap(f.body) : null;
-    return { op: 'write', target, value: body?.type === 'ArrayExpression' ? unwrap(body.elements[1]) : null };
+    if (!f || (f.type !== 'ArrowFunctionExpression' && f.type !== 'FunctionExpression') || f.body?.type === 'BlockStatement') return { op: 'write', target, value: null };
+    /** @param {Node | null | undefined} b @returns {Node | null} */
+    const second = (b) => {
+      const x = b && unwrap(b);
+      if (x?.type === 'ArrayExpression') return x.elements[1] ? unwrap(x.elements[1]) : null;
+      if (x?.type === 'ConditionalExpression') { const c = second(x.consequent), a = second(x.alternate); return c && a ? { ...x, consequent: c, alternate: a } : null; }
+      return null;
+    };
+    const next = second(f.body);
+    return { op: 'write', target, value: next ? { ...f, body: next } : null };
   }
+  if (EFFECT_WRITES.has(op)) return { op: 'write', target, value: null };
   return null;
 }
 
@@ -157,26 +172,31 @@ export function refMade(init) {
 /**
  * The tags a test names about a value: `$is('A')(x)` / `State.$is('A')(x)`, `State.$match(x, { A, B })`,
  * `$match({ A, B })(x)`, `Match.value(x).pipe(Match.tag('A', …), Match.tags({ B }))`. Each as [subject, tags].
- * @param {Node} node @param {Schemas} s @returns {{ subject: Node, tags: string[] } | null}
+ * @param {Node} node @param {Schemas} s @returns {{ subject: Node, tags: string[], kind: 'is' | 'match' | 'Match' } | null}
  */
 export function tagTest(node, s) {
+  return tagTestOf(node, s);
+}
+
+/** @param {Node} node @param {Schemas} s @returns {{ subject: Node, tags: string[], kind: 'is' | 'match' | 'Match' } | null} */
+function tagTestOf(node, s) {
   if (node.type !== 'CallExpression') return null;
   const c = unwrap(node.callee);
   const isIs = (/** @type {Node} */ x) => (x?.type === 'Identifier' && s.is.has(x.name)) || (x?.type === 'MemberExpression' && !x.computed && keyName(x.property) === '$is' && s.spaces.has(/** @type {string} */ (last(x.object))));
   const isMatch = (/** @type {Node} */ x) => (x?.type === 'Identifier' && s.match.has(x.name)) || (x?.type === 'MemberExpression' && !x.computed && keyName(x.property) === '$match' && s.spaces.has(/** @type {string} */ (last(x.object))));
   const keys = (/** @type {Node} */ o) => unwrap(o)?.type === 'ObjectExpression' ? unwrap(o).properties.map((/** @type {Node} */ p) => keyName(p.key)).filter(Boolean) : [];
   // $is('A')(x)
-  if (c?.type === 'CallExpression' && isIs(unwrap(c.callee)) && node.arguments[0]) return { subject: unwrap(node.arguments[0]), tags: strings(c.arguments) };
+  if (c?.type === 'CallExpression' && isIs(unwrap(c.callee)) && node.arguments[0]) return { subject: unwrap(node.arguments[0]), tags: strings(c.arguments), kind: 'is' };
   // State.$match(x, { A, B }) and $match({ A, B })(x)
-  if (isMatch(c) && node.arguments.length >= 2) return { subject: unwrap(node.arguments[0]), tags: keys(node.arguments[1]) };
-  if (c?.type === 'CallExpression' && isMatch(unwrap(c.callee)) && node.arguments[0]) return { subject: unwrap(node.arguments[0]), tags: keys(c.arguments[0]) };
+  if (isMatch(c) && node.arguments.length >= 2) return { subject: unwrap(node.arguments[0]), tags: keys(node.arguments[1]), kind: 'match' };
+  if (c?.type === 'CallExpression' && isMatch(unwrap(c.callee)) && node.arguments[0]) return { subject: unwrap(node.arguments[0]), tags: keys(c.arguments[0]), kind: 'match' };
   // Match.value(x).pipe(Match.tag('A', …), …)
   if (c?.type === 'MemberExpression' && keyName(c.property) === 'pipe') {
     const v = unwrap(c.object);
     if (v?.type === 'CallExpression' && last(v.callee) === 'value' && owner(v.callee) === 'Match' && v.arguments[0]) {
       const tags = node.arguments.map((/** @type {Node} */ a) => unwrap(a)).filter((/** @type {Node} */ a) => a?.type === 'CallExpression' && owner(a.callee) === 'Match')
         .flatMap((/** @type {Node} */ a) => last(a.callee) === 'tag' ? strings(a.arguments) : last(a.callee) === 'tags' ? keys(a.arguments[0]) : []);
-      return { subject: unwrap(v.arguments[0]), tags };
+      return { subject: unwrap(v.arguments[0]), tags, kind: 'Match' };
     }
   }
   return null;
@@ -186,7 +206,8 @@ export function tagTest(node, s) {
 export function keepsTag(v, k) {
   let u = v && unwrap(v);
   if (u && (u.type === 'ArrowFunctionExpression' || u.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') u = unwrap(u.body);
-  return u?.type === 'ObjectExpression' && u.properties[0]?.type === 'SpreadElement' && !u.properties.some((/** @type {Node} */ p) => p.type === 'Property' && keyName(p.key) === k);
+  // a spread anywhere, `{ ...s, data }` or `{ data, ...s }`, and no tag of its own: the tag is the spread's
+  return u?.type === 'ObjectExpression' && u.properties.some((/** @type {Node} */ p) => p.type === 'SpreadElement') && !u.properties.some((/** @type {Node} */ p) => p.type === 'Property' && keyName(p.key) === k);
 }
 
 /**
@@ -265,14 +286,46 @@ export function isWait(n) {
   if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await)) return true;
   if (n.type !== 'YieldExpression' || !n.delegate) return false;
   const a = unwrap(n.argument);
-  if (!a || refCall(a)) return false;
+  if (!a || refCall(a) || refMade(a) !== undefined) return false;
   if (a.type === 'CallExpression' && matchSubject(a)) {
-    const quick = (/** @type {Node} */ arm) => {
-      const f = unwrap(arm.arguments?.[arm.arguments.length - 1]);
-      const b = f && (f.type === 'ArrowFunctionExpression' || f.type === 'FunctionExpression') && f.body?.type !== 'BlockStatement' ? unwrap(f.body) : null;
+    /** an arm that only writes a ref or does nothing: `() => Ref.set(r, B())`, `() => Effect.void` @param {Node | null | undefined} f */
+    const quick = (f) => {
+      const g = f && unwrap(f);
+      const b = g && (g.type === 'ArrowFunctionExpression' || g.type === 'FunctionExpression') && g.body?.type !== 'BlockStatement' ? unwrap(g.body) : null;
       return !!b && (refCall(b)?.op === 'write' || (b.type === 'MemberExpression' && owner(b) === 'Effect' && ['void', 'unit'].includes(/** @type {string} */ (keyName(b.property)))));
     };
-    return !a.arguments.every((/** @type {Node} */ x) => { const u = unwrap(x); return u?.type === 'CallExpression' && owner(u.callee) === 'Match' && quick(u); });
+    return !a.arguments.every((/** @type {Node} */ x) => {
+      const u = unwrap(x);
+      // `Match.exhaustive`, `Match.orElseAbsurd`: no arm of its own
+      if (u?.type === 'MemberExpression' && owner(u) === 'Match') return true;
+      if (u?.type !== 'CallExpression' || owner(u.callee) !== 'Match') return false;
+      // `Match.tags({ A: () => …, B: () => … })`: each value is an arm
+      if (last(u.callee) === 'tags') { const o = unwrap(u.arguments[0]); return o?.type === 'ObjectExpression' && o.properties.every((/** @type {Node} */ p) => p.type === 'Property' && quick(p.value)); }
+      return quick(u.arguments[u.arguments.length - 1]);
+    });
   }
   return true;
+}
+
+/**
+ * The subject and tag an Effect `$match` arm runs under: `State.$match(x, { A: (a) => … })`, `$match(x, { … })`,
+ * `$match({ … })(x)`, by the name `$match`. For the arm function and its parents. @param {Node} fn @param {Node[]} parents
+ * @returns {{ subject: Node, tag: string, values: string[] } | null}
+ */
+export function dollarMatchArm(fn, parents) {
+  const prop = parents[parents.length - 1], obj = parents[parents.length - 2], call = parents[parents.length - 3];
+  if (prop?.type !== 'Property' || prop.computed || unwrap(prop.value) !== fn || obj?.type !== 'ObjectExpression' || call?.type !== 'CallExpression') return null;
+  const tag = keyName(prop.key);
+  if (!tag) return null;
+  // `$match(x, { … })` / `State.$match(x, { … })`
+  if (last(call.callee) === '$match' && call.arguments[1] && unwrap(call.arguments[1]) === obj && call.arguments[0]) return { subject: unwrap(call.arguments[0]), tag: '_tag', values: [tag] };
+  // `$match({ … })(x)`
+  const outer = parents[parents.length - 4];
+  if (last(call.callee) === '$match' && unwrap(call.arguments[0]) === obj && outer?.type === 'CallExpression' && unwrap(outer.callee) === call && outer.arguments[0]) return { subject: unwrap(outer.arguments[0]), tag: '_tag', values: [tag] };
+  return null;
+}
+
+/** A pattern-match arm (ts-pattern `.with`, Effect `Match.tag`, `$match`): it runs where the match is, under its tag. @param {Node} fn @param {Node[]} parents */
+export function armOf(fn, parents) {
+  return matchArm(fn, parents[parents.length - 1], parents[parents.length - 2]) ?? dollarMatchArm(fn, parents);
 }

@@ -24,9 +24,9 @@ your code ──read──▶ machines it finds ──write──▶ .state/mach
 1. sm parses your files and looks for values whose next state depends on their current state. A wizard's step counts; a tab bar does not, because any tab can follow any other.
 2. Each machine gets a JSON table in `.state/machines/` listing its states and the events that move between them.
 3. `sm check` compares the code against its table and runs the bug checks below, including on state that has no table.
-4. `sm prove` uses [everystate](https://www.npmjs.com/package/everystate) to test every order of events against the tables and print the exact steps that let a late answer land or break a promise you added (such as "the notice only shows while sending"). To run [tla-ts](https://github.com/aidenybai/tla-ts) or [Spock](https://spock.leostera.dev/) instead, install it and pass `--prover tla-ts` or `--prover spock`, or set `"prover"` in `.state/config.json`. All three give the same verdicts on the same tables.
+4. `sm prove` uses [everystate](https://www.npmjs.com/package/everystate) to test every order of events against the tables and print the exact steps that let a late answer land or break a promise you added (such as "the notice only shows while sending"). To run [tla-ts](https://github.com/aidenybai/tla-ts) or [Spock](https://spock.leostera.dev/) instead, install it and pass `--prover tla-ts` or `--prover spock`, or set `"prover"` in `.state/config.json`. All three give the same verdicts on the same tables, except that Spock cannot read a promise written as raw TLA+.
 
-sm also finds machines written with Zod or Effect: a union tagged on `status`, `_tag` or `type`, a `z.enum` value, an Effect tagged enum, or a value kept in an Effect `Ref` that a module or a class holds. It reads them; it never changes your code.
+sm also finds machines written with Zod or Effect: a union tagged on `status`, `_tag` or `type`, a `z.enum` value, an Effect tagged enum, or a value kept in an Effect `Ref` that a module or a class holds (a `Ref` made inside a function is not read yet). It reads them; it never changes your code.
 
 ## Setup
 
