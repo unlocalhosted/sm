@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (2026-12-11)
+
+0.15.0 was tagged but never published to npm; its changes, listed below, reach npm with this release.
 
 - **A test in an `else if` counts as a guard.** When the first branch of an `if` set the state, the test in the
   `else if` was read as stale, and its write was reported as having no guard. Each branch now reads the state as it
