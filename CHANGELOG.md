@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **A test in an `else if` counts as a guard.** When the first branch of an `if` set the state, the test in the
+  `else if` was read as stale, and its write was reported as having no guard. Each branch now reads the state as it
+  was before the `if`, as a ternary's arms already did.
+- **Drafts mark where the code ends.** A state that some write enters and nothing in the code leaves (a lesson's
+  `complete`) is drafted as `final: true`, with a note saying so. Before, the graph checks reported it as a dead end
+  and every state before it as a latch. A state whose name says something went wrong (`error`, `uploadFailed`,
+  `timedOut`) is still left open, so a failure with no way out is still reported.
+- **A phase whose start depends on something is drafted.** `useState(done ? 'laid' : 'predict')` was skipped with
+  "its values are numbers". It is now drafted from the last arm, and the other is listed as open. A start sm cannot
+  read at all now says that, instead of blaming numbers.
+- **The fix for a numbered machine says what works.** A table cannot hold numbered states yet, so the fix no longer
+  points at `sm draft`, which refuses them: it says to name the steps, or keep the value in the baseline.
+- **`check --text` counts the advice it hides.** It said "no findings" when the JSON held advice. With `--advice` it
+  lists advice; without, it says how many there are.
+- **`sm`, `sm --help` and `sm help` list the commands; `sm --version` prints the version.**
+
 ## 0.15.0 (2026-12-10)
 
 - **`sm prove` can run tla-ts or Spock.** `--prover tla-ts` or `--prover spock` (or `"prover"` in

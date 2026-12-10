@@ -621,6 +621,49 @@ three new ones found, every other finding the same, key by key.
 
 **Media hooks.** One machine proved three ways: the same counterexample steps printed by everystate, tla-ts and Spock.
 
+## 22. Run on a private learning app (2026-12-11)
+
+**The itch.** The owner asked to install sm on a private React app of theirs, see what it files, say whether each
+issue is right, and fix what sm gets wrong. The app teaches algorithms: about 3,700 source files, most of them lessons
+that move a learner through phases.
+
+**What it filed.** `init` took 43 seconds, wrote 539 tables and saved 33 findings as known. A check with nothing
+hidden gave 2,102 findings: 33 errors and 2,069 pieces of advice.
+
+**Which were right.** Read against the code, one by one:
+- Two `pointer-pair` errors are real. Two sliders add window listeners on pointerdown and remove them only on
+  pointerup. When the browser takes a touch for a scroll it sends pointercancel and no pointerup, and the slider keeps
+  following the pointer.
+- The `stale-answer` error on the password reset is a real order: submit the code, press "send another" while it is
+  checked, and the answer moves the page to the "done" step. sm's fix is wrong there, though. That answer says the
+  password was changed, and ignoring it would hide that. The right fix is to disable the way out while the code is
+  checked.
+- The `timer-handle` error is true and harmless: the timer only takes away a red flash that a wrong tap added.
+- Of the 29 values reported as machines with no table, 27 are steps and phases a person would call a machine. Two
+  hold a step's caption text and are not.
+- 1,513 of the 2,069 pieces of advice were sm reporting on tables it had drafted itself.
+
+**What sm got wrong, and the fixes.**
+- A test in an `else if` was read as stale when the first branch had set the state, so a guarded write was reported
+  as unguarded. Each branch now reads the state as it was before the `if`, as a ternary's arms already did.
+- Drafts never marked where the code ends. A lesson's last phase came back as a dead end and every phase before it as
+  a latch. A state that some write enters and nothing in the code leaves is now drafted as final, unless its name says
+  something went wrong.
+- A phase whose start depends on a prop was skipped with "its values are numbers". It is now drafted from the last
+  arm, with the other arm listed as open.
+- The fix for a numbered machine pointed at `sm draft`, which refuses numbered machines, and a hand-written table
+  cannot hold numbered states either (checked: `"0"` is refused as a state name). The fix now says what works today.
+- `check --text` printed "no findings" while the JSON held advice, so a file looked clean. It now counts the advice
+  it hides.
+- `sm --help`, `sm help` and `sm --version` were refused as unknown.
+
+**The proof.** The same copy of the app at the same commit, run from scratch with the fixed sm: 1,121 findings where
+there were 2,102. `init` writes 542 tables (three more). Advice on sm's own drafts went from 1,513 to 527. Errors went
+from 33 to 30. The four bug reports are unchanged, and three values that start with a choice now have tables. Two new
+tests fail on the old code and pass on the new one. sm's full suite on vm-agent: 211 pass, 0 fail, 14 skipped (225 tests, 88 s).
+
+**Media hooks.** The before and after counts by rule, as two bars per rule.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -651,6 +694,20 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
+
+- From the run on a private learning app (chapter 22, 2026-12-11):
+  - A table cannot hold numbered states (`0`, `1`, `2`), so 22 step counters there stay errors with no table, and the
+    only ways out are renaming the steps in code or the baseline. Tables need numbered states, bound by number.
+  - A phase that starts from a value sm cannot read (`useState(init.lit)`) is not drafted. Flags in the same spot
+    are drafted with a note; a phase could be drafted the same way.
+  - No check for side effects inside a state updater. One handler called two setters and started a timer inside
+    `setX(prev => …)`; under React's StrictMode, in development, the updater runs twice and a wrong edge was added
+    twice. A rule could report any setter call, timer or request inside an updater.
+  - `stale-answer`'s fix says to ignore a late answer. For an answer that changed something on the server (a password
+    reset), ignoring it hides what happened; the fix should name the other way: stop the way out while it is pending.
+  - 461 "no way home" notes remain. They come from writes with no guard: draft puts each in as possible from every
+    state, so the last phase gets a way out and is never marked final. The notes are true of the table and say little
+    the `source-unknown` notes do not.
 
 - A Zod or Effect schema only names states (2026-12-10). Two uses are parked until the work on it is picked up:
   the schema as the full list of states (a declared state nothing sets, a set value the schema does not allow), and
@@ -759,3 +816,7 @@ what exists, and in the order it should be built:
 - `sm prove` can check the tables with tla-ts or Spock instead of everystate, and on plumb all three agree on all 61
   checks. sm also finds machines kept as Zod enums, tagged unions and Effect refs, and an outside audit's 15 real
   problems with it are fixed. [Chapter 21](#21-other-checkers-and-machines-written-with-zod-or-effect-2026-12-10)
+- Run on a private learning app of 3,700 files: six things sm got wrong are fixed. A guard in an `else if` counts,
+  drafts mark where the code ends, a phase that starts with a choice is drafted, `check --text` counts the advice it
+  hides, and `sm --help` and `--version` work. The app's findings went from 2,102 to 1,121, with the same four bug
+  reports. [Chapter 22](#22-run-on-a-private-learning-app-2026-12-11)

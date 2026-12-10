@@ -53,7 +53,7 @@ Commit the `.state/` folder that `init` creates. `init` finds your source folder
 | `sm/timer-overlap` | You click Copy twice within the delay, and the first timer clears "Copied" early |
 | `sm/double-submit` | You press Create twice before it answers, and get two records |
 | `sm/stale-closure` | After an await or timer, a setter computes the next value from state captured in an earlier render and overwrites changes made meanwhile |
-| `sm/implicit-machine` | A value that acts like a machine has no table yet (`init` and `sync` write one) |
+| `sm/implicit-machine` | A value that acts like a machine has no table yet (`init` and `sync` write one when they can read its states; numbered steps need names first) |
 
 Four more rules run by default as advice (included in JSON and SARIF output without failing `sm check`): `sm/copied-once` flags request data copied into `useState` or `useForm` `defaultValues` before it has loaded, `sm/not-ready` flags code that reads a field right after starting an unawaited async step that sets it, `sm/timer-leak` flags intervals or timers left running past cleanup, and `sm/not-observed` flags a component reading a MobX observable during render without `observer(...)`.
 
