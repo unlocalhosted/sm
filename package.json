@@ -1,6 +1,6 @@
 {
   "name": "@unlocalhosted/sm",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "Finds the state machines in your code and the bugs in them, without running it. Answers in JSON, for coding agents.",
   "license": "MIT",
   "author": "Vijay Singh",

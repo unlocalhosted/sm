@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 (2026-12-10)
 
 - **`sm prove` can run tla-ts or Spock.** `--prover tla-ts` or `--prover spock` (or `"prover"` in
   `.state/config.json`) checks the tables with that checker instead of everystate. Each is an optional peer
