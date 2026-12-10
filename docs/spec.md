@@ -122,7 +122,10 @@ Top level (`Machine`):
 |---|---|---|---|
 | `ifLeft` | yes | `'drop'` or `'handOff'` | what the code does with a result that lands after its state was left: discard it, or hand it to something outside the owner (a host callback, History) |
 
-Naming: state names, event names and flight names match `^[a-z][a-zA-Z0-9]*$` (lower camel case). An unknown key
+Naming: state names, event names and flight names match `^[a-z][a-zA-Z0-9]*$` (lower camel case). A sidecar (13)
+may also name its states as the code spells them, and a sidecar bound to a field the code sets with whole numbers names
+them `"0"`, `"1"`, `"2"` (2026-12-11): a write of `2` is the state `"2"`, `step + 1` and `s => s - 1` are read from
+each state the field can be in, and `step >= 2` is a test that holds in the states it names. An unknown key
 anywhere is an error. A key written twice in one object literal is an error (JavaScript allows it; the tool does not).
 
 ### 1.3 Semantics
@@ -659,7 +662,7 @@ at the named state's key. Reachability uses BFS over states in sorted order, eve
 |---|---|---|---|
 | `sm/graph-unreachable` | a state not reachable from `initial` by following `on` edges | `` `<state>` can never be entered: no path from `<initial>` reaches it. `` | `` Add a transition into `<state>` from a reachable state, or remove it. `` Example: overlay #25, the walkthrough's steps with no entry. |
 | `sm/graph-dead-end` | a non-final state whose `on` is empty or absent | `` `<state>` has no way out and is not final. `` | `` Add transitions out of `<state>`, or mark it `final: true` if nothing can happen after it. `` Example: overlay #17's `fallback` must say `final: true`. |
-| `sm/graph-no-way-home` | a non-final state from which neither `initial` nor any final state is reachable | `` From `<state>` there is no path back to `<initial>` or to a final state: a latch. `` | `` Add the event that ends it (a restart, a reset), or mark the end of the road `final: true`. `` Example: overlay #16, `batched = false` forever; engine #3, a failed host Session never evicted. |
+| `sm/graph-no-way-home` | the non-final states from which neither `initial` nor any final state is reachable: one finding per machine, at the first of them, key detail `latch` (2026-12-11; one per state before) | `` From `<state>`, `<state>` and `<state>` there is no path back to `<initial>` or to a final state: latches. `` | `` Add the event that ends it (a restart, a reset), or mark the end of the road `final: true`. `` Example: overlay #16, `batched = false` forever; engine #3, a failed host Session never evicted. |
 | `sm/graph-cancel-gap` | a cancel event in neither `on` nor `ignores` of a non-final state | `` `<state>` does not decide what `<event>` does. `` | `` Add `<event>: '<target>'` to its `on`, or `'<event>'` to its `ignores` with a comment saying why. `` Example: overlay #1 risk 1, `writing` with no answer for Esc. |
 | `sm/graph-flight-no-landing` | a state with `flight` whose `on` has only cancel events (or none) | `` Flight `<flight>` can never land: `<state>` has no non-cancel event out. `` | `` Add the event the result sends (`landed`, `failed`). `` |
 
@@ -2837,6 +2840,29 @@ starts the next round, and it goes on after the effect has ended.`` Fix: a flag 
 starting again.
 
 Not read yet: `requestAnimationFrame` loops; a timer started in a class component; a handle kept in a map or list.
+
+#### 21.3.5 `sm/impure-updater`: an updater that does something twice (2026-12-11)
+
+React calls a state updater (`setX(prev => …)`) twice in StrictMode during development, and may call it again when a
+render is redone, so an updater may only work out the next value. The rule (`src/rules/impure-updater.mjs`, no table)
+reads each updater passed to a setter of the component's own `useState` or `useReducer`, and what the updater itself
+calls (a function written inside it, a timer's callback, is not run by it):
+
+- **error**: another setter given an updater that does not give the same state twice (an append `[...t, x]`, a count
+  `s + n`, a toggle), a reducer's `dispatch`, or a timer (`setTimeout`, `requestAnimationFrame`, a helper named
+  `after…` or `schedule…`). The state ends up different, or changes again later.
+- **advice**: a call that acts outside the state by its name (`play…`, `report…`, `track…`, `on…`, `notify…`,
+  `navigate…`): a sound or a report happens twice.
+- **not reported**: a setter given a plain value (the same value twice), or an updater that gives the same result
+  twice: it returns its argument or a value that does not read it, `Math.max(prev, x)`, `new Set(prev).add(x)`,
+  `{ ...prev, k: v }`, a `filter`, or keeps its argument when a test of it says it is done
+  (`prev.includes(x) ? prev : [...prev, x]`).
+
+Message: ``The updater passed to `setItems` also calls `setTray`. React runs an updater twice in StrictMode
+during development, and may run it again when it redoes a render, so this runs twice, and it does not give the same
+result twice.`` Fix: keep the updater to the next value, decide the rest in the handler from the state the render read
+(or a ref), and call the others there. Measured on a private learning app of 3,700 files: 28 errors and 121 advice
+(almost all a sound played inside an updater); every error read by hand doubled something. On seven public apps: none.
 
 ### 21.4 How a component is used by the files that render it (2026-12-04)
 

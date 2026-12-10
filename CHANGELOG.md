@@ -12,8 +12,19 @@
 - **A phase whose start depends on something is drafted.** `useState(done ? 'laid' : 'predict')` was skipped with
   "its values are numbers". It is now drafted from the last arm, and the other is listed as open. A start sm cannot
   read at all now says that, instead of blaming numbers.
-- **The fix for a numbered machine says what works.** A table cannot hold numbered states yet, so the fix no longer
-  points at `sm draft`, which refuses them: it says to name the steps, or keep the value in the baseline.
+- **Tables hold numbered steps.** A step counted `0`, `1`, `2` gets a table whose states are `"0"`, `"1"`, `"2"`:
+  `sm draft` writes it, `step + 1` and `s => s - 1` are read from each state the step can be in, and `step >= 2` is
+  a test. Before, a numbered table written by hand was accepted and none of its writes were checked.
+- **A handler called from another handler runs in its caller's state.** `onCorrect` drawn under
+  `stage === 'predict'` calls `animate()`: `animate` leaves `predict`. sm stopped at the first call and drafted the
+  write from every state, which made most of a lesson's states look like they could never get back.
+- **New rule `sm/impure-updater`.** An updater (`setX(prev => …)`) that appends through another setter, dispatches,
+  or starts a timer is an error: React runs updaters twice in StrictMode. One that plays a sound or calls a callback
+  is advice. One that gives the same result twice (`Math.max`, a guarded append, a plain value) is not reported.
+- **A late answer that changed the server is not dropped.** When the late request is `signIn`, `save`, a mutation or
+  a `POST`, the `stale-answer` fix says to keep the person waiting while it is out, instead of ignoring the answer.
+- **One "no way home" finding per machine,** naming every state that cannot get back. Its key detail is now `latch`.
+- **A value that holds caption sentences is not a machine.**
 - **`check --text` counts the advice it hides.** It said "no findings" when the JSON held advice. With `--advice` it
   lists advice; without, it says how many there are.
 - **`sm`, `sm --help` and `sm help` list the commands; `sm --version` prints the version.**

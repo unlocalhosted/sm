@@ -664,6 +664,38 @@ tests fail on the old code and pass on the new one. sm's full suite on vm-agent:
 
 **Media hooks.** The before and after counts by rule, as two bars per rule.
 
+## 23. Closing the four gaps from the learning app (2026-12-11)
+
+**The itch.** Chapter 22 left four things open, and the owner wanted them fixed before sending sm out for testing:
+22 step counters with no possible table, no check for an updater that does things twice, a late-answer fix that would
+hide a password change, and 461 notes saying a state could never get back.
+
+**How we found the system behind them.** The 461 notes were one problem. A handler such as `animate` was called only
+from another handler, `onCorrect`, which was drawn under `stage === 'predict'`. sm looked one step up, found no test,
+and drafted `animate`'s write as possible from every state. With every state able to jump forward and nothing going
+back, each state was reported as stuck. Twenty lines of code showed it the same way.
+
+**What we chose.**
+- sm now follows the call: a handler called from another handler starts in the state its caller was drawn in,
+  unless the caller waited or set the state before the call.
+- Tables hold numbered steps (`"0"`, `"1"`, `"2"`). Trying it showed something worse than the gap said: a numbered
+  table written by hand was accepted, and none of its writes were checked at all. Now a missing `1 → 2` is reported.
+- The new updater check first reported 58 places, most of them harmless: `setCompleted(true)` gives the same result
+  however often it runs. It now reports only what changes when run twice (an append, a count, a timer, a dispatch),
+  and lists a sound played twice as advice. 28 errors; every one read by hand doubled something real, such as a tweet
+  added twice or a chip moved to the tray twice.
+- The late-answer fix reads the name of what was awaited. `signIn`, `save`, a mutation or a `POST` changed
+  something, so the fix says to keep the person waiting instead of ignoring the answer.
+- The remaining latch notes are true (a lesson only moves forward), so they now come as one note per machine.
+
+**The proof.** On the same app, from a fresh copy: machines with no table went from 26 to 2, "no way home" notes from
+461 to 108, and all findings from 1,121 to 862, 149 of which are the new check. Each fix has a test that fails on the
+code before it (6 of 6). sm's full suite on vm-agent: 215 pass, 0 fail, 14 skipped. Seven public apps: no new error,
+every finding the same. Plumb keeps all 61 checks under everystate, tla-ts and Spock.
+
+**Media hooks.** The lesson table before and after: eleven states with a way out to everywhere and none back, then a
+straight line from `predict` to `done`.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -695,19 +727,15 @@ what exists, and in the order it should be built:
 
 ## Open gaps
 
-- From the run on a private learning app (chapter 22, 2026-12-11):
-  - A table cannot hold numbered states (`0`, `1`, `2`), so 22 step counters there stay errors with no table, and the
-    only ways out are renaming the steps in code or the baseline. Tables need numbered states, bound by number.
+- From the run on a private learning app (chapters 22 and 23, 2026-12-11):
   - A phase that starts from a value sm cannot read (`useState(init.lit)`) is not drafted. Flags in the same spot
     are drafted with a note; a phase could be drafted the same way.
-  - No check for side effects inside a state updater. One handler called two setters and started a timer inside
-    `setX(prev => …)`; under React's StrictMode, in development, the updater runs twice and a wrong edge was added
-    twice. A rule could report any setter call, timer or request inside an updater.
-  - `stale-answer`'s fix says to ignore a late answer. For an answer that changed something on the server (a password
-    reset), ignoring it hides what happened; the fix should name the other way: stop the way out while it is pending.
-  - 461 "no way home" notes remain. They come from writes with no guard: draft puts each in as possible from every
-    state, so the last phase gets a way out and is never marked final. The notes are true of the table and say little
-    the `source-unknown` notes do not.
+  - 495 notes say a write has no guard naming the state it leaves. Most are timers (`after(1200, () =>
+    setPhase('find-bug'))`): the person can move the phase in those 1.2 seconds, so the note is true, but one note per
+    timer is a lot to read.
+  - Whether a request changed the server is read from the name of what is awaited. A write named `fetchResult` or a
+    read named `submitQuery` is taken by its name.
+  - The updater check's advice (121 there, almost all `playSound`) is a flood when an app plays sounds in updaters.
 
 - A Zod or Effect schema only names states (2026-12-10). Two uses are parked until the work on it is picked up:
   the schema as the full list of states (a declared state nothing sets, a set value the schema does not allow), and
@@ -820,3 +848,6 @@ what exists, and in the order it should be built:
   drafts mark where the code ends, a phase that starts with a choice is drafted, `check --text` counts the advice it
   hides, and `sm --help` and `--version` work. The app's findings went from 2,102 to 1,121, with the same four bug
   reports. [Chapter 22](#22-run-on-a-private-learning-app-2026-12-11)
+- Numbered steps get tables, a handler called from another handler is read in its caller's state, a new check finds
+  updaters that do things twice, and a late answer that changed the server is no longer to be dropped. On the same
+  app, findings went from 1,121 to 862. [Chapter 23](#23-closing-the-four-gaps-from-the-learning-app-2026-12-11)
