@@ -237,6 +237,45 @@ export function storyOf(trace, fields, looped) {
 }
 
 /**
+ * The same checks in Spock's language: one file, one model per check, checked in one call; only the checks whose
+ * verdict is not cached run. @param {import('./prover/index.mjs').Prover} prover @param {string} dir @param {string} name
+ * @param {Member[]} members @param {Link[]} links @param {Promise_[]} promises @param {number} bound
+ */
+async function checkSpock(prover, dir, name, members, links, promises, bound) {
+  const { buildSpockModel, decodeSpockTrace } = await import('./prover/spock-model.mjs');
+  const { source, checks, fields, names } = buildSpockModel(members, links, promises, bound);
+  const file = `${name}.spock`;
+  writeFileSync(join(dir, file), source);
+  const cacheDir = join(dir, '..', 'cache', 'models');
+  const who = `${prover.name}@${prover.version}`;
+  /** @type {Map<string, any>} */
+  const got = new Map();
+  let all = null;
+  for (const ch of checks) {
+    if (!ch.model) continue;
+    got.set(ch.model, await cached(cacheDir, who, [source, ch.model], async () => {
+      all ??= await /** @type {NonNullable<typeof prover.runAll>} */ (prover.runAll)(dir, file);
+      const j = all.reports.get(ch.model);
+      if (!j) return { status: 'error', message: all.stderr.split('\n').slice(-4).join(' ') || 'Spock gave no answer' };
+      const k = j.outcome?.kind;
+      const status = k === 'ok' ? 'ok' : k === 'invariant' || k === 'step_property' ? 'invariant' : k === 'property' ? 'liveness' : 'error';
+      return { status, distinct: j.distinct ?? null, ...(j.trace ? { trace: decodeSpockTrace(j.trace, names, fields) } : {}), ...(status === 'error' ? { message: `spock: ${j.outcome?.message ?? k}` } : {}) };
+    }));
+  }
+  let distinct = null;
+  const results = [];
+  for (const ch of checks) {
+    const base = { name: ch.name, kind: ch.kind, why: ch.why };
+    const r = ch.model ? got.get(ch.model) : { status: 'error', message: ch.message };
+    if (r.distinct != null) distinct = Math.max(distinct ?? 0, r.distinct);
+    if (r.status === 'ok') results.push({ ...base, status: 'kept' });
+    else if (r.status === 'invariant' || r.status === 'liveness') results.push({ ...base, status: 'broken', story: storyOf(r.trace ?? [], fields, r.status === 'liveness'), reproduce: reproduction(r.trace ?? [], fields, members, ch.name) });
+    else results.push({ ...base, status: 'error', message: String(r.message) });
+  }
+  return { results, distinct };
+}
+
+/**
  * Spec 19.4: the counterexample as calls on the code, in the order the checker found. Each step the person (or code)
  * takes becomes a call of the method that sends its event; each answer that lands becomes a note to release the awaited
  * work it belongs to. How an owner is made and how its awaits are held are left to the reader: the calls and their order
@@ -296,6 +335,7 @@ async function cached(cacheDir, checker, parts, run) {
  * @param {Member[]} members @param {Link[]} links @param {Promise_[]} promises @param {number} bound
  */
 export async function checkModel(prover, dir, name, members, links, promises, bound) {
+  if (prover.runAll) return checkSpock(prover, dir, name, members, links, promises, bound);
   const { module, checks, fields } = buildModel(name, members, links, promises, bound);
   writeFileSync(join(dir, `${name}.tla`), module);
   let distinct = null;

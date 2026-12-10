@@ -85,7 +85,7 @@ function readCalls(raw) {
 export const MODES = ['in-file', 'config', 'both'];
 
 /** The model checkers sm knows (src/prover/index.mjs keeps the same list). */
-export const PROVER_NAMES = ['everystate', 'tla-ts'];
+export const PROVER_NAMES = ['everystate', 'tla-ts', 'spock'];
 
 /** @param {string} path */
 export function slashes(path) {

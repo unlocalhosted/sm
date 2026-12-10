@@ -9,7 +9,7 @@ import { UsageError, PROVER_NAMES } from '../config.mjs';
  * One step of a broken run, read the same way from every checker: each machine's state, and the step just taken.
  * @typedef {{ st: Record<string, string>, last: Record<string, string> }} Step
  * @typedef {{ status: 'ok' | 'invariant' | 'liveness' | 'error', distinct?: number | null, trace?: Step[], message?: string }} Outcome
- * @typedef {{ name: string, version: string, ext: string, run: (dir: string, mod: string, cfg: string) => Promise<Outcome> }} Prover
+ * @typedef {{ name: string, version: string, ext: string, run: (dir: string, mod: string, cfg: string) => Promise<Outcome>, runAll?: (dir: string, file: string) => Promise<{ reports: Map<string, any>, stderr: string }> }} Prover
  */
 
 export const PROVERS = PROVER_NAMES;
@@ -21,7 +21,9 @@ const loaded = new Map();
 export function loadProver(name, root) {
   if (!PROVERS.includes(name)) throw new UsageError('bad-prover', `unknown prover \`${name}\`: use one of ${PROVERS.map(p => `\`${p}\``).join(', ')}`);
   const key = `${name}\0${root}`;
-  if (!loaded.has(key)) loaded.set(key, name === 'tla-ts' ? import('./tla-ts.mjs').then(m => m.tlaTs(root)) : import('./everystate.mjs').then(m => m.everystate()));
+  if (!loaded.has(key)) loaded.set(key, name === 'tla-ts' ? import('./tla-ts.mjs').then(m => m.tlaTs(root))
+    : name === 'spock' ? import('./spock.mjs').then(m => m.spock(root))
+    : import('./everystate.mjs').then(m => m.everystate()));
   return /** @type {Promise<Prover>} */ (loaded.get(key));
 }
 

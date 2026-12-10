@@ -297,7 +297,7 @@ export async function prove(root, machines, ids, systems = [], opts = {}) {
       const stale = ch.kind === 'builtin' && ch.status === 'broken' ? (ch.reproduce?.calls ?? []).findLast((/** @type {any} */ x) => x.kind === 'stale') : null;
       return (stale && f.unguardedAt?.[`${stale.flight}.${stale.event}`]) || null;
     };
-    results.push(summarise({ kind: 'machine', id: c.id, model: `.state/models/${name}.tla`, file: m.file, distinct, bumps: f.bumps, answers: f.answers, ...(f.unguarded ? { unguarded: f.unguarded } : {}),
+    results.push(summarise({ kind: 'machine', id: c.id, model: `.state/models/${name}${prover.ext}`, file: m.file, distinct, bumps: f.bumps, answers: f.answers, ...(f.unguarded ? { unguarded: f.unguarded } : {}),
       checks: checks.map(ch => ({ ...ch, line: landsAt(ch)?.line ?? (ch.kind === 'builtin' ? m.line : lines[ch.name] ?? m.line), file: landsAt(ch)?.file ?? m.file,
         ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, (c.promises ?? []).find(p => p.name === ch.name)?.refs ?? [], c, f.owner) } : {}) })) }));
   }
@@ -307,7 +307,7 @@ export async function prove(root, machines, ids, systems = [], opts = {}) {
     for (const mid of sys.machines) { const m = /** @type {Slim} */ (byId.get(mid)); members.push({ id: mid, c: /** @type {Canonical} */ (m.canonical), facts: await factsFor(m) }); }
     const name = 'SmSys' + camel(sys.id).replace(/^./, ch => ch.toUpperCase());
     const { results: checks, distinct } = await checkModel(prover, dir, name, members, sys.links, sys.promises, sys.bound);
-    results.push(summarise({ kind: 'system', id: sys.id, about: sys.about, machines: sys.machines, model: `.state/models/${name}.tla`, file: sys.file, distinct,
+    results.push(summarise({ kind: 'system', id: sys.id, about: sys.about, machines: sys.machines, model: `.state/models/${name}${prover.ext}`, file: sys.file, distinct,
       checks: checks.map(ch => ({ ...ch, line: ch.kind === 'builtin' ? 1 : sys.promiseLines[ch.name] ?? 1, file: sys.file,
         ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, sys.promises.find(p => p.name === ch.name)?.refs ?? [], null) } : {}) })) }));
   }
