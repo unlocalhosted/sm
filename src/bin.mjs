@@ -47,6 +47,38 @@ function emit(value) {
   process.stdout.write(render(value));
 }
 
+const HELP = `sm finds the state machines in your code and the state bugs in them.
+
+Start:
+  sm init [--claude] [--git] [--ci]   write .state/: the config, a table per machine, the baseline, the hooks
+
+Check:
+  sm check [files…]          the bugs, with a fix (--text to read, --advice for advice, --no-baseline for all)
+  sm sync [files…]           bring the tables in .state/machines/ up to date with the code
+  sm draft <file>            the table a file's code implies (--write to save it)
+  sm prove [machine…]        try every order of events against the tables
+  sm fault run               run the built page with each request failed, slowed or doubled
+
+Read the tables:
+  sm list                    every machine
+  sm show <id>               one machine's table
+  sm on <id> <state> <event> where an event takes a state
+  sm paths <id> <state>      the shortest way to a state
+  sm gaps [id]               what a table leaves open
+  sm contract <file>         what the machines in a file may do, before an edit
+  sm reach <id…>             the way into every state, and how the code takes each step
+  sm diff <ref> [files…]     machines changed since a commit
+  sm coverage                which edges no test takes
+  sm affected                which tests a change needs
+  sm conform                 a recorded run checked against the tables
+
+Keep:
+  sm baseline write|show     today's findings as known debt
+  sm cache clear             forget what was read
+
+Every command answers in JSON. sm --version prints the version.
+`;
+
 const FORMATS = ['text', 'github', 'sarif', 'json'];
 
 /** The output form a run asked for; `--text` is the older spelling of `--format text`. @param {Record<string, string | boolean>} flags */
@@ -604,6 +636,12 @@ async function faultCommand(args, flags, cwd) {
 
 /** @param {string[]} argv */
 async function main(argv) {
+  // for a person at a prompt: plain text, not JSON (every command still answers in JSON)
+  if (['--version', '-v', 'version'].includes(argv[0] ?? '')) {
+    process.stdout.write(`${JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version}\n`);
+    return 0;
+  }
+  if (!argv.length || ['--help', '-h', 'help'].includes(argv[0])) { process.stdout.write(HELP); return 0; }
   const { positional, flags } = parseArgs(argv);
   const [command, ...args] = positional;
   if (!command || !COMMANDS.includes(command)) throw new UsageError('unknown-command', `Unknown command \`${command ?? ''}\`. Commands: ${COMMANDS.join(', ')}.`);
@@ -695,8 +733,12 @@ async function run(env, command, args, flags, cwd, argv) {
     if (flags.hook) return hook(env, cwd, flags, check);
     const { code, answer } = await check({ env, cwd, files: args, flags, includeMatcher, relPath, statSync, updateIndex });
     const format = formatOf(flags);
-    const shown = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
-    const known = answer.suppressed ? ` (${answer.suppressed} known, in the baseline)` : '';
+    // advice is listed when it was asked for; when it was not, the count still says it is there ("no findings" over
+    // advice the JSON carried read as a clean file)
+    const shown = answer.findings.filter((/** @type {any} */ f) => f.level === 'error' || (flags.advice && f.level === 'advice'));
+    const advice = flags.advice ? 0 : answer.findings.filter((/** @type {any} */ f) => f.level === 'advice').length;
+    const notes = [answer.suppressed ? `${answer.suppressed} known, in the baseline` : '', advice ? `${advice} advice, listed with --advice` : ''].filter(Boolean);
+    const known = notes.length ? ` (${notes.join('; ')})` : '';
     if (format === 'text') {
       process.stdout.write(shown.length ? textOf(shown, `sm: ${shown.length} finding${shown.length > 1 ? 's' : ''}${known}:`) : `sm: no findings${known}.\n`);
       return code;

@@ -676,8 +676,16 @@ function statement(ctx, s, k) {
     case 'IfStatement': {
       k = expression(ctx, s.test, k);
       const kt = meet(k, truth(ctx, s.test, true)), kf = meet(k, truth(ctx, s.test, false));
+      // each branch reads the state as it stood before the if: a setter call in one branch does not make a test in the
+      // other stale (`if (a) setStep('x') else if (step === 'x') setStep('y')`), as for a ternary's arms. After the if,
+      // the variable is stale when a branch that goes on past it wrote; a branch that returns takes its writes with it.
+      const stale = ctx.stale;
       const rc = statement(ctx, s.consequent, kt);
+      const staleC = ctx.stale;
+      ctx.stale = stale;
       const ra = s.alternate ? statement(ctx, s.alternate, kf) : { k: kf, stop: false };
+      const staleA = ctx.stale;
+      ctx.stale = stale || (!rc.stop && staleC) || (!ra.stop && staleA);
       if (rc.stop && ra.stop) return { k: new Map(), stop: true };
       if (rc.stop) return { k: ra.k, stop: false };
       if (ra.stop) return { k: rc.k, stop: false };

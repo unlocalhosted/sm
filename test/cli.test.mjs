@@ -100,7 +100,6 @@ test('cli: exit codes 1 and 2 with the documented error shapes', () => {
     assert.deepEqual(gaps.json.findings.map(f => f.rule), ['sm/graph-unreachable']);
     for (const [args, code, pattern] of [
       [['frobnicate'], 'unknown-command', /Commands: list, show, on, paths, gaps, check/],
-      [[], 'unknown-command', /Commands:/],
       [['show', 'nope'], 'unknown-machine', /fix-panel, walkthrough/],
       [['on', 'nope', 'closed', 'open'], 'unknown-machine', /fix-panel, walkthrough/],
       [['paths', 'fix-panel', 'nope'], 'unknown-state', /closed, holding, keeping, resting, undoing, writing/],
@@ -117,6 +116,15 @@ test('cli: exit codes 1 and 2 with the documented error shapes', () => {
       assert.deepEqual(Object.keys(result.json).sort(), ['error', 'schema']);
       assert.equal(result.stderr, '', 'nothing on stderr');
     }
+    // for a person at a prompt: no command, `--help` or `help` prints what sm does in plain text; `--version` its version
+    for (const args of [[], ['--help'], ['help']]) {
+      const help = sm(root, args);
+      assert.equal(help.code, 0, args.join(' '));
+      assert.match(help.stdout, /sm check \[files…\]/);
+    }
+    const version = sm(root, ['--version']);
+    assert.equal(version.code, 0);
+    assert.match(version.stdout, /^\d+\.\d+\.\d+\n$/);
     const skipped = sm(root, ['check', 'not-included.md']);
     assert.equal(skipped.code, 0);
     assert.deepEqual(skipped.json.skipped, ['not-included.md']);

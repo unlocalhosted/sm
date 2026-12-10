@@ -59,7 +59,7 @@ test('onboarding: init writes only .state, a table per real machine and today\'s
     assert.equal(sm(root, ['sync', '--check']).code, 0, 'CI: the tables are in step');
     const c = sm(root, ['check', '--text']);
     assert.equal(c.code, 0, c.stdout);
-    assert.match(c.stdout, /no findings \(1 known, in the baseline\)/);
+    assert.match(c.stdout, /no findings \(1 known, in the baseline(; \d+ advice, listed with --advice)?\)/);
 
     // the loader is deleted: its untouched table goes; a table a person edited is kept and said
     const t = table(root, 'steps-stage'); t.cancel = ['reset'];

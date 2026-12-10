@@ -353,8 +353,13 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     if (numWrites.length < 2 || held.size < 2 || ![...f.comparedNum].some(v => held.has(v))) continue;
     const states = [...held].sort((a, b) => a - b);
     if (history && !history(f, states.length, w => isNum(w.value))) continue;
-    out.push(report(at(f), `phase:${f.name}`,
-      `\`${ref(f.name)}\` is a numbered machine without a table${besideText}: it holds ${states.map(v => `\`${v}\``).join(', ')}, is written from ${f.writes.length} places and steered on by comparing it with ${[...f.comparedNum].sort((a, b) => a - b).map(v => `\`${v}\``).join(', ')}.`));
+    const r = report(at(f), `phase:${f.name}`,
+      `\`${ref(f.name)}\` is a numbered machine without a table${besideText}: it holds ${states.map(v => `\`${v}\``).join(', ')}, is written from ${f.writes.length} places and steered on by comparing it with ${[...f.comparedNum].sort((a, b) => a - b).map(v => `\`${v}\``).join(', ')}.`);
+    // a table names its states, so neither `sm draft` nor a hand-written table can hold `0`, `1`, `2` yet: the fix says
+    // what does work today, instead of pointing at a draft that refuses it
+    r.fix = `A table cannot hold numbered states yet. Name the steps (\`useState<'${states.length > 2 ? 'intro' : 'off'}' | …>\`) and run \`sm draft ${file}\`, or keep it in the baseline (\`sm baseline write --allow-growth\`).`;
+    /** @type {any} */ (r)._numbered = true;
+    out.push(r);
   }
 
   out.push(...nestedFlags(ctx, owner, isClass, fields, bound, label, ref, besideText, report));

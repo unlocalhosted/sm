@@ -31,7 +31,7 @@ test('draft: a write under a test in the JSX is an edge from the tested state on
 test('draft: a write after an await is an edge from the state the function was in when it began to wait, and is said', () => {
   const d = draftOf('loader.tsx');
   assert.deepEqual(d.table.states, {
-    done: {},
+    done: { final: true },
     idle: { on: { startLoading: 'loading' } },
     loading: { flight: 'start', on: { click: 'idle', startDone: 'done' } },
   });
@@ -39,7 +39,8 @@ test('draft: a write after an await is an edge from the state the function was i
   assert.deepEqual(d.table.flights, { start: { ifLeft: 'drop' } });
   assert.equal(d.open.find((/** @type {any} */ o) => o.kind === 'flight').message,
     'Drafted as the wait of `loading` (`start`), with `ifLeft: "drop"`: an answer whose state was left should do nothing. `sm prove` says whether the code keeps to that; to hand a late answer on instead (`"handOff"`) is yours to decide.');
-  assert.deepEqual(kinds(d), ['cancel', 'dead-end', 'flight', 'lands-late']);
+  // nothing in the code leaves `done`: it is drafted as the end, and said
+  assert.deepEqual(kinds(d), ['cancel', 'end', 'flight', 'lands-late']);
   assert.equal(d.open.find((/** @type {any} */ o) => o.kind === 'lands-late').message,
     'Line 8: `startDone` is drafted from `loading`, where `start` waits. If another handler leaves `loading` first, the code still sets `done`.');
   assert.deepEqual(d.waits, [{ by: 'start', events: ['startDone'], kind: 'answer', state: 'loading' }]);
@@ -87,8 +88,30 @@ test('draft: the tables written are clean against the code they were read from',
     assert.equal(w.json.written.length, 5, w.stdout);
     const c = sm(root, ['check', '--no-cache']);
     // what is left is true of the code: the loader's two bugs (a table does not fix them; the late answer is now told by
-    // the model, with its steps), and its `done` has no way out
-    assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.level === 'error').map((/** @type {any} */ f) => f.rule).sort(), ['sm/graph-dead-end', 'sm/stale-answer', 'sm/stuck-wait']);
+    // the model, with its steps). Its `done` is drafted as the end, so it is no longer a dead end.
+    assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.level === 'error').map((/** @type {any} */ f) => f.rule).sort(), ['sm/stale-answer', 'sm/stuck-wait']);
     assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.rule.startsWith('sm/write-')), []);
+  } finally { remove(root); }
+});
+
+test('draft: a phase whose start depends on a prop is drafted from the last arm, and the other is said', () => {
+  const d = draftOf('either.tsx');
+  assert.equal(d.table.initial, 'predict');
+  assert.deepEqual(d.table.states, {
+    drive: { on: { clickLaid: 'laid' } },
+    laid: { final: true },
+    predict: { on: { clickDrive: 'drive' } },
+  });
+  assert.ok(d.open.some((/** @type {any} */ o) => o.kind === 'unknown-start' && /starts as `laid` or `predict`/.test(o.message)), JSON.stringify(d.open));
+});
+
+test('draft and check: a test in an `else if` after a write in the first branch still says which state it leaves', () => {
+  const d = draftOf('chain.tsx');
+  assert.ok(!d.open.some((/** @type {any} */ o) => o.kind === 'unknown-source'), JSON.stringify(d.open));
+  const root = repo({ 'chain.tsx': fixture('draft', 'chain.tsx') }, { config });
+  try {
+    assert.equal(sm(root, ['draft', '--write']).code, 0);
+    const c = sm(root, ['check', '--no-cache', '--advice']);
+    assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/source-unknown'), []);
   } finally { remove(root); }
 });

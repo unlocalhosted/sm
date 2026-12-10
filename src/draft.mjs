@@ -223,7 +223,25 @@ function phaseTable(file, parsed, owner, field, values, initial, tag = null) {
   }
   const named = dedupe(nameEdges(edges));
   const late = lateOf(named);
-  return { states: statesWith(named, values), open: [...open, ...late.open], waits: late.waits };
+  const out = statesWith(named, values);
+  // where the code ends: a state some write enters and nothing in the code leaves (a lesson's `COMPLETE`) is drafted
+  // as final. Left unmarked, the graph checks reported it as a dead end and every state before it as a latch: on one
+  // app, 1,484 of 2,069 advice findings were sm's own drafts saying so. A state whose name says something went wrong
+  // is left as it is, so a failure with no way out is still reported.
+  for (const s of Object.keys(out)) {
+    if (s === initial || Object.keys(out[s]).length || !named.some(e => e.to === s)) continue;
+    if (wentWrong(s)) continue; // the graph's own note says it has no way out
+    out[s] = { final: true };
+    open.push({ kind: 'end', message: `\`${s}\` is drafted as final: nothing in the code leaves it. If something should, remove \`final\` and add the event.` });
+  }
+  return { states: out, open: [...open, ...late.open], waits: late.waits };
+}
+
+/** A state name that says something went wrong (`error`, `uploadFailed`, `TIMED_OUT`): never drafted as a natural end. @param {string} s */
+function wentWrong(s) {
+  const words = s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/);
+  return words.some(w => /^(?:err|error|errored|errors|fail|fails|failed|failure|broken|stuck|timeout|timedout|rejected|denied|offline|crashed)$/.test(w))
+    || /timed[ _-]?out/i.test(s);
 }
 
 /** One edge per `from`, event and `to`; an edge the code pins by a test wins over the same edge drafted from a home. @template {{ from: string, event: string, to: string, late?: any }} E @param {E[]} edges @returns {E[]} */
@@ -417,16 +435,25 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
       if (made !== undefined) init = made;
       // a string, or a Zod enum's member (`Stage.enum.draft`)
       const start = init ? plainValues(init, indexSchemas(parsed.program)) : [];
-      const stateValues = /** @type {any} */ (f)._states && (!init || start.length === 1)
-        ? { values: /** @type {string[]} */ (/** @type {any} */ (f)._states), initial: init ? start[0] : /** @type {any} */ (f)._states[0] }
+      const known = /** @type {string[] | undefined} */ (/** @type {any} */ (f)._states);
+      // a start that depends on something (`useState(done ? 'laid' : 'predict')`): a table has one start, so it is
+      // drafted from the last arm (the usual case), and the other is left open for the person
+      const either = !!known && start.length > 1 && start.every(v => known.includes(v));
+      const stateValues = known && (!init || start.length === 1 || either)
+        ? { values: known, initial: init ? start[either ? start.length - 1 : 0] : known[0] }
         : valuesOf(owner, field, indexSchemas(parsed.program));
-      if (!stateValues) { skipped.push({ file, machine: `${label}.${field}`, reason: 'Its values are numbers, not state names; write its table by hand.' }); continue; }
+      if (!stateValues) {
+        const reason = /** @type {any} */ (f)._numbered ? 'Its values are numbers, not state names; write its table by hand (see `sm/implicit-machine` in the spec for its shape).'
+          : 'sm cannot read every value it starts as or is set to; write its table by hand.';
+        skipped.push({ file, machine: `${label}.${field}`, reason }); continue;
+      }
       const bad = stateValues.values.filter(v => !STATE_NAME.test(v));
       if (bad.length) { skipped.push({ file, machine: `${label}.${field}`, reason: `Its values ${bad.map(v => `\`${v}\``).join(', ')} are not names a table can hold; write its table by hand.` }); continue; }
       const drafted = phaseTable(file, parsed, owner, field, stateValues.values, stateValues.initial);
       id = unique(`${base}-${kebab(field)}`, taken);
       table = { schema: 1, id, binding: { ...binding, field }, initial: stateValues.initial, states: drafted.states };
       open = drafted.open; waits = drafted.waits;
+      if (either) open.push({ kind: 'unknown-start', message: `\`${field}\` starts as ${start.map(v => `\`${v}\``).join(' or ')}, depending on the code; it is drafted as starting in \`${stateValues.initial}\`.` });
     } else if (shape === 'tagged') {
       // an object (or an Effect tagged enum) whose tag is the state: `{ status: 'loading' }`, `State.Loading()`
       const [field, tag] = rest.split(':');
