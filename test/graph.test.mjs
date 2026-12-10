@@ -9,7 +9,7 @@ const cases = [
     message: '`done` can never be entered: no path from `idle` reaches it.', fix: 'Add a transition into `done` from a reachable state, or remove it.' },
   { name: 'sourcemap-fallback', id: 'sourcemap', rule: 'sm/graph-dead-end', at: 'fallback:', key: 'sm/graph-dead-end|before.js|machine:sourcemap|fallback|1',
     message: '`fallback` has no way out and is not final.', fix: 'Add transitions out of `fallback`, or mark it `final: true` if nothing can happen after it.' },
-  { name: 'api-latch', id: 'api-batcher', rule: 'sm/graph-no-way-home', at: 'direct:', key: 'sm/graph-no-way-home|before.js|machine:api-batcher|direct|1',
+  { name: 'api-latch', id: 'api-batcher', rule: 'sm/graph-no-way-home', at: 'direct:', key: 'sm/graph-no-way-home|before.js|machine:api-batcher|latch|1',
     message: 'From `direct` there is no path back to `batched` or to a final state: a latch.', fix: 'Add the event that ends it (a restart, a reset), or mark the end of the road `final: true`.' },
   { name: 'fixpanel-writing-escape', id: 'panel', rule: 'sm/graph-cancel-gap', at: 'writing:', key: 'sm/graph-cancel-gap|before.js|machine:panel|writing.escape|1',
     message: '`writing` does not decide what `escape` does.', fix: "Add `escape: '<target>'` to its `on`, or `'escape'` to its `ignores` with a comment saying why." },
@@ -106,7 +106,6 @@ export class Mach {
       [6, 'sm/graph-flight-no-landing'],
       [6, 'sm/graph-no-way-home'],
       [7, 'sm/graph-cancel-gap'],
-      [7, 'sm/graph-no-way-home'],
       [7, 'sm/graph-unreachable'],
     ]);
   } finally { remove(root); }

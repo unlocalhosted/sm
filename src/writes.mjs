@@ -4,7 +4,7 @@
 // (absent). Tests narrow it, writes set it, awaits and writing calls reset it. Nothing here guesses: a source the syntax
 // does not pin down is advice, never an error.
 import { finding, listed, cmp } from './findings.mjs';
-import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
+import { walk, unwrap, isFunction, isStringLiteral, thisMember, keyName } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
 import { deferred, handedOn, runsNow, nameOf, refsOf } from './pins.mjs';
 import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchWrite, isWait, armOf } from './schemas.mjs';
@@ -59,6 +59,8 @@ export function configFindings(file, parsed, m, shadowed, options = {}) {
     aliases: new Map(), aliasing: false, refs: null, madeWith: new Map(), collect: options.collect ?? null, fn: null, scans: new Map(), closed: null,
     tag: t.field ? t.tag ?? null : null, S: indexSchemas(parsed.program), snaps: new Map(),
   };
+  // a table whose states are all numbers (`0`, `1`, `2`) is bound to a field the code sets with numbers
+  ctx.numbered = !!t.field && Object.keys(t.states).length > 0 && Object.keys(t.states).every(s => NUM.test(s));
   ctx.writers = writers(ctx);
   ctx.aliases = aliases(ctx);
   // a ref's value read into a name (`const now = yield* Ref.get(state)`): a test of the name is a test of the ref
@@ -210,8 +212,17 @@ function readOf(ctx, node) {
 }
 
 /** The one state a value names, or undefined: `'a'`, `Status.enum.a`; with a tag, `{ status: 'a' }` or `State.A()`. @param {Ctx} ctx @param {Node | null | undefined} v */
+const NUM = /^(0|[1-9][0-9]*)$/;
+
+/** The state names a value can be: a string, a Zod enum's member, or, for a numbered table, a whole number. @param {Ctx} ctx @param {Node | null | undefined} n */
+function vals(ctx, n) {
+  const u = n && unwrap(n);
+  if (ctx.numbered && u?.type === 'Literal' && Number.isInteger(u.value) && u.value >= 0) return [String(u.value)];
+  return n ? plainValues(n, ctx.S) : [];
+}
+
 function oneValue(ctx, v) {
-  const xs = ctx.tag ? taggedValues(v, ctx.S).filter(([k]) => k === ctx.tag).map(([, x]) => x) : plainValues(v, ctx.S);
+  const xs = ctx.tag ? taggedValues(v, ctx.S).filter(([k]) => k === ctx.tag).map(([, x]) => x) : vals(ctx, v);
   const u = v && unwrap(v);
   return xs.length === 1 && u?.type !== 'ConditionalExpression' ? xs[0] : undefined;
 }
@@ -312,6 +323,19 @@ function truth(ctx, test, want) {
     const l = truth(ctx, t.left, want), r = truth(ctx, t.right, want);
     return (t.operator === '&&') === want ? meet(l, r) : join(l, r);
   }
+  // a numbered table's order: `step >= 2`, `3 > step`
+  if (ctx.numbered && t.type === 'BinaryExpression' && ['<', '<=', '>', '>='].includes(t.operator)) {
+    const [l, r] = [unwrap(t.left), unwrap(t.right)];
+    const read = (/** @type {Node} */ x) => readOf(ctx, x);
+    const left = !!read(l), v = read(l) ?? read(r), lit = left ? r : l;
+    if (!v || !lit || lit.type !== 'Literal' || typeof lit.value !== 'number') return new Map();
+    if (ctx.stale && isState(ctx, v)) return new Map();
+    const op = left ? t.operator : /** @type {Record<string, string>} */ ({ '<': '>', '<=': '>=', '>': '<', '>=': '<=' })[t.operator];
+    const n = lit.value;
+    const pass = (/** @type {number} */ x) => op === '<' ? x < n : op === '<=' ? x <= n : op === '>' ? x > n : x >= n;
+    if (!closed(ctx)) return new Map();
+    return new Map([[v, new Set(Object.keys(ctx.t.states).filter(s => pass(Number(s)) === want))]]);
+  }
   if (t.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(t.operator)) {
     const eq = t.operator === '===' || t.operator === '==';
     const strict = t.operator === '===' || t.operator === '!==';
@@ -322,7 +346,7 @@ function truth(ctx, test, want) {
     if (!v || !lit) return new Map();
     if (ctx.stale && isState(ctx, v)) return new Map();
     if (ctx.field) {
-      const said = plainValues(lit, ctx.S);
+      const said = vals(ctx, lit);
       if (!strict || said.length !== 1 || unwrap(lit)?.type === 'ConditionalExpression') return new Map();
       if (want === eq) return new Map([[v, new Set([said[0]])]]);
       // not this state: every other state of the table, when the field holds nothing but the table's states
@@ -391,6 +415,11 @@ function literals(ctx, rhs, prev = null) {
   if (one !== undefined) return [one];
   if (prev && r.type === 'Identifier' && r.name === prev) return [];
   if (ctx.tag && keepsTag(r, ctx.tag)) return [];
+  // a numbered step moved by a number may land on any state next to another
+  if (ctx.numbered && r.type === 'BinaryExpression' && ['+', '-'].includes(r.operator) && unwrap(r.right)?.type === 'Literal') {
+    const by = (r.operator === '+' ? 1 : -1) * Number(unwrap(r.right).value), states = Object.keys(ctx.t.states);
+    return states.filter(s => states.includes(String(Number(s) - by)));
+  }
   if (r.type === 'ConditionalExpression') { const a = literals(ctx, r.consequent, prev), b = literals(ctx, r.alternate, prev); return a && b ? [...a, ...b] : null; }
   // `State.$match(s, { A: () => B(), B: (b) => b })`: what each arm writes; an arm that returns its argument keeps the state
   const mw = ctx.tag === '_tag' ? matchWrite(r, ctx.S) : null;
@@ -519,8 +548,10 @@ function entryKnowledge(ctx, fn, parents) {
     /** @type {K | null} */
     let all = uses.length ? null : new Map();
     for (const chain of uses) {
+      // a hook's list of what it depends on (`useCallback(…, [animate])`) names it without running it
+      if (inDeps(chain)) continue;
       // named inside another function (a handler that calls it): what holds there is that function's to know
-      const ku = inRender(chain.slice(0, -1), at) ? guardsOn(ctx, chain, at) : new Map();
+      const ku = inRender(chain.slice(0, -1), at) ? guardsOn(ctx, chain, at) : viaCaller(ctx, chain, at);
       all = all ? join(all, ku) : ku;
       if (!all.size) break;
     }
@@ -529,6 +560,47 @@ function entryKnowledge(ctx, fn, parents) {
   ctx.stale = was.stale; ctx.prev = was.prev;
   for (const v of [...k.keys()]) if (!isState(ctx, v)) k.delete(v);
   return k;
+}
+
+const HOOKS = new Set(['useCallback', 'useMemo', 'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useImperativeHandle']);
+
+/** True when a name sits in a hook's list of what it depends on: `useCallback(() => …, [animate])`. @param {Node[]} chain */
+function inDeps(chain) {
+  const arr = chain[chain.length - 2], call = chain[chain.length - 3];
+  if (arr?.type !== 'ArrayExpression' || call?.type !== 'CallExpression' || call.arguments[call.arguments.length - 1] !== arr || call.arguments.length < 2) return false;
+  const c = unwrap(call.callee);
+  const n = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' ? keyName(c.property) : null;
+  return !!n && HOOKS.has(n);
+}
+
+/**
+ * What holds where a named handler is called from another handler: `const onCorrect = () => { animate() }`, drawn under
+ * `stage === 'predict'`, runs `animate` in `predict`. What held when the caller started, narrowed by the tests above the
+ * call inside it. Nothing is known when the call comes after a wait or after a write of the state in the caller: the
+ * value it started with may have moved by then.
+ * @param {Ctx} ctx @param {Node[]} chain the name's parents, the name last @param {number} at the owner's index @returns {K}
+ */
+function viaCaller(ctx, chain, at) {
+  const id = chain[chain.length - 1], call = chain[chain.length - 2];
+  if (call?.type !== 'CallExpression' || unwrap(call.callee) !== id) return new Map();
+  let gi = -1;
+  for (let i = chain.length - 2; i > at; i--) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i))) { gi = i; break; }
+  if (gi === -1) return new Map();
+  const g = chain[gi];
+  let moved = false;
+  walk(g, (n) => {
+    if (moved || n.start >= call.start) return false;
+    if (n !== g && isFunction(n)) return false;
+    if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) moved = true;
+  });
+  const sc = scan(ctx, g);
+  if (moved || sc.writes.some(w => !w.top && w.start < call.start) || sc.calls.some(c => !c.top && c.start < call.start)) return new Map();
+  ctx.entering ??= new Set();
+  if (ctx.entering.has(g)) return new Map();
+  ctx.entering.add(g);
+  const kg = entryKnowledge(ctx, g, chain.slice(0, gi));
+  ctx.entering.delete(g);
+  return kg.size ? meet(kg, guardsOn(ctx, chain, gi)) : kg;
 }
 
 /** True when every function between the owner and the end of the chain runs during the render (`items.map(…)`). @param {Node[]} chain @param {number} at */
@@ -586,7 +658,7 @@ function caseKnowledge(ctx, sw, clause) {
   let known = true, fell = false;
   for (const c of sw.cases) {
     if (!c.test) known = false;
-    else { const t = plainValues(c.test, ctx.S); if (t.length === 1) labels.push(t[0]); else known = false; }
+    else { const t = vals(ctx, c.test); if (t.length === 1) labels.push(t[0]); else known = false; }
     if (c === clause) return known && !fell && labels.length ? new Map([[v, new Set(labels)]]) : new Map();
     if (!c.consequent.length) continue;
     fell = !leaves(c.consequent[c.consequent.length - 1]);
@@ -701,7 +773,7 @@ function statement(ctx, s, k) {
       let fell = false;
       for (const c of s.cases) {
         if (!c.test) known = false;
-        else { const t = plainValues(c.test, ctx.S); if (t.length === 1) labels.push(t[0]); else known = false; }
+        else { const t = vals(ctx, c.test); if (t.length === 1) labels.push(t[0]); else known = false; }
         if (!c.consequent.length) continue;
         const kc = v && known && !fell ? meet(k0, new Map([[v, new Set(labels)]])) : v ? new Map() : k0;
         const r = block(ctx, c.consequent, kc);
@@ -790,7 +862,8 @@ function expression(ctx, e, k) {
       if (sw.prev) {
         // an updater decides on the current value: its parameter, fresh even where the state variable is stale
         const was = { stale: ctx.stale, prev: ctx.prev };
-        ctx.stale = false; ctx.prev = { name: sw.prev, v: sw.field };
+        // what the parameter holds, when nothing earlier in this run set the state: the value the run started with
+        ctx.stale = false; ctx.prev = { name: sw.prev, v: sw.field, now: was.stale ? null : kk.get(sw.field) ?? null };
         const base = new Map(kk); base.delete(sw.field);
         ctx.kept = false;
         const after = write(ctx, node, sw.field, sw.value, '=', base, true);
@@ -919,6 +992,9 @@ function targets(ctx, rhs, k, updater = false) {
   const one = oneValue(ctx, r);
   if (one !== undefined) return [{ to: one, k }];
   if (updater && r.type === 'Identifier' && ctx.prev && r.name === ctx.prev.name) { ctx.kept = true; return []; }
+  // a numbered step moved by a number: `setStep(s => s + 1)`, `setStep(step - 1)`, from each state it can be in
+  const moved = ctx.numbered ? step(ctx, r, k) : null;
+  if (moved) return moved;
   // a copy that keeps the tag (`{ ...s, data }`) changes the data, not the state
   if (ctx.tag && keepsTag(r, ctx.tag)) { ctx.kept = true; return []; }
   if (r.type === 'ConditionalExpression') {
@@ -927,6 +1003,26 @@ function targets(ctx, rhs, k, updater = false) {
     return a && b ? [...a, ...b] : null;
   }
   return null;
+}
+
+/**
+ * A numbered table's step: `s + 1` (an updater's parameter) or `step - 1` (the field), one arm per state it can be in.
+ * With nothing known, every state whose neighbour is a state: a step that would leave the table is not drafted from
+ * a state the code may never be in.
+ * @param {Ctx} ctx @param {Node} r @param {K} k @returns {{ to: string, k: K }[] | null}
+ */
+function step(ctx, r, k) {
+  if (r.type !== 'BinaryExpression' || !['+', '-'].includes(r.operator)) return null;
+  const [l, n] = [unwrap(r.left), unwrap(r.right)];
+  if (n?.type !== 'Literal' || !Number.isInteger(n.value)) return null;
+  const v = l?.type === 'Identifier' && ctx.prev && l.name === ctx.prev.name ? ctx.prev.v : l ? readOf(ctx, l) : null;
+  if (!v || !ctx.vars.has(v)) return null;
+  const by = r.operator === '+' ? n.value : -n.value;
+  const states = Object.keys(ctx.t.states);
+  const now = k.get(v) ?? k.get(HOME + v) ?? (ctx.prev?.v === v ? ctx.prev.now : null);
+  const from = now ? [...now] : states.filter(s => states.includes(String(Number(s) + by)));
+  if (!from.length) return null;
+  return from.map(s => ({ to: String(Number(s) + by), k: meet(k, new Map([[v, new Set([s])]])) }));
 }
 
 /**

@@ -7,6 +7,7 @@
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, walk, unwrap, isFunction, keyName, thisMember, isStringLiteral } from './parse.mjs';
+import { changesByFunction } from './server.mjs';
 import { findOwner } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
@@ -188,7 +189,7 @@ export async function factsOf(root, c, code) {
   for (const [name, f] of facts) for (const e of f.sends) (senders[e] ??= []).push(name);
   // a method a caller can reach (public, not `#`) first, then by name
   for (const e of Object.keys(senders)) senders[e].sort((a, b) => Number(a.startsWith('#')) - Number(b.startsWith('#')) || cmp(a, b));
-  const base = { bumps: bumps.sort(cmp), answers: unreadable ? null : [...answers].sort(cmp), senders, owner: { kind: owner.kind, name: owner.name, react: !!owner.react } };
+  const base = { bumps: bumps.sort(cmp), answers: unreadable ? null : [...answers].sort(cmp), senders, owner: { kind: owner.kind, name: owner.name, react: !!owner.react }, changes: changesByFunction(owner.node) };
   if (c.form !== 'config' || token || unreadable) return base;
   // ── a sidecar with no token: what can be sent at any moment, and which answers land unasked
   const allEvents = [...new Set(c.states.flatMap(s => s.on.map(o => o.event)))];
@@ -245,6 +246,13 @@ export async function factsOf(root, c, code) {
   return { ...base, answers: [...landing].sort(cmp), pushes: allEvents.filter(e => !landing.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced };
 }
 
+/** What the late answer's request changed on the server, when the story names its flight (`the late handleVerify answer`). @param {Record<string, string | null> | undefined} by @param {string[] | undefined} story */
+function lateChange(by, story) {
+  if (!by || !story) return null;
+  for (const [name, change] of Object.entries(by)) if (change && story.some(s => s.includes(`late ${name} answer`))) return change;
+  return null;
+}
+
 /** The string values an event argument can have: a literal, or either side of `a ? 'x' : 'y'` / `a || 'x'`. @param {Node | null} n @returns {string[]} */
 function literalsOf(n) {
   const x = unwrap(n);
@@ -263,9 +271,11 @@ function literalsOf(n) {
  * the table: a team that generated its tables does not edit them (spec 22.5).
  * @param {string} kind @param {string[]} refs @param {Canonical | null} c @param {{ kind: string, react?: boolean }} [owner]
  */
-function fixFor(kind, refs, c, owner) {
+function fixFor(kind, refs, c, owner, changes = null) {
   if (kind === 'builtin' && c && c.form === 'config' && !c.token) {
     const what = c.field ? `\`${c.field}\`` : c.flags.map(f => `\`${f}\``).join(', ');
+    // the request changed something on the server (`signIn`, `save`, a mutation): its answer is news, not noise
+    if (changes) return `Do not drop this answer: \`${changes}\` changes something on the server, so its answer says the change was made, and ignoring it hides that. Keep the person in the waiting state until it lands: turn off what leaves that state (the step after it in the story above) while the request is out. If leaving must stay possible, still take the answer and show its result where they are.`;
     return owner?.react
       ? `Ignore an answer that is no longer current: keep a run number in a ref, take one before the await (\`const mine = ++run.current\`), and set ${what} only when it is still the latest (\`if (run.current !== mine) return\`); or abort the request when the state is left.`
       : `Ignore an answer that is no longer current: keep a run number on the owner, take one before the await (\`const mine = ++${owner?.kind === 'class' ? 'this.' : ''}run\`), and write ${what} only when it is still the latest (\`if (${owner?.kind === 'class' ? 'this.' : ''}run !== mine) return\`); or abort the request when the state is left.`;
@@ -315,7 +325,7 @@ export async function prove(root, machines, ids, systems = [], opts = {}) {
     };
     results.push(summarise({ kind: 'machine', id: c.id, model: `.state/models/${name}${prover.ext}`, file: m.file, distinct, bumps: f.bumps, answers: f.answers, ...(f.unguarded ? { unguarded: f.unguarded } : {}),
       checks: checks.map(ch => ({ ...ch, line: landsAt(ch)?.line ?? (ch.kind === 'builtin' ? m.line : lines[ch.name] ?? m.line), file: landsAt(ch)?.file ?? m.file,
-        ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, (c.promises ?? []).find(p => p.name === ch.name)?.refs ?? [], c, f.owner) } : {}) })) }));
+        ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, (c.promises ?? []).find(p => p.name === ch.name)?.refs ?? [], c, f.owner, lateChange(f.changes, ch.story)) } : {}) })) }));
   }
   for (const sys of systems.filter(s => !ids.length || ids.includes(s.id)).sort((a, b) => cmp(a.id, b.id))) {
     if (!sys.valid) { results.push({ kind: 'system', id: sys.id, file: sys.file, status: 'invalid', reason: `${sys.findings.length} finding${sys.findings.length === 1 ? '' : 's'} in ${sys.file}: \`sm check ${sys.file}\` says what` }); continue; }

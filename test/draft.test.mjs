@@ -2,6 +2,8 @@
 // tables are output other tools read (the sidecar, `sm sync`, the edit hook), so their JSON is pinned.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fixture, remove, repo, sm } from './helpers.mjs';
 
 const config = { schema: 1, mode: 'both', include: ['*.ts', '*.tsx'], exclude: [] };
@@ -113,5 +115,49 @@ test('draft and check: a test in an `else if` after a write in the first branch 
     assert.equal(sm(root, ['draft', '--write']).code, 0);
     const c = sm(root, ['check', '--no-cache', '--advice']);
     assert.deepEqual(c.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/source-unknown'), []);
+  } finally { remove(root); }
+});
+
+test('draft: a handler called only from another handler runs in the state the caller is drawn in', () => {
+  // `animate()` is called from `onCorrect`, which is drawn under `stage === 'predict'`: it leaves `predict`, not every state
+  const d = draftOf('caller.tsx');
+  assert.deepEqual(d.table.states, {
+    animate: { on: { animateShow: 'show' } },
+    done: { final: true },
+    predict: { on: { animateAnimate: 'animate' } },
+    show: { on: { finish: 'done' } },
+  });
+  assert.ok(!d.open.some((/** @type {any} */ o) => o.kind === 'unknown-source'), JSON.stringify(d.open));
+});
+
+test('draft and check: a step counted 0, 1, 2 is a table of numbered states, and a step the table lacks is reported', () => {
+  const d = draftOf('steps.tsx');
+  assert.equal(d.table.initial, '0');
+  assert.deepEqual(Object.fromEntries(Object.entries(d.table.states).map(([k, v]) => [k, Object.values(/** @type {any} */ (v).on ?? {})])), { 0: ['1'], 1: ['2'], 2: ['0'] });
+  const root = repo({ 'steps.tsx': fixture('draft', 'steps.tsx') }, { config });
+  try {
+    assert.equal(sm(root, ['draft', '--write']).code, 0);
+    const clean = sm(root, ['check', '--no-cache', '--advice']);
+    assert.deepEqual(clean.json.findings.filter((/** @type {any} */ f) => f.rule.startsWith('sm/write-') || f.rule === 'sm/machine-name-shape'), []);
+    // take away 1 → 2: the `s => s + 1` drawn under `step === 1` is now a step the table does not have
+    const path = join(root, '.state', 'machines', d.table.id + '.json');
+    const t = JSON.parse(readFileSync(path, 'utf8'));
+    t.states['1'].on = {};
+    writeFileSync(path, JSON.stringify(t));
+    const broken = sm(root, ['check', '--no-cache']);
+    assert.ok(broken.json.findings.some((/** @type {any} */ f) => f.rule === 'sm/write-transition' && f.line === 7), broken.stdout);
+  } finally { remove(root); }
+});
+
+test('check: a late answer to a request that changed the server is not to be dropped; the fix keeps the person waiting', () => {
+  const root = repo({ 'reset.tsx': fixture('draft', 'reset.tsx') }, { config });
+  try {
+    assert.equal(sm(root, ['draft', '--write']).code, 0);
+    const c = sm(root, ['check', '--no-cache']);
+    const late = c.json.findings.find((/** @type {any} */ f) => f.rule === 'sm/stale-answer');
+    assert.ok(late, c.stdout);
+    // the fix names the request that changed something, and does not tell the code to ignore its answer
+    assert.match(late.fix, /`signIn`/);
+    assert.doesNotMatch(late.fix, /run number/);
   } finally { remove(root); }
 });

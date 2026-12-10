@@ -6,8 +6,9 @@ import { timerLeak } from './timer-leak.mjs';
 import { noRollback } from './no-rollback.mjs';
 import { noFailureAction } from './no-failure-action.mjs';
 import { notObserved } from './not-observed.mjs';
+import { impureUpdater } from './impure-updater.mjs';
 
-const RULES = [copiedOnce, staleAfterAwait, notReady, timerLeak, notObserved];
+const RULES = [copiedOnce, staleAfterAwait, notReady, timerLeak, notObserved, impureUpdater];
 // Two store rules that are written and tested but not shipped (spec 21.6): on seven public apps `sm/no-rollback`
 // reported nothing (the 6 optimistic mutations there all roll back) and `sm/no-failure-action` nothing real, and neither
 // reports a mined fix. They run only when asked for, until an app that uses those libraries more can be read:

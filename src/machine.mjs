@@ -270,6 +270,8 @@ export function literal(m, key, value, want) {
 function checkName(m, name, node, what) {
   if (NAME_RE.test(name)) return true;
   if (what === 'state' && m.form === 'config' && CONFIG_STATE_RE.test(name)) return true;
+  // a numbered step (`0`, `1`, `2`): a table bound to a field the code sets with numbers
+  if (what === 'state' && m.form === 'config' && /^(0|[1-9][0-9]*)$/.test(name)) return true;
   m.findings.push(fmt(m, node, 'sm/machine-name-shape', name,
     `\`${name}\` is not a lower-camel domain name. Key names (\`Escape\`) are mapped in code: \`if (k === 'Escape') this.#send('escape')\`.`,
     `Rename \`${name}\` to \`${camel(name)}\`.`));

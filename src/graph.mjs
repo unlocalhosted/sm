@@ -68,6 +68,8 @@ export function graphFindings(file, lines, m) {
   const reachable = bfs(c, c.initial);
   const finals = c.states.filter(s => s.final).map(s => s.name);
   const cancel = new Set(c.cancel);
+  /** states from which neither the start nor an end can be reached: one decision, so one finding @type {string[]} */
+  const latched = [];
   for (const s of c.states) {
     if (!reachable.has(s.name)) {
       add('sm/graph-unreachable', s.name, s.name, `\`${s.name}\` can never be entered: no path from \`${c.initial}\` reaches it.`,
@@ -80,10 +82,7 @@ export function graphFindings(file, lines, m) {
     } else {
       const from = bfs(c, s.name);
       const home = s.name === c.initial || from.has(c.initial) || finals.some(f => from.has(f));
-      if (!home) {
-        add('sm/graph-no-way-home', s.name, s.name, `From \`${s.name}\` there is no path back to \`${c.initial}\` or to a final state: a latch.`,
-          'Add the event that ends it (a restart, a reset), or mark the end of the road `final: true`.');
-      }
+      if (!home) latched.push(s.name);
     }
     for (const event of c.cancel) {
       if (s.on.some(t => t.event === event) || s.ignores.includes(event)) continue;
@@ -94,6 +93,15 @@ export function graphFindings(file, lines, m) {
       add('sm/graph-flight-no-landing', s.name, s.name, `Flight \`${s.flight}\` can never land: \`${s.name}\` has no non-cancel event out.`,
         'Add the event the result sends (`landed`, `failed`).');
     }
+  }
+  if (latched.length) {
+    const names = latched.map(n => `\`${n}\``);
+    const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+    // shown at the first of them; the key names the machine, so a state added to the latch is the same finding
+    add('sm/graph-no-way-home', latched[0], 'latch', `From ${listed} there is no path back to \`${c.initial}\` or to a final state: ${latched.length > 1 ? 'latches' : 'a latch'}.`,
+      latched.length > 1
+        ? 'Add the event that leads back (a restart, a reset) from where the run should start over, or mark the real end `final: true`: the states before it then have a way to it.'
+        : 'Add the event that ends it (a restart, a reset), or mark the end of the road `final: true`.');
   }
   return out;
 }

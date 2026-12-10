@@ -14,6 +14,7 @@ import { fieldOf, setterCall, ownerNames, scopeOf } from './lint.mjs';
 import { deferred } from './writes.mjs';
 import { guardedByRun } from './pins.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
+import { serverChanges } from './server.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {{ field: string, value: Node | null, node: Node, parents: Node[], fn: Node | null }} Write */
@@ -130,9 +131,13 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
             && !same(o.value, w.value) && !same(o.value, answer.value) && !mountOnly(o) && literal(o.value));
           if (answer && away && !answer.parents.some(p => p.type === 'CatchClause') && !answer.parents.some(p => p.type === 'TryStatement' && p.finalizer && answer.parents.includes(p.finalizer))) {
             const by = handlerName(away) ?? `the handler on line ${at(away.node)}`;
+            // a request that changed the server answers with news: keep the person waiting rather than drop it
+            const change = serverChanges(/** @type {Node} */ (w.fn), owner.node);
             report('sm/late-answer', answer, w.field,
               `If ${by} moves \`${w.field}\` to ${show(away.value)} while the await on line ${at(wait)} is out, the answer still lands and moves it to ${show(answer.value)}: the move is undone.`,
-              `Ignore an answer that is no longer current: keep a run number in a ref, take one before the await, and set \`${w.field}\` only when it is still the latest (\`if (run.current !== mine) return\`), or abort the request when ${by} runs.`);
+              change
+                ? `Do not drop this answer: \`${change}\` changes something on the server, so its answer says the change was made. Turn off ${by} while the await on line ${at(wait)} is out, so the person waits for it; if they must be able to leave, still take the answer and show its result where they are.`
+                : `Ignore an answer that is no longer current: keep a run number in a ref, take one before the await, and set \`${w.field}\` only when it is still the latest (\`if (run.current !== mine) return\`), or abort the request when ${by} runs.`);
           }
         }
       }

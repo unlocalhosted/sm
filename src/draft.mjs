@@ -26,7 +26,7 @@ import { indexSchemas, plainValues, taggedValues, refMade } from './schemas.mjs'
 
 const NAME = /^[a-z][a-zA-Z0-9]*$/;
 /** A state name a sidecar takes as the code spells it (machine.mjs). */
-const STATE_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const STATE_NAME = /^([A-Za-z][A-Za-z0-9_-]*|0|[1-9][0-9]*)$/;
 const LATER = { setTimeout: 'Timeout', setInterval: 'Interval', requestAnimationFrame: 'Frame', queueMicrotask: 'Microtask', requestIdleCallback: 'Idle', then: 'Then', catch: 'Catch', finally: 'Finally' };
 const MAX_STATES = 16;
 
@@ -125,7 +125,7 @@ function nameEdges(edges) {
   const meanings = new Map();
   for (const e of edges) meanings.set(e.event, (meanings.get(e.event) ?? new Set()).add(e.meaning ?? e.to));
   // a state spelled `unverified-email` is the suffix `UnverifiedEmail`: an event name is letters and digits
-  const named = edges.map(e => ((/** @type {Set<string>} */ (meanings.get(e.event))).size > 1 ? { ...e, event: e.event + cap(camel(e.suffix ?? e.to) ?? 'state') } : e));
+  const named = edges.map(e => ((/** @type {Set<string>} */ (meanings.get(e.event))).size > 1 ? { ...e, event: e.event + cap(camel(e.suffix ?? e.to) ?? (/^[0-9]+$/.test(e.suffix ?? e.to) ? `to${e.suffix ?? e.to}` : 'state')) } : e));
   // two flag steps of one function whose values make the same state alone (`tick` clears `sound`; `tick` clears
   // `playing`) still share a name: each takes what it sets (`tickSoundOff`, `tickPlayingOff`)
   /** @type {Map<string, Set<string>>} */
@@ -443,8 +443,7 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
         ? { values: known, initial: init ? start[either ? start.length - 1 : 0] : known[0] }
         : valuesOf(owner, field, indexSchemas(parsed.program));
       if (!stateValues) {
-        const reason = /** @type {any} */ (f)._numbered ? 'Its values are numbers, not state names; write its table by hand (see `sm/implicit-machine` in the spec for its shape).'
-          : 'sm cannot read every value it starts as or is set to; write its table by hand.';
+        const reason = 'sm cannot read every value it starts as or is set to; write its table by hand.';
         skipped.push({ file, machine: `${label}.${field}`, reason }); continue;
       }
       const bad = stateValues.values.filter(v => !STATE_NAME.test(v));
@@ -526,10 +525,45 @@ function initOf(owner, f) {
 }
 
 /**
+ * A numbered step's states: it starts as a whole number, and every whole number it is set to or compared with by `===`,
+ * `!==` or a `case`. Null when it does not start as a number. @param {Owner} owner @param {string} field
+ * @returns {{ values: string[], initial: string } | null}
+ */
+function numberedValues(owner, field) {
+  const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
+  const ctx = { isClass: owner.kind === 'class', owner, shadowed };
+  const init = initOf(owner, field);
+  const whole = (/** @type {Node | null | undefined} */ x) => { const u = x && unwrap(x); return u?.type === 'Literal' && Number.isInteger(u.value) && u.value >= 0 ? u.value : null; };
+  const start = whole(init);
+  if (start === null) return null;
+  const values = new Set([start]);
+  const lits = (/** @type {Node | null} */ v) => {
+    const u = unwrap(v);
+    const w = whole(u);
+    if (w !== null) values.add(w);
+    else if (u?.type === 'ConditionalExpression') { lits(u.consequent); lits(u.alternate); }
+    else if ((u?.type === 'ArrowFunctionExpression' || u?.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') lits(u.body);
+  };
+  walk(owner.node, (node) => {
+    const sc = owner.react ? setterCall(ctx, node) : null;
+    if (sc?.field === field) lits(sc.value);
+    if (node.type === 'AssignmentExpression' && node.operator === '=' && fieldOf(ctx, node.left) === field) lits(node.right);
+    if (node.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(node.operator)) {
+      for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) { const w = fieldOf(ctx, a) === field ? whole(b) : null; if (w !== null) values.add(w); }
+    }
+    if (node.type === 'SwitchStatement' && fieldOf(ctx, node.discriminant) === field) for (const c of node.cases) { const w = whole(c.test); if (w !== null) values.add(w); }
+  });
+  if (values.size < 2) return null;
+  return { values: [...values].sort((a, b) => a - b).map(String), initial: String(start) };
+}
+
+/**
  * A phase field's states: every string it is set to, starts as or is compared with; null when it is numbered.
  * @param {Owner} owner @param {string} field
  */
 function valuesOf(owner, field, S) {
+  const n = numberedValues(owner, field);
+  if (n) return n;
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   const values = new Set();

@@ -68,7 +68,9 @@ function boundFields(machines, owner, fn) {
 /** @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {Machine[]} machines @param {string} mode @param {string} name @param {string | null} [fn] a React owner (18.3) @param {any} [options] */
 function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = {}) {
   const S = options.schemas ?? indexSchemas(parsed.program);
-  const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S);
+  /** True when a string reads as a sentence rather than a name: three words or more, or a stop, colon or dash inside it. @param {string} v */
+const prose = (v) => v.trim().split(/\s+/).length >= 3 || /[.:;!?\u2014\u2013](\s|$)/.test(v.trim());
+const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S);
   const owner = findOwner(parsed.program, name, fn);
   if (!owner) return [];
   const isClass = owner.kind === 'class';
@@ -311,6 +313,9 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     const byCompare = stringsOf(f.init).length === 1 && f.compared.size >= 2 && f.writes.length >= 2;
     if (!byLiterals && !byCompare) continue;
     const states = [...new Set([...written, ...f.compared])].sort(cmp);
+    // a value that reads as a sentence (a caption: `Group 1 reversed: head moved to node 3.`) is text on the screen,
+    // not a state: a state is a name
+    if (states.some(prose)) continue;
     if (history && !history(f, states.length, w => stringsOf(w.value).length > 0)) continue;
     const r = report(at(f), `phase:${f.name}`,
       `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`);
@@ -357,7 +362,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
       `\`${ref(f.name)}\` is a numbered machine without a table${besideText}: it holds ${states.map(v => `\`${v}\``).join(', ')}, is written from ${f.writes.length} places and steered on by comparing it with ${[...f.comparedNum].sort((a, b) => a - b).map(v => `\`${v}\``).join(', ')}.`);
     // a table names its states, so neither `sm draft` nor a hand-written table can hold `0`, `1`, `2` yet: the fix says
     // what does work today, instead of pointing at a draft that refuses it
-    r.fix = `A table cannot hold numbered states yet. Name the steps (\`useState<'${states.length > 2 ? 'intro' : 'off'}' | …>\`) and run \`sm draft ${file}\`, or keep it in the baseline (\`sm baseline write --allow-growth\`).`;
+    r.fix = `Run \`sm draft ${file}\` to write its table: the states are its numbers (\`"0"\`, \`"1"\`, …), and \`step + 1\` is read from each state it can be in. Or keep it in the baseline (\`sm baseline write --allow-growth\`).`;
     /** @type {any} */ (r)._numbered = true;
     out.push(r);
   }
