@@ -55,7 +55,10 @@ export function loadConfig(root) {
   // Spec 13.1: where tables may live. Absent means `both`; anything else is a config error for every command.
   const mode = raw.mode === undefined ? 'both' : raw.mode;
   if (!MODES.includes(mode)) throw new UsageError('bad-config', `\`mode\` is ${JSON.stringify(mode)}; it is one of \`in-file\`, \`config\`, \`both\`.`);
-  return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode), calls: readCalls(raw.calls) };
+  // which model checker `sm prove` and `sm check` run (src/prover/); absent means everystate
+  const prover = raw.prover === undefined ? 'everystate' : raw.prover;
+  if (!PROVER_NAMES.includes(prover)) throw new UsageError('bad-config', `\`prover\` is ${JSON.stringify(prover)}; it is one of ${PROVER_NAMES.map(p => `\`${p}\``).join(', ')}.`);
+  return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode), calls: readCalls(raw.calls), prover };
 }
 
 /** The lists `calls` may hold (spec 21.2). */
@@ -80,6 +83,9 @@ function readCalls(raw) {
 }
 
 export const MODES = ['in-file', 'config', 'both'];
+
+/** The model checkers sm knows (src/prover/index.mjs keeps the same list). */
+export const PROVER_NAMES = ['everystate', 'tla-ts'];
 
 /** @param {string} path */
 export function slashes(path) {

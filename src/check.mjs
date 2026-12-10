@@ -92,7 +92,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     const checking = machines.filter(m => m.canonical && mine.has(m.id) && (m.canonical.states.some(st => st.flight) || m.canonical.promises?.length));
     const ids = [...checking.map(m => m.id), ...inScope.map(s => s.id)];
     if (ids.length) {
-      for (const r of await prove(root, every, ids, inScope)) {
+      for (const r of await prove(root, every, ids, inScope, { prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover })) {
         for (const ch of r.checks ?? []) {
           if (ch.status === 'kept') continue;
           const owner = r.kind === 'system' ? `system:${r.id}` : `machine:${r.id}`;

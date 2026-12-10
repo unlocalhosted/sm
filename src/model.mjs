@@ -1,5 +1,6 @@
 // @ts-check
-// Spec 16.4: one TLA+ model for one machine or a system of machines, and its promises checked by everystate.
+// Spec 16.4: one TLA+ model for one machine or a system of machines, and its promises checked by a model checker
+// (everystate by default, src/prover/).
 //
 // The model holds, for every machine, its state and its run (the token as a counter), the answers in the air (each with
 // the machine, the flight, the run it belongs to and the state that started it), and the last step taken. A step is the
@@ -10,10 +11,8 @@
 // Names in a hand-written `tla` promise: st.<machine> (its state), run.<machine>, air (the answers: <<machine, flight,
 // run, state that started it>>), last ([m, kind, from, event, to, flight]); a machine id's dashes are underscores.
 import { writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { createHash, } from 'node:crypto';
-import { createRequire } from 'node:module';
-import { runModel } from './tla.mjs';
 import { cmp } from './findings.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
@@ -196,15 +195,9 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
   return { module: L.join('\n') + '\n', checks: cfgs, ids, fields: F };
 }
 
-/** One state of a trace, read from everystate's printed values. @param {any} state */
-function readState(state) {
-  const rec = (/** @type {string} */ s) => Object.fromEntries([...String(s ?? '').matchAll(/(\w+) \|-> "?([^",\]]*)"?/g)].map(x => [x[1], x[2]]));
-  return { st: rec(state?.st), last: rec(state?.last) };
-}
-
 /**
  * The trace as a story in the machines' words: each step's main move, and what moved with it.
- * @param {any[]} trace @param {Map<string, string>} fields @param {boolean} looped a liveness trace: it ends in a cycle
+ * @param {import('./prover/index.mjs').Step[]} trace @param {Map<string, string>} fields @param {boolean} looped a liveness trace: it ends in a cycle
  */
 export function storyOf(trace, fields, looped) {
   const back = new Map([...fields].map(([id, f]) => [f, id]));
@@ -215,7 +208,7 @@ export function storyOf(trace, fields, looped) {
   const out = [];
   let prev = null;
   for (const step of trace ?? []) {
-    const { st, last } = readState(step.state);
+    const { st, last } = step;
     const k = last.kind, mm = name(last.m), ev = last.event, from = last.from, to = last.to, fl = last.flight;
     let line;
     const w = who(last.m);
@@ -248,7 +241,7 @@ export function storyOf(trace, fields, looped) {
  * takes becomes a call of the method that sends its event; each answer that lands becomes a note to release the awaited
  * work it belongs to. How an owner is made and how its awaits are held are left to the reader: the calls and their order
  * are the counterexample.
- * @param {any[]} trace @param {Map<string, string>} fields @param {Member[]} members @param {string} promise
+ * @param {import('./prover/index.mjs').Step[]} trace @param {Map<string, string>} fields @param {Member[]} members @param {string} promise
  */
 export function reproduction(trace, fields, members, promise) {
   const back = new Map([...fields].map(([id, f]) => [f, id]));
@@ -257,7 +250,7 @@ export function reproduction(trace, fields, members, promise) {
   /** @type {{ machine: string, kind: string, event: string, from: string, to: string, flight: string | null, method: string | null }[]} */
   const calls = [];
   for (const step of trace ?? []) {
-    const { last } = readState(step.state);
+    const { last } = step;
     if (last.kind === 'init') continue;
     const id = back.get(last.m) ?? last.m;
     const senders = byId.get(id)?.facts.senders?.[last.event] ?? [];
@@ -284,41 +277,43 @@ export function reproduction(trace, fields, members, promise) {
   return { calls, script: lines.join('\n') };
 }
 
-// A verdict depends only on the model's text, its configuration and the checker: it is kept under their hash in
-// .state/cache/models, so an edit that leaves the model as it was answers at once (a system took 8 s to check).
-const CHECKER = (() => { try { return JSON.parse(readFileSync(join(dirname(createRequire(import.meta.url).resolve('everystate')), '..', 'package.json'), 'utf8')).version; } catch { return '?'; } })();
-/** @param {string} cacheDir @param {string[]} parts @param {() => any} run */
-function cached(cacheDir, parts, run) {
-  const key = createHash('sha1').update([CHECKER, ...parts].join('\0')).digest('hex');
+// A verdict depends only on the model's text, its configuration and the checker that ran (its name and version): it is
+// kept under their hash in .state/cache/models, so an edit that leaves the model as it was answers at once (a system
+// took 8 s to check), and a verdict from one checker is never read as another's.
+/** @param {string} cacheDir @param {string} checker @param {string[]} parts @param {() => Promise<import('./prover/index.mjs').Outcome>} run */
+async function cached(cacheDir, checker, parts, run) {
+  const key = createHash('sha1').update([checker, ...parts].join('\0')).digest('hex');
   const path = join(cacheDir, `${key}.json`);
   if (existsSync(path)) { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { /* run it again */ } }
-  const r = run();
+  const r = await run();
   if (r.status === 'ok' || r.status === 'invariant' || r.status === 'liveness') { mkdirSync(cacheDir, { recursive: true }); writeFileSync(path, JSON.stringify(r)); }
   return r;
 }
 
 /**
  * Builds, writes and checks one model; every check is its own run. Returns one verdict per check.
- * @param {string} dir where the model files go @param {string} name @param {Member[]} members @param {Link[]} links @param {Promise_[]} promises @param {number} bound
+ * @param {import('./prover/index.mjs').Prover} prover @param {string} dir where the model files go @param {string} name
+ * @param {Member[]} members @param {Link[]} links @param {Promise_[]} promises @param {number} bound
  */
-export function checkModel(dir, name, members, links, promises, bound) {
+export async function checkModel(prover, dir, name, members, links, promises, bound) {
   const { module, checks, fields } = buildModel(name, members, links, promises, bound);
   writeFileSync(join(dir, `${name}.tla`), module);
   let distinct = null;
-  const results = checks.map((ch, i) => {
+  const results = [];
+  for (const ch of checks) {
     const cfg = `${name}_${ch.name}.cfg`;
     writeFileSync(join(dir, cfg), ch.text);
     const mod = ch.own ? `${name}_${ch.name}` : name;
     if (ch.own) writeFileSync(join(dir, `${mod}.tla`), ch.own);
-    const r = cached(join(dir, '..', 'cache', 'models'), [module, ch.text, ch.own ?? ''], () => runModel(dir, mod, cfg));
+    const r = await cached(join(dir, '..', 'cache', 'models'), `${prover.name}@${prover.version}`, [module, ch.text, ch.own ?? ''], () => prover.run(dir, mod, cfg));
     if (r.distinct != null) distinct = Math.max(distinct ?? 0, r.distinct);
     const base = { name: ch.name, kind: ch.kind, why: ch.why };
-    if (r.status === 'ok') return { ...base, status: 'kept' };
-    if (r.status === 'invariant' || r.status === 'liveness') return { ...base, status: 'broken', story: storyOf(r.trace, fields, r.status === 'liveness'), reproduce: reproduction(r.trace, fields, members, ch.name) };
+    if (r.status === 'ok') { results.push({ ...base, status: 'kept' }); continue; }
+    if (r.status === 'invariant' || r.status === 'liveness') { results.push({ ...base, status: 'broken', story: storyOf(r.trace ?? [], fields, r.status === 'liveness'), reproduce: reproduction(r.trace ?? [], fields, members, ch.name) }); continue; }
     // a parse error names a line of a generated file: for a hand-written expression, say what it means
     const raw = String(r.message ?? r.status ?? 'no result');
     const message = ch.own && /line \d+, col \d+ of module/.test(raw) ? `the expression \`${promises.find(p => p.name === ch.name)?.expr}\` does not read as TLA+ (${raw.replace(/ at line \d+, col \d+ of module \S+/, '')})` : raw;
-    return { ...base, status: 'error', message };
-  });
+    results.push({ ...base, status: 'error', message });
+  }
   return { results, distinct };
 }

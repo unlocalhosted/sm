@@ -12,7 +12,7 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 import { textOf, github, sarif } from './format.mjs';
 
-const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out']);
+const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover']);
 const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace']);
 const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault'];
 
@@ -723,10 +723,10 @@ async function run(env, command, args, flags, cwd, argv) {
       throw new UsageError('unknown-machine', `No machine or system \`${id}\`. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}. Systems: ${systems.map(s => s.id).join(', ') || '(none)'}.`);
     }
     const { prove } = await import('./tla.mjs');
-    const results = await prove(root, machines, args, systems);
+    const results = await prove(root, machines, args, systems, { prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover });
     const count = (/** @type {string} */ st) => results.flatMap(r => r.checks ?? []).filter(c => c.status === st).length;
     const failed = results.filter(r => r.status === 'broken' || r.status === 'error' || r.status === 'invalid');
-    emit({ command, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, kept: count('kept'), broken: count('broken'), errors: count('error'), invalid: results.filter(r => r.status === 'invalid').length } });
+    emit({ command, prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover, results, schema: 1, summary: { checked: results.filter(r => r.status !== 'skipped').length, kept: count('kept'), broken: count('broken'), errors: count('error'), invalid: results.filter(r => r.status === 'invalid').length } });
     return failed.length ? 1 : 0;
   }
   if (command === 'draft') return draft(env, cwd, args, flags);
@@ -795,7 +795,7 @@ async function run(env, command, args, flags, cwd, argv) {
     const results = await conform(root, machines, systems, runs);
     const all = results.flatMap(r => r.checks);
     const count = (/** @type {string} */ st) => all.filter(c => c.status === st).length;
-    emit({ command, results, schema: 1, summary: { runs: results.length, steps: results.reduce((n, r) => n + r.steps, 0), conforms: count('conforms'), differs: count('differs'), unchecked: count('unchecked'), errors: count('error'), unreadable: bad } });
+    emit({ command, prover: typeof flags.prover === 'string' ? flags.prover : env.config.prover, results, schema: 1, summary: { runs: results.length, steps: results.reduce((n, r) => n + r.steps, 0), conforms: count('conforms'), differs: count('differs'), unchecked: count('unchecked'), errors: count('error'), unreadable: bad } });
     return count('differs') || count('error') ? 1 : 0;
   }
   if (command === 'diff') {

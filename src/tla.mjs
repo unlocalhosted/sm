@@ -5,15 +5,14 @@
 // that may land at any later moment; the code lets it through when its token is still the current one. The property:
 // an answer whose state was left never moves the machine (`NoStaleMove`). A failure is a story in the table's words.
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { parse, walk, unwrap, isFunction, keyName, thisMember, isStringLiteral } from './parse.mjs';
 import { findOwner } from './machine.mjs';
 import { fieldOf, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 import { camel, cmp } from './findings.mjs';
 import { checkModel } from './model.mjs';
+import { loadProver } from './prover/index.mjs';
 import { waiterOf, guardedByRun } from './pins.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
@@ -241,21 +240,6 @@ function literalsOf(n) {
   return [];
 }
 
-/** The everystate launcher in sm's own dependencies. */
-function everystate() {
-  const require = createRequire(import.meta.url);
-  return join(dirname(require.resolve('everystate')), '..', 'bin', 'everystate.mjs');
-}
-
-/** Runs one model; the JSON result. @param {string} dir @param {string} name @param {string} [cfg] */
-export function runModel(dir, name, cfg) {
-  const args = [everystate(), '-json', ...(cfg ? ['-config', cfg] : []), `${name}.tla`];
-  const r = spawnSync(process.execPath, args, { cwd: dir, encoding: 'utf8' });
-  const line = (r.stdout ?? '').trim().split('\n').filter(l => l.startsWith('{')).pop();
-  if (!line) return { status: 'error', exit: r.status, message: (r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' ') };
-  return { ...JSON.parse(line), exit: r.status };
-}
-
 /** @typedef {import('./cache.mjs').Slim} Slim */
 /** @typedef {import('./systems.mjs').System} System */
 
@@ -286,8 +270,10 @@ function fixFor(kind, refs, c, owner) {
  * everystate. One verdict per check: `kept`, `broken` (with the story) or `error`. A system that does not read is
  * reported with its findings' count and is not checked.
  * @param {string} root @param {Slim[]} machines @param {string[]} ids machine or system ids; none: all @param {System[]} systems
+ * @param {{ prover?: string }} [opts] which model checker runs (src/prover/): everystate unless asked
  */
-export async function prove(root, machines, ids, systems = []) {
+export async function prove(root, machines, ids, systems = [], opts = {}) {
+  const prover = await loadProver(opts.prover ?? 'everystate', root);
   const dir = join(root, '.state', 'models');
   mkdirSync(dir, { recursive: true });
   const results = [];
@@ -304,7 +290,7 @@ export async function prove(root, machines, ids, systems = []) {
     if (!c.states.some(s => s.flight) && !promises.length) { results.push({ kind: 'machine', id: c.id, status: 'skipped', reason: 'no flight and no promise: nothing lands late, and the graph checks cover the rest' }); continue; }
     const f = await factsFor(m);
     const name = 'Sm' + camel(c.id).replace(/^./, ch => ch.toUpperCase());
-    const { results: checks, distinct } = checkModel(dir, name, [{ id: c.id, c, facts: f }], [], promises, 3);
+    const { results: checks, distinct } = await checkModel(prover, dir, name, [{ id: c.id, c, facts: f }], [], promises, 3);
     const lines = /** @type {Record<string, number>} */ (m.promiseLines ?? {});
     // a late answer the code lets land is shown where the code writes it: the line a person can fix
     const landsAt = (/** @type {any} */ ch) => {
@@ -320,7 +306,7 @@ export async function prove(root, machines, ids, systems = []) {
     const members = [];
     for (const mid of sys.machines) { const m = /** @type {Slim} */ (byId.get(mid)); members.push({ id: mid, c: /** @type {Canonical} */ (m.canonical), facts: await factsFor(m) }); }
     const name = 'SmSys' + camel(sys.id).replace(/^./, ch => ch.toUpperCase());
-    const { results: checks, distinct } = checkModel(dir, name, members, sys.links, sys.promises, sys.bound);
+    const { results: checks, distinct } = await checkModel(prover, dir, name, members, sys.links, sys.promises, sys.bound);
     results.push(summarise({ kind: 'system', id: sys.id, about: sys.about, machines: sys.machines, model: `.state/models/${name}.tla`, file: sys.file, distinct,
       checks: checks.map(ch => ({ ...ch, line: ch.kind === 'builtin' ? 1 : sys.promiseLines[ch.name] ?? 1, file: sys.file,
         ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, sys.promises.find(p => p.name === ch.name)?.refs ?? [], null) } : {}) })) }));
