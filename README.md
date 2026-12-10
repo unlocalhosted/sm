@@ -26,7 +26,7 @@ your code ──read──▶ machines it finds ──write──▶ .state/mach
 3. `sm check` compares the code against its table and runs the bug checks below, including on state that has no table.
 4. `sm prove` uses [everystate](https://www.npmjs.com/package/everystate) to test every order of events against the tables and print the exact steps that let a late answer land or break a promise you added (such as "the notice only shows while sending"). To run [tla-ts](https://github.com/aidenybai/tla-ts) or [Spock](https://spock.leostera.dev/) instead, install it and pass `--prover tla-ts` or `--prover spock`, or set `"prover"` in `.state/config.json`. All three give the same verdicts on the same tables.
 
-sm also finds machines written with Zod or Effect: a union tagged on `status`, `_tag` or `type`, a `z.enum` value, a value kept in an Effect `Ref`. It reads them; it never changes your code.
+sm also finds machines written with Zod or Effect: a union tagged on `status`, `_tag` or `type`, a `z.enum` value, an Effect tagged enum, or a value kept in an Effect `Ref` that a module or a class holds. It reads them; it never changes your code.
 
 ## Setup
 

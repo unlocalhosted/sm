@@ -11,7 +11,7 @@ import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
 import { handedOn, nameOf, refsOf, guardedBy } from './pins.mjs';
 import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
-import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, TAGS } from './schemas.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, TAGS, isWait } from './schemas.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 /** @typedef {import('./machine.mjs').Machine} Machine */
@@ -189,7 +189,13 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     const rc = refCall(node);
     if (rc?.op === 'write') {
       const f = fieldOf(ctx, rc.target);
-      if (f && fields.has(f)) { const w = where(parents); get(f).writes.push({ node, value: rc.value ?? node, site: w.site, fn: w.fn, parents: [...parents] }); }
+      if (f && fields.has(f)) {
+        const w = where(parents); get(f).writes.push({ node, value: rc.value ?? node, site: w.site, fn: w.fn, parents: [...parents] });
+        // an updater's parameter is the ref's value: `Ref.update(state, s => s._tag === 'A' ? B() : s)` tests it
+        const fn = rc.value && unwrap(rc.value);
+        const p0 = fn && isFunction(fn) ? unwrap(fn.params[0]) : null;
+        if (p0?.type === 'Identifier') aliases.set(p0.name, f);
+      }
     }
     if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
       const f = subjectOf(node.init);
@@ -198,7 +204,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     // a test of a tagged value: `state.status === 'a'`, `$is('A')(state)`, `Match.value(state).pipe(Match.tag('A', …))`
     const tt = tagTest(node, S);
     if (tt) { const f = subjectOf(tt.subject); if (f) for (const t of tt.tags) tagOf(f, '_tag').add(t); }
-    const ma = isFunction(node) ? matchArm(node, parents[parents.length - 1]) : null;
+    const ma = isFunction(node) ? matchArm(node, parents[parents.length - 1], parents[parents.length - 2]) : null;
     if (ma) { const f = subjectOf(ma.subject); if (f) for (const t of ma.values) tagOf(f, ma.tag).add(t); }
     if (node.type === 'AssignmentExpression' && node.operator === '=') {
       const f = fieldOf(ctx, node.left);
@@ -268,7 +274,7 @@ function ownerImplicit(file, parsed, machines, mode, name, fn = null, options = 
     .sort((a, b) => cmp(a.name, b.name));
   // `sm draft` (singles) drafts what it is pointed at, as before; `check` reports only values with a history (spec 18.3)
   // classes and modules too (2026-12-03: a config value on Nest's Fastify adapter, a log level read from the environment)
-  const history = !options.draft ? historyOf(ctx, owner) : null;
+  const history = !options.draft ? historyOf(ctx, owner, aliases) : null;
 
   // phase: string literals written from two or more places, steered on by comparison.
   for (const f of candidates) {
@@ -467,13 +473,22 @@ function reactFlags(booleans, calls, at, ref, label, besideText, report, singles
  * @param {any} ctx @param {Owner} owner
  * @returns {(f: Field, states: number, isState: (w: Field['writes'][number]) => boolean) => boolean}
  */
-function historyOf(ctx, owner) {
-  const guarded = guardedBy(ctx, owner);
+function historyOf(ctx, owner, aliases) {
+  const guarded = guardedBy(ctx, owner, aliases);
   /** every reference to an owner's named function, with its parents */
   const refs = refsOf(owner.node);
   /** @param {Field['writes'][number]} w @param {string} name */
   const pinnedByTest = (w, name) => {
     if (guarded(w.node, w.parents, name)) return true;
+    // an updater that decides on the value it is given: `Ref.update(state, s => $is('A')(s) ? B() : s)`
+    const f = w.value && unwrap(w.value);
+    const p0 = f && isFunction(f) ? unwrap(f.params[0]) : null;
+    const body = p0?.type === 'Identifier' && f.body?.type !== 'BlockStatement' ? unwrap(f.body) : null;
+    if (body?.type === 'ConditionalExpression') {
+      let hit = false;
+      walk(body.test, (u) => { if (u.type === 'Identifier' && u.name === p0.name) hit = true; });
+      if (hit) return true;
+    }
     // through a named handler: every place that names it runs under a test of the value
     for (let i = w.parents.length - 1; i >= 0; i--) {
       const fn = w.parents[i];
@@ -525,12 +540,7 @@ function historyOf(ctx, owner) {
   };
 }
 
-/** A wait: an await, or an Effect generator's `yield*` of anything but a ref's read or write. @param {Node} n */
-function isWait(n) {
-  return n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && n.delegate && !refCall(unwrap(n.argument) ?? n));
-}
 
-/** A write of nothing (`null`, `undefined`): a value cleared, one of a machine's resting states. @param {Node | null | undefined} v */
 /** A write of nothing (`null`, `undefined`): a value cleared, one of a machine's resting states. @param {Node | null | undefined} v */
 function isNothing(v) {
   const u = v && unwrap(v);

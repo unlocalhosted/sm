@@ -14,7 +14,7 @@ import { camel, cmp } from './findings.mjs';
 import { checkModel } from './model.mjs';
 import { loadProver } from './prover/index.mjs';
 import { waiterOf, guardedByRun } from './pins.mjs';
-import { indexSchemas, plainValues, taggedValues, refCall, keepsTag } from './schemas.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, keepsTag, isWait } from './schemas.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
 /** @typedef {import('./parse.mjs').Node} Node */
@@ -109,7 +109,7 @@ export async function factsOf(root, c, code) {
     /** @type {Set<string>} */ const calls = new Set(); /** @type {Set<string>} */ const lateCalls = new Set();
     let bumps = false;
     /** @type {number[]} */ const awaits = [];
-    walk(fn, (n) => { if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false; if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && n.delegate && !refCall(unwrap(n.argument) ?? n))) awaits.push(n.end); });
+    walk(fn, (n) => { if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false; if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) awaits.push(n.end); });
     walk(fn, (n, parents) => {
       if (n !== fn && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
       if (token && ((n.type === 'UpdateExpression' && field(n.argument) === token) || (n.type === 'AssignmentExpression' && field(n.left) === token))) bumps = true;

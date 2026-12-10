@@ -7,7 +7,7 @@ import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
 import { deferred, handedOn, runsNow, nameOf, refsOf } from './pins.mjs';
-import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm } from './schemas.mjs';
+import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, matchWrite, isWait } from './schemas.mjs';
 
 export { deferred };
 
@@ -182,9 +182,6 @@ function isEffect(init) {
   const name = on?.type === 'Identifier' ? on.name : on?.type === 'MemberExpression' ? (on.property?.name ?? null) : null;
   return !!name && /^(Effect|Ref|SubscriptionRef|SynchronizedRef|Layer|Stream|STM)$/.test(name);
 }
-
-/** A wait: an await, or an Effect generator's `yield*` of anything but a ref's own read or write. @param {Node} n */
-const isWait = (n) => n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await) || (n.type === 'YieldExpression' && !!n.delegate && !refCall(unwrap(n.argument) ?? n));
 
 /**
  * The variable a test reads as the state: the field itself, or with a `tag`, the field's tag (`state.status`,
@@ -468,11 +465,12 @@ function forget(k, v) { k.delete(v); k.delete(HOME + v); }
 function entryKnowledge(ctx, fn, parents) {
   const made = ctx.madeWith.get(fn);
   if (made) {
-    if (runsNow(fn, parents)) return new Map(made.k);
+    // a pattern-match arm runs where the match is: `Match.tag('A', arm)`, ts-pattern's `.with({ … }, arm)`
+    if (runsNow(fn, parents) || matchArm(fn, parents[parents.length - 1], parents[parents.length - 2])) return new Map(made.k);
     // a callback that runs later starts from where the function around it was, or went on to after setting it up
     if (handedOn(fn, parents)) return homeAfter(ctx, made.k, parents.findLast(isFunction) ?? null, fn, fn.end);
     // a component's handler drawn inside a ts-pattern arm is read as a handler, from the render that drew it (below)
-    const arm = ctx.tag && ctx.owner.react ? parents.some((p, i) => isFunction(p) && matchArm(p, parents[i - 1])) : false;
+    const arm = ctx.tag && ctx.owner.react ? parents.some((p, i) => isFunction(p) && matchArm(p, parents[i - 1], parents[i - 2])) : false;
     if (!arm) return new Map();
   }
   const owner = ctx.owner;
@@ -507,7 +505,7 @@ function entryKnowledge(ctx, fn, parents) {
 /** True when every function between the owner and the end of the chain runs during the render (`items.map(…)`). @param {Node[]} chain @param {number} at */
 function inRender(chain, at) {
   // a ts-pattern arm runs during the render, as a `.map` callback does
-  for (let i = at + 1; i < chain.length; i++) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i)) && !matchArm(chain[i], chain[i - 1])) return false;
+  for (let i = at + 1; i < chain.length; i++) if (isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i)) && !matchArm(chain[i], chain[i - 1], chain[i - 2])) return false;
   return true;
 }
 
@@ -534,7 +532,7 @@ function guardsOn(ctx, chain, at) {
     else if (p.type === 'SwitchStatement' && c !== p.discriminant) k = meet(k, caseKnowledge(ctx, p, c));
     else if (ctx.tag && isFunction(c)) {
       // drawn inside a ts-pattern arm: `match(state).with({ status: 'ready' }, () => <Button onClick={…} />)`
-      const arm = matchArm(c, p);
+      const arm = matchArm(c, p, chain[i - 1]);
       const v = arm && arm.tag === ctx.tag ? varOf(ctx, arm.subject) : null;
       if (v && arm) k = meet(k, new Map([[v, new Set(arm.values)]]));
     }
@@ -718,7 +716,7 @@ function expression(ctx, e, k) {
     // a function is its own walk, also when it is the whole expression (`const go = () => { … }`, `return () => { … }`)
     if (isFunction(node)) {
       // a ts-pattern arm runs only in the states its pattern names: `match(state).with({ status: 'ready' }, () => …)`
-      const arm = ctx.tag ? matchArm(node, parents[parents.length - 1]) : null;
+      const arm = ctx.tag ? matchArm(node, parents[parents.length - 1], parents[parents.length - 2]) : null;
       const v = arm && arm.tag === ctx.tag ? varOf(ctx, arm.subject) : null;
       ctx.madeWith.set(node, { k: v ? meet(kk, new Map([[v, new Set(/** @type {any} */ (arm).values)]])) : kk, stale: ctx.stale });
       return false;
@@ -866,6 +864,20 @@ function write(ctx, a, v, rhs, op, k, updater = false) {
 function targets(ctx, rhs, k, updater = false) {
   const r = unwrap(rhs);
   if (!r) return null;
+  // `State.$match(x, { A: () => B(), B: (b) => b })`: each arm runs while x has its tag; an arm returning its argument keeps it
+  const mw = ctx.tag === '_tag' ? matchWrite(r, ctx.S) : null;
+  if (mw) {
+    const v = varOf(ctx, mw.subject);
+    const out = [];
+    for (const arm of mw.arms) {
+      const ka = v ? meet(k, new Map([[v, new Set([arm.tag])]])) : k;
+      if (arm.keeps) { out.push({ to: arm.tag, k: ka }); continue; }
+      const t = targets(ctx, arm.body, ka, updater);
+      if (!t) return null;
+      out.push(...t);
+    }
+    return out;
+  }
   const one = oneValue(ctx, r);
   if (one !== undefined) return [{ to: one, k }];
   if (updater && r.type === 'Identifier' && ctx.prev && r.name === ctx.prev.name) { ctx.kept = true; return []; }

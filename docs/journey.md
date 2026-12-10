@@ -624,6 +624,11 @@ what exists, and in the order it should be built:
 
 ## Open gaps
 
+- A Zod or Effect schema only names states (2026-12-10). Two uses are parked until the work on it is picked up:
+  the schema as the full list of states (a declared state nothing sets, a set value the schema does not allow), and
+  a failed `safeParse` of an answer as an event `sm prove` tries and `sm fault` sends. `z.discriminatedUnion` and a
+  TypeScript union type are not read. Nor is a `Ref` made inside a function (`const s = yield* Ref.make(…)` in a
+  service's `Effect.gen`), the usual way an Effect service keeps state: sm reads refs held by a module or a class.
 - `sm fault` (chapter 20) runs a plan written by hand. It does not pick triggers from `sm check`'s findings or
   `reach`, find the line, or build answers from a HAR or types. The three real mounts stub the UI kit and app state by
   hand, and supabase's two ran on React 18 where the app had 17. Not built: HAR scrubber, `record`, early-idle and

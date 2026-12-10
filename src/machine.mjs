@@ -6,7 +6,7 @@ import { finding, camel, kebab, listed, cmp } from './findings.mjs';
 import { unwrap, keyName, topLevelClass, walk, isFunction, isStringLiteral } from './parse.mjs';
 // promises.mjs reads promises with this file's helpers; the two import each other, used only at call time
 import { readPromises, canonicalPromises } from './promises.mjs';
-import { refMade } from './schemas.mjs';
+import { refMade, isWait } from './schemas.mjs';
 
 /** @typedef {import('./parse.mjs').Node} Node */
 
@@ -949,7 +949,7 @@ function hasAsync(node) {
   let found = false;
   walk(node, n => {
     if (found) return false;
-    if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await) || (n.type === 'YieldExpression' && n.delegate)) found = true;
+    if (isWait(n)) found = true;
     else if (n.type === 'CallExpression') {
       const callee = unwrap(n.callee);
       if (callee?.type === 'MemberExpression' && !callee.computed && callee.property?.name === 'then') found = true;

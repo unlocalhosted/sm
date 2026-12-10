@@ -116,12 +116,13 @@ export function refsOf(root) {
  * @param {{ isClass: boolean, owner: Owner, shadowed: Set<Node> }} ctx @param {Owner} owner
  * @returns {(node: Node, parents: Node[], name: string) => boolean}
  */
-export function guardedBy(ctx, owner) {
+export function guardedBy(ctx, owner, aliases = new Map()) {
   const reads = (/** @type {Node | null | undefined} */ test, /** @type {string} */ name) => {
     let hit = false;
     if (test) walk(test, (u, up) => {
       if (hit || isFunction(u)) return false;
-      const f = u.type === 'Identifier' ? (isReference(u, up[up.length - 1] ?? test) ? fieldOf(ctx, u) : null) : fieldOf(ctx, u);
+      // a name that holds the value read out of an Effect ref (`const now = yield* Ref.get(state)`) reads the field
+      const f = u.type === 'Identifier' ? (isReference(u, up[up.length - 1] ?? test) ? fieldOf(ctx, u) ?? aliases.get(u.name) ?? null : null) : fieldOf(ctx, u);
       if (f === name) hit = true;
     });
     return hit;

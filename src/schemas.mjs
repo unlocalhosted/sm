@@ -107,6 +107,8 @@ export function taggedValues(v, s) {
     }
     return [];
   }
+  const mw = u.type === 'CallExpression' ? matchWrite(u, s) : null;
+  if (mw) return mw.arms.flatMap(a => a.keeps ? [] : taggedValues(a.body, s));
   if (u.type === 'CallExpression' || u.type === 'NewExpression') {
     const c = unwrap(u.callee);
     if (c?.type === 'MemberExpression' && !c.computed && unwrap(c.object)?.type === 'Identifier' && s.spaces.has(unwrap(c.object).name)) {
@@ -190,11 +192,18 @@ export function keepsTag(v, k) {
 /**
  * A ts-pattern arm: `match(x).with({ status: 'a' }, arm)` (also `.with({ status: P.union('a', 'b') }, arm)`): the arm
  * runs only while x's `status` is one of those. For the arm function `fn` and its parent call, the subject, the tag and
- * the values; null when it is no such arm. @param {Node} fn @param {Node | undefined} parent
+ * the values; null when it is no such arm. Effect's `Match.tag('a', arm)` is one too, its `pipe` call the grand parent.
+ * @param {Node} fn @param {Node | undefined} parent @param {Node | undefined} [grand]
  * @returns {{ subject: Node, tag: string, values: string[] } | null}
  */
-export function matchArm(fn, parent) {
+export function matchArm(fn, parent, grand) {
   if (parent?.type !== 'CallExpression' || parent.arguments[parent.arguments.length - 1] !== fn || parent.arguments.length < 2) return null;
+  // Effect: `Match.value(x).pipe(Match.tag('A', 'B', arm), …)`: the arm runs while x's `_tag` is one of those
+  if (last(parent.callee) === 'tag' && owner(parent.callee) === 'Match') {
+    const x = grand?.type === 'CallExpression' && grand.arguments.includes(parent) ? matchSubject(grand) : null;
+    const values = strings(parent.arguments.slice(0, -1));
+    return x && values.length ? { subject: x, tag: '_tag', values } : null;
+  }
   const c = unwrap(parent.callee);
   if (c?.type !== 'MemberExpression' || c.computed || keyName(c.property) !== 'with') return null;
   const pat = unwrap(parent.arguments[0]);
@@ -211,4 +220,59 @@ export function matchArm(fn, parent) {
     if (values.length) return { subject: unwrap(root.arguments[0]), tag: k, values };
   }
   return null;
+}
+
+/**
+ * A value made by `$match` with one arm per tag: `State.$match(x, { A: () => B(), B: (b) => b })`, `$match(x, { … })`,
+ * `$match({ … })(x)`. Each arm with its tag, the value it returns, and whether it returns its own argument (keeps the
+ * state). Null when it is not one, or an arm is not a function returning one expression.
+ * @param {Node} node @param {Schemas} s @returns {{ subject: Node, arms: { tag: string, body: Node, keeps: boolean }[] } | null}
+ */
+export function matchWrite(node, s) {
+  if (node.type !== 'CallExpression') return null;
+  const c = unwrap(node.callee);
+  const isMatch = (/** @type {Node} */ x) => (x?.type === 'Identifier' && s.match.has(x.name)) || (x?.type === 'MemberExpression' && !x.computed && keyName(x.property) === '$match' && s.spaces.has(/** @type {string} */ (last(x.object))));
+  /** @type {Node | null} */ let subject = null, cases = null;
+  if (isMatch(c) && node.arguments.length >= 2) { subject = unwrap(node.arguments[0]); cases = unwrap(node.arguments[1]); }
+  else if (c?.type === 'CallExpression' && isMatch(unwrap(c.callee)) && node.arguments[0]) { subject = unwrap(node.arguments[0]); cases = unwrap(c.arguments[0]); }
+  if (!subject || cases?.type !== 'ObjectExpression') return null;
+  const arms = [];
+  for (const p of cases.properties) {
+    const tag = p.type === 'Property' && !p.computed ? keyName(p.key) : null;
+    const f = p.type === 'Property' ? unwrap(p.value) : null;
+    if (!tag || !f || (f.type !== 'ArrowFunctionExpression' && f.type !== 'FunctionExpression') || f.body?.type === 'BlockStatement') return null;
+    const body = unwrap(f.body);
+    const param = unwrap(f.params[0]);
+    arms.push({ tag, body, keeps: param?.type === 'Identifier' && body?.type === 'Identifier' && body.name === param.name });
+  }
+  return arms.length ? { subject, arms } : null;
+}
+
+/** `Match.value(x).pipe(…)`: x. @param {Node} pipe */
+function matchSubject(pipe) {
+  const c = unwrap(pipe.callee);
+  if (c?.type !== 'MemberExpression' || c.computed || keyName(c.property) !== 'pipe') return null;
+  const v = unwrap(c.object);
+  return v?.type === 'CallExpression' && last(v.callee) === 'value' && owner(v.callee) === 'Match' && v.arguments[0] ? unwrap(v.arguments[0]) : null;
+}
+
+/**
+ * A wait in an Effect generator: a `yield*` of anything but a ref's read or write, or a `Match` dispatch whose arms
+ * only write refs or do nothing (`Match.value(s).pipe(Match.tag('A', () => Ref.set(r, B())), Match.orElse(() =>
+ * Effect.void))`). Also `await` and `for await`. @param {Node} n
+ */
+export function isWait(n) {
+  if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await)) return true;
+  if (n.type !== 'YieldExpression' || !n.delegate) return false;
+  const a = unwrap(n.argument);
+  if (!a || refCall(a)) return false;
+  if (a.type === 'CallExpression' && matchSubject(a)) {
+    const quick = (/** @type {Node} */ arm) => {
+      const f = unwrap(arm.arguments?.[arm.arguments.length - 1]);
+      const b = f && (f.type === 'ArrowFunctionExpression' || f.type === 'FunctionExpression') && f.body?.type !== 'BlockStatement' ? unwrap(f.body) : null;
+      return !!b && (refCall(b)?.op === 'write' || (b.type === 'MemberExpression' && owner(b) === 'Effect' && ['void', 'unit'].includes(/** @type {string} */ (keyName(b.property)))));
+    };
+    return !a.arguments.every((/** @type {Node} */ x) => { const u = unwrap(x); return u?.type === 'CallExpression' && owner(u.callee) === 'Match' && quick(u); });
+  }
+  return true;
 }

@@ -22,6 +22,9 @@ export async function spock(root) {
   if (!bin) { const w = spawnSync('spock', ['--version'], { encoding: 'utf8' }); if (w.status === 0) bin = 'spock'; }
   if (!bin) throw new UsageError('no-spock', '`--prover spock` needs Spock, which is not installed. Add it: npm i -D spock-cli (or set SM_SPOCK to its binary).');
   const v = spawnSync(bin, ['--version'], { encoding: 'utf8' });
+  if (v.error || v.status !== 0) throw new UsageError('no-spock', process.env.SM_SPOCK
+    ? `SM_SPOCK names \`${bin}\`, which does not run (\`${bin} --version\` failed). Point it at Spock's binary, or unset it to use spock-cli.`
+    : `\`--prover spock\` found Spock at \`${bin}\`, but \`${bin} --version\` failed. Reinstall it: npm i -D spock-cli`);
   const version = /(\d+\.\d+\.\d+)/.exec(v.stdout ?? '')?.[1] ?? '?';
   const [maj, min] = version.split('.').map(Number);
   if (version !== '?' && (maj === 0 && min < 14)) throw new UsageError('spock-version', `sm writes Spock 0.14's language; the installed Spock is ${version}. Update it: npm i -D spock-cli@latest`);

@@ -8,9 +8,12 @@
   another. On React Plumber's 61 checks all three give the same verdicts, steps and state counts. A raw `tla`
   promise works only under everystate and tla-ts.
 - **Machines written with Zod or Effect.** sm now finds state kept as a tagged union (`{ status: 'uploading' }`,
-  `{ _tag: 'Open' }`, `State.Open()`), as a `z.enum` value (`Stage.enum.review`), or in an Effect `Ref`. It reads
-  tag tests in `if`, `switch`, `$is`, `$match`, Effect's `Match.tag` and ts-pattern's `match(…).with(…)`, and treats
-  `yield*` inside `Effect.gen` as a wait. A generated table for such a value records the tag in `binding.tag`.
+  `{ _tag: 'Open' }`, `State.Open()`), as a `z.enum` or `z.union` of literals (`Stage.enum.review`), as an Effect
+  `Schema.Literal`, or in an Effect `Ref` or `SubscriptionRef` held by a module or a class. It reads tag tests in
+  `if`, `switch`, `$is`, `$match`, Effect's `Match.tag` and ts-pattern's `match(…).with(…)`, reads a write of a
+  `$match` result arm by arm, and treats a `yield*` inside `Effect.gen` as a wait unless it only reads or writes a
+  ref. A generated table for a tagged value records the tag in `binding.tag`. Not read yet: a `Ref` made inside a
+  function (`const s = yield* Ref.make(…)` in a service's `Effect.gen`).
 - **State names in sidecars can be spelled as the code spells them** (`Opening`, `unverified-email`).
 
 ## 0.14.1 (2026-12-07)
