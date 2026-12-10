@@ -1,7 +1,7 @@
 {
   "name": "@unlocalhosted/sm",
   "version": "0.14.1",
-  "description": "A deterministic state oracle for coding agents: machines declared as data, checked statically, queried as JSON.",
+  "description": "Finds the state machines in your code and the bugs in them, without running it. Answers in JSON, for coding agents.",
   "license": "MIT",
   "author": "Vijay Singh",
   "repository": {

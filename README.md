@@ -1,26 +1,26 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-dark.png">
-    <img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-light.png" width="840" alt="sm: every order of events tried, the one that breaks found.">
+    <img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-light.png" width="840" alt="sm finds the state bugs in your code. A tree of eight orders of events from start: seven end in a tick, and one, traced in red through notice.show, upload.send and upload.cancel, ends broken.">
   </picture>
 </p>
 
 # sm
 
-**sm finds every implicit state machine in your code.**
+sm finds the state machines in your code and the bugs in them.
 
 A state machine is a value that moves between a few known states: a form that goes from idle to sending to sent, a
-wizard's steps, a socket that opens and closes. Most apps are full of them, but nobody writes them down. They hide in a
-`useState`, a class field or a couple of booleans.
+wizard's steps, a socket that opens and closes. Most apps have many of them, and almost nobody writes them down. They
+live in a `useState`, a class field or a couple of booleans.
 
-That is where a lot of bugs live. The save button stays disabled after a request fails. You press Cancel and the
-answer comes back anyway. A second click creates two records. A search shows results for what you typed before.
+A lot of bugs come from them. The save button stays disabled after a request fails. You press Cancel and the answer
+comes back anyway. A second click creates two records. A search shows results for what you typed before.
 
-sm reads your code, finds these machines, writes each one down as a small table, and tells you which of these bugs your
-code has. It doesn't run your app, doesn't use an LLM, and never edits your code: everything it writes goes in a
-`.state/` folder.
+sm reads your code, finds these machines, writes each one down as a small table, and reports which of these bugs your
+code has. It reads the code without running your app, and it uses no LLM. It never edits your code; everything it
+writes goes in a `.state/` folder.
 
-## How it works
+## From your code to a report
 
 ```text
 your code ──read──▶ machines it finds ──write──▶ .state/machines/*.json ──▶ sm prove: every order of events tried
@@ -28,13 +28,13 @@ your code ──read──▶ machines it finds ──write──▶ .state/mach
     └──────────────────────── sm check: the bugs, with a fix ◀──────────┘
 ```
 
-1. **Find.** sm parses your files and looks for values whose next state depends on their current one. A wizard's step
-   counts. A tab bar doesn't, because any tab can follow any tab.
-2. **Write down.** Each machine gets a small JSON table beside your code: its states, and the events that move it from
-   one to the next.
-3. **Check.** sm compares the code with its table, and looks for the five bugs below. This part needs no table at all.
-4. **Prove.** If you add a promise to a table ("the notice only shows while sending"), `sm prove` tries every order of
-   clicks, answers and cancels, and shows the steps that break it.
+1. sm parses your files and looks for values whose next state depends on their current one. A wizard's step counts. A
+   tab bar doesn't, because any tab can follow any tab.
+2. Each machine gets a small JSON table beside your code, listing its states and the events that move it from one to
+   the next.
+3. `sm check` compares the code with its table and looks for the bugs listed below. Finding bugs needs no table.
+4. You can add a promise to a table, such as "the notice only shows while sending". `sm prove` then tries every order
+   of events against it (clicks, answers, cancels) and shows the steps that break it.
 
 ## Set up
 
@@ -43,20 +43,19 @@ npm install --save-dev @unlocalhosted/sm   # Node 22 or newer
 npx sm init --claude --git --ci
 ```
 
-Then commit the `.state/` folder.
+Commit the `.state/` folder that `init` writes. `init` finds your source folders, writes a table for each machine it
+finds, and records today's findings as known, so only new ones fail from now on. The three flags set up the three
+places sm runs:
 
-`init` finds your source folders, writes a table for each machine it finds, and records today's findings as known, so
-only new ones fail from here on. The flags connect it to the three places it runs:
+- `--claude`: after each edit an agent makes, sm checks that file and tells the agent what the edit broke.
+- `--git`: before each commit, sm updates the tables for the staged files and adds them to the commit.
+- `--ci`: on each pull request, sm fails if the tables are out of date or there are new findings, and puts each new
+  finding on its line in the pull request.
 
-- `--claude`: after every edit an agent makes, sm checks that file and tells the agent what its edit broke.
-- `--git`: before every commit, sm updates the tables for the staged files and adds them to the commit.
-- `--ci`: on every pull request, sm fails if the tables are out of date or if there are new findings, and puts
-  each new finding on its line in the pull request.
+`init` doesn't overwrite a file that's already there. If your repo uses husky or lefthook, it prints the line to add
+instead.
 
-None of these overwrite a file that's already there. If your repo uses husky or lefthook, `init` prints the line to
-add instead.
-
-## What it finds
+## Bugs it reports
 
 | Rule | What a person sees |
 | --- | --- |
@@ -67,10 +66,10 @@ add instead.
 | `sm/double-submit` | You press Create twice before it answers, and get two records |
 | `sm/implicit-machine` | A value that acts like a machine has no table yet (`init` and `sync` write one) |
 
-Once a machine has a table, `sm prove` tries every order of events against it, using
-[everystate](https://www.npmjs.com/package/everystate), and shows the exact steps that break it.
+Once a machine has a table, `sm prove` tries every order of events against it with
+[everystate](https://www.npmjs.com/package/everystate) and shows the exact steps that break it.
 
-## For agents
+## Using it from an agent
 
 Every command answers in JSON, and every finding comes with a `fix`.
 
@@ -84,7 +83,7 @@ sm draft <file>            # the table a file's code implies, to read or edit
 ```
 
 With the `--claude` hook installed, the agent doesn't need to run anything. After each edit it gets a few lines like
-this, only for what that edit introduced:
+these, only for what that edit introduced:
 
 ```text
 Your edit to src/Checkout.tsx brought 1 finding:
@@ -94,8 +93,8 @@ src/Checkout.tsx:42  stuck-wait
   Fix: Put it back in a `finally`: `try { await … } finally { setPaying(false) }`, or in the `catch` as well.
 ```
 
-The tables keep up with the code by themselves. When an agent renames a component or adds a step, sm updates its table.
-If a person has edited a table, sm leaves its contents alone.
+sm updates the tables as the code changes. When an agent renames a component or adds a step, its table follows. If a
+person has edited a table, sm leaves what they wrote alone.
 
 ## Compared with other tools
 
@@ -109,22 +108,21 @@ If a person has edited a table, sm leaves its contents alone.
 | Tries every order of events | yes, through everystate | yes | no | yes |
 | Runs inside your app | no | no | yes | no |
 
-They fit together. XState is for writing a machine on purpose, and everystate and Spock check a model you wrote by hand.
-sm starts from the code you already have and finds the machines in it. It uses everystate to do the proving.
+You can use them together. XState is for writing a machine on purpose, and everystate and Spock check a model you
+wrote by hand. sm starts from the code you already have, finds the machines in it, and uses everystate to check them.
 
-## How well it works
+## How often it is right
 
-Tested on twelve codebases, including VS Code, Twenty, cal.com, Next.js, Node and Bun. Of the machines it reports, 91%
-are real, and of the bugs it reports, 25 of the 32 that could be checked by hand are real. On VS Code (8,485 files) the edit hook takes
-1.3 seconds; on most codebases it takes under half a second.
+We ran it on twelve codebases, among them VS Code, Twenty, cal.com, Next.js, Node and Bun, and read what it reported.
+91% of the machines it reports are real. Of the bug reports that could be checked by hand, 25 of 32 are real. On VS
+Code (8,485 files) the edit hook takes 1.3 seconds; on most codebases it takes under half a second.
 
-It works best on React and TypeScript classes. To decide whether a call can fail, it reads the called function, up to
-three files away, and knows common clients such as fetch, axios and Supabase. For a client it can't read, list it under
-`calls` in `.state/config.json`.
+It works best on React components and TypeScript classes. To decide whether a call can fail, it reads the function
+being called, up to three files away, and it knows common clients such as fetch, axios and Supabase. If you use a
+client it can't read, list it under `calls` in `.state/config.json`.
 
-It still misses many state bugs. Of 26 real stuck-spinner and double-submit fixes mined from six open-source apps, it
-flags 13 before the fix and none after. Bugs of other kinds, such as order races and missing resets, mostly depend on
-code in other files or on what the author meant, and sm rarely catches them.
+It still misses many state bugs. We took 26 real fixes for stuck spinners and double submits from six open-source apps:
+sm flags 13 of them in the code before the fix, and none after it. Other kinds of bug, such as order races and
+missing resets, usually depend on code in other files or on what the author meant, and sm rarely catches them.
 
-The full numbers and every rule are in
-[`docs/details.md`](docs/details.md) and [`docs/spec.md`](docs/spec.md).
+The full numbers and every rule are in [`docs/details.md`](docs/details.md) and [`docs/spec.md`](docs/spec.md).

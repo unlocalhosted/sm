@@ -7,7 +7,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const { chromium } = createRequire(import.meta.url)('playwright');
 const art = pathToFileURL(`${here}art.html`).href;
 
-const b = await chromium.launch();
+const b = await chromium.launch(process.env.SM_CHROMIUM ? { executablePath: process.env.SM_CHROMIUM } : {});
 try {
   const shoot = async (query, file, width, height, transparent = false) => {
     const p = await b.newPage({ viewport: { width, height }, deviceScaleFactor: 2 });

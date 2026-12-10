@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-dark.png">
-    <img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-light.png" width="840" alt="sm, a state oracle for coding agents: every order of events tried, the one that breaks found. A tree of eight orders from start; seven end in a tick, one is traced in red through notice.show, upload.send and upload.cancel and ends broken.">
+    <img src="https://raw.githubusercontent.com/unlocalhosted/sm/master/docs/readme/head-light.png" width="840" alt="sm finds the state bugs in your code. A tree of eight orders of events from start: seven end in a tick, and one, traced in red through notice.show, upload.send and upload.cancel, ends broken.">
   </picture>
 </p>
 
