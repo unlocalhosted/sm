@@ -61,6 +61,9 @@ export function loadConfig(root) {
   return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode), calls: readCalls(raw.calls), prover, rules: readRules(raw.rules) };
 }
 
+/** Every rule sm reports, so a misspelt name in `rules` is refused instead of quietly doing nothing (spec 24.2). */
+export const RULE_NAMES = ['sm/copied-once', 'sm/double-submit', 'sm/effect-race', 'sm/flags-combination', 'sm/flight-check', 'sm/flight-phase', 'sm/graph-cancel-gap', 'sm/graph-dead-end', 'sm/graph-flight-no-landing', 'sm/graph-no-way-home', 'sm/graph-unreachable', 'sm/implicit-machine', 'sm/impure-updater', 'sm/key', 'sm/known-event', 'sm/late-answer', 'sm/listener-pair', 'sm/machine-binding-shape', 'sm/machine-event-both', 'sm/machine-field-missing', 'sm/machine-field-shared', 'sm/machine-file-missing', 'sm/machine-final-shape', 'sm/machine-flight-undecided', 'sm/machine-flight-unknown', 'sm/machine-flight-unused', 'sm/machine-id-duplicate', 'sm/machine-id-file', 'sm/machine-id-shape', 'sm/machine-ignores-duplicate', 'sm/machine-initial-unknown', 'sm/machine-key-duplicate', 'sm/machine-key-missing', 'sm/machine-key-unknown', 'sm/machine-mode', 'sm/machine-name-shape', 'sm/machine-not-exported', 'sm/machine-not-literal', 'sm/machine-owner-missing', 'sm/machine-send-shared', 'sm/machine-target-unknown', 'sm/machine-timeout-unhandled', 'sm/machine-token-differs', 'sm/machine-token-missing', 'sm/no-failure-action', 'sm/no-rollback', 'sm/not-observed', 'sm/not-ready', 'sm/owner-unused', 'sm/parse', 'sm/pointer-pair', 'sm/promise-broken', 'sm/promise-error', 'sm/promise-kind', 'sm/promise-name-shape', 'sm/promise-ref', 'sm/promise-shape', 'sm/runtime-blank-on-fail', 'sm/runtime-crash', 'sm/runtime-duplicate-mutation', 'sm/runtime-stale-view', 'sm/runtime-stuck-busy', 'sm/runtime-unhandled-failure', 'sm/send-literal', 'sm/send-missing', 'sm/send-shape', 'sm/single-writer', 'sm/source-unknown', 'sm/stale-answer', 'sm/stale-closure', 'sm/stale-read', 'sm/stuck-wait', 'sm/system-id-file', 'sm/system-key-missing', 'sm/system-link', 'sm/system-machine-unknown', 'sm/system-ref', 'sm/system-shape', 'sm/target-unknown', 'sm/timer-handle', 'sm/timer-leak', 'sm/timer-overlap', 'sm/write-initial', 'sm/write-state', 'sm/write-transition'];
+
 /** What a rule may be set to in `rules` (spec 24.2). */
 export const RULE_LEVELS = ['error', 'advice', 'off'];
 
@@ -74,7 +77,10 @@ function readRules(raw) {
   /** @type {Record<string, any>} */
   const out = {};
   for (const [rule, level] of Object.entries(raw)) {
-    if (!/^sm\/[a-z-]+$/.test(rule)) throw new UsageError('bad-config', `\`rules\` names \`${rule}\`; a rule is named like \`sm/timer-handle\`.`);
+    if (!RULE_NAMES.includes(rule)) {
+      const near = RULE_NAMES.filter(r => r.split('-')[0] === rule.split('-')[0]).slice(0, 3);
+      throw new UsageError('bad-config', `\`rules\` names \`${rule}\`, which is not a rule sm reports${near.length ? `; did you mean ${near.map(r => `\`${r}\``).join(', ')}?` : '. A rule is named like `sm/timer-handle`.'}`);
+    }
     if (!RULE_LEVELS.includes(/** @type {string} */ (level))) throw new UsageError('bad-config', `\`rules\` sets \`${rule}\` to ${JSON.stringify(level)}; it is one of \`error\`, \`advice\`, \`off\`.`);
     out[rule] = level;
   }
@@ -84,7 +90,7 @@ function readRules(raw) {
 /** The findings a person dismissed one by one, each with its reason (spec 24.3). */
 export const IGNORED = '.state/ignored.json';
 
-/** @param {string} root @returns {{ key: string, why: string, at: string }[]} */
+/** @param {string} root @returns {{ key: string, why: string, at: string, code?: string }[]} */
 export function readIgnored(root) {
   const path = join(root, IGNORED);
   if (!existsSync(path)) return [];
@@ -93,7 +99,9 @@ export function readIgnored(root) {
     throw new UsageError('bad-config', `${IGNORED} is not valid JSON: ${/** @type {Error} */ (error).message}`);
   }
   if (!raw || !Array.isArray(raw.ignored)) throw new UsageError('bad-config', `${IGNORED} has no \`ignored\` list.`);
-  return raw.ignored.filter((/** @type {any} */ x) => x && typeof x.key === 'string').map((/** @type {any} */ x) => ({ key: x.key, why: String(x.why ?? ''), at: String(x.at ?? '') }));
+  const bad = raw.ignored.findIndex((/** @type {any} */ x) => !x || typeof x !== 'object' || typeof x.key !== 'string');
+  if (bad >= 0) throw new UsageError('bad-config', `${IGNORED}: entry ${bad + 1} is not \`{ key, why, at }\`.`);
+  return raw.ignored.map((/** @type {any} */ x) => ({ key: x.key, why: String(x.why ?? ''), at: String(x.at ?? ''), ...(typeof x.code === 'string' ? { code: x.code } : {}) }));
 }
 
 /** The lists `calls` may hold (spec 21.2). */

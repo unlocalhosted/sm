@@ -189,4 +189,7 @@ test('check: a way out the code turns off while the request is out (disabled, or
   // nothing turns the way out off, or the flag drops before the wait: the late answer is still told
   assert.equal(late('open.tsx'), true);
   assert.equal(late('early.tsx'), true);
+  // a second way out that is never turned off, the flag down between two waits, a flag raised only sometimes, the
+  // button's function reached another way (Escape): each one leaves a way out open while the request is out
+  for (const name of ['callback.tsx', 'between.tsx', 'sometimes.tsx', 'escape.tsx']) assert.equal(late(name), true, name);
 });

@@ -10,6 +10,26 @@
 - **A rule's level in `.state/config.json`:** `"rules": { "sm/timer-handle": "advice" }` (`error`, `advice` or `off`).
 - **`sm ignore <key> --why "<reason>"`** dismisses one finding, with its reason, in `.state/ignored.json`. A key `sm
   check` does not report is refused; `--remove` takes one back; `sm ignore` alone lists them.
+- **Fixes from an outside review (neon) of the above, and two of our own:**
+  - A turned-off button no longer hides a late answer that another way out still allows: a second button, a
+    `useCallback`, an effect or timer, or the same function reached from a key handler. Each of these was missed.
+  - A flag that drops between two waits, or is raised only on some paths, no longer counts as holding the button.
+  - A test of the flag made before a wait no longer counts for a write after it.
+  - The turned-off rule follows the waiting state, so after a timeout the way out is open again in the model.
+  - Before `init`: `--root` is taken as given (it was replaced by the repository's top); a missing folder is
+    `bad-root`; a stray baseline is not read; models go to a folder of the run's own, removed after it. `sm init
+    --root /abs/path` no longer writes under this folder.
+  - A file named outside the root is `outside-root`, not a quiet pass. `--staged` with nothing staged checks nothing,
+    not the whole repository.
+  - Rules: a misspelt rule name is refused with the nearest ones; the edit hook reads the committed file at the
+    project's levels; turning `sm/stale-answer` off brings back the `sm/late-answer` it stood for; `sync` and
+    `ignore` read every finding whatever the levels say (turning `sm/implicit-machine` off had made `sync` delete
+    moved tables); a baselined error turned down to advice shows as advice.
+  - Ignore: each dismissal keeps its line of code and follows it, through a rename and past a new finding of the same
+    kind (which used to take its key and be hidden). An edited line brings the finding back. Duplicates are written
+    once; `--remove` or `--why` with no key is `bad-args`; a malformed entry is `bad-config`; `--prover`,
+    `--no-prove` and `--no-cache` reach the run that checks the key; a dismissed stale-answer takes its late-answer.
+  - `init`'s `found` carries each finding's key, and says when it lists only the first 50.
 - **A way out turned off while a request is out is not reported as a late answer.** When a request's function sets
   a flag before its wait and clears it after (`setLoading(true)` … `finally { setLoading(false) }`), and a button is
   drawn `disabled={loading}` or its handler starts with `if (loading) return`, `sm prove` no longer sends that

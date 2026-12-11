@@ -282,14 +282,17 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
       if (n !== fn && isFunction(n)) return false;
       if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) waits.push(n.start);
       const w = flagWrite(n);
-      // a write in a `finally` runs after the wait whatever the answer
-      if (w) writes.push([w[0], w[1], n.start, up.some((p, i) => p.type === 'TryStatement' && p.finalizer === up[i + 1])]);
+      // a raise inside an `if`, a `?:`, a `&&` or a `case` may not happen, so it holds nothing
+      if (w) writes.push([w[0], w[1], n.start, up.slice(up.indexOf(fn) + 1).some(p => p.type === 'IfStatement' || p.type === 'ConditionalExpression' || p.type === 'LogicalExpression' || p.type === 'SwitchCase')]);
     });
     if (!waits.length) continue;
-    const first = Math.min(...waits);
-    for (const [flag, v, at] of writes) {
-      if (!v || at > first) continue;
-      if (writes.some(([g, w, at2, fin]) => g === flag && !w && (at2 > first || fin))) (busy.get(flag) ?? busy.set(flag, new Set()).get(flag))?.add(name);
+    const first = Math.min(...waits), last = Math.max(...waits);
+    for (const [flag, v, at, maybe] of writes) {
+      if (!v || maybe || at > first) continue;
+      // the flag stays up from the raise through the last wait (a drop between them, even in an earlier \`finally\`, leaves it
+      // down while the request is out), and comes down after the last wait
+      if (writes.some(([g, w, at2]) => g === flag && !w && at2 > at && at2 < last)) continue;
+      if (writes.some(([g, w, at2]) => g === flag && !w && at2 > last)) (busy.get(flag) ?? busy.set(flag, new Set()).get(flag))?.add(name);
     }
   }
   if (!busy.size) return {};
@@ -317,11 +320,21 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
   // each handler attribute, with its element, and the method names it hands on (`onClick={handleBack}`)
   /** @type {Map<string, Node[]>} */ const handedBy = new Map();
   /** @type {Map<Node, Node>} */ const elementOf = new Map();
+  // every reference to a method, so a disabled button is trusted only when it is the method's one way in
+  /** @type {Map<string, number>} */ const refs = new Map();
+  walk(owner.node, (n, up) => {
+    const p = /** @type {any} */ (up[up.length - 1]);
+    /** @type {string | null} */ let ref = null;
+    if (ctx.isClass) ref = n.type === 'MemberExpression' && /** @type {any} */ (n).object?.type === 'ThisExpression' && !/** @type {any} */ (n).computed ? /** @type {any} */ (n).property?.name ?? null : null;
+    else if (n.type === 'Identifier' && !(p && ((p.type === 'FunctionDeclaration' || p.type === 'FunctionExpression' || p.type === 'VariableDeclarator') && p.id === n || p.type === 'MemberExpression' && p.property === n && !p.computed || p.type === 'Property' && p.key === n && !p.shorthand))) ref = /** @type {any} */ (n).name;
+    if (ref && owner.methods.has(ref)) refs.set(ref, (refs.get(ref) ?? 0) + 1);
+  });
   walk(owner.node, (n, up) => {
     if (n.type !== 'JSXAttribute' || !/^on[A-Z]/.test(/** @type {any} */ (n).name?.name ?? '')) return;
     elementOf.set(n, up[up.length - 1]);
     const v = /** @type {any} */ (n).value?.type === 'JSXExpressionContainer' ? unwrap(/** @type {any} */ (n).value.expression) : null;
-    if (v?.type === 'Identifier' && owner.methods.has(v.name)) (handedBy.get(v.name) ?? handedBy.set(v.name, []).get(v.name))?.push(n);
+    const handed = v?.type === 'Identifier' ? v.name : ctx.isClass && v?.type === 'MemberExpression' && v.object?.type === 'ThisExpression' && !v.computed ? v.property?.name : null;
+    if (handed && owner.methods.has(handed)) (handedBy.get(handed) ?? handedBy.set(handed, []).get(handed))?.push(n);
   });
   /** the flags that keep the code from reaching this write while they are up @param {Node[]} chain */
   const holding = (chain) => {
@@ -329,12 +342,18 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
     for (let i = chain.length - 1; i >= 0; i--) if (isFunction(chain[i])) { fi = i; break; }
     if (fi < 0) return [];
     /** @type {Set<string>} */ const out = new Set();
+    // a test read before a wait says nothing about the flag after it: the request may start during the wait
+    /** @type {number[]} */ const waits = [];
+    walk(chain[fi], (n) => { if (n !== chain[fi] && isFunction(n)) return false; if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) waits.push(n.start); });
+    const write = chain[chain.length - 1];
+    const fresh = (/** @type {Node} */ test) => !waits.some(w => w > test.start && w < write.start);
     for (let i = fi + 1; i < chain.length; i++) {
       const p = chain[i];
-      if (p.type === 'IfStatement' && chain[i + 1] === p.consequent) for (const f of downIn(p.test)) out.add(f);
-      if (p.type === 'BlockStatement') for (const st of p.body) {
+      if (p.type === 'IfStatement' && chain[i + 1] === p.consequent && fresh(p)) for (const f of downIn(p.test)) out.add(f);
+      if (p.type === 'IfStatement' && chain[i + 1] === p.alternate && fresh(p)) for (const f of upIn(p.test)) out.add(f);
+      if (p.type === 'BlockStatement' || p.type === 'SwitchCase') for (const st of p.type === 'BlockStatement' ? p.body : p.consequent) {
         if (st === chain[i + 1]) break;
-        if (st.type === 'IfStatement' && !st.alternate && leaves(st.consequent)) for (const f of upIn(st.test)) out.add(f);
+        if (st.type === 'IfStatement' && !st.alternate && leaves(st.consequent) && fresh(st)) for (const f of upIn(st.test)) out.add(f);
       }
     }
     // the handler of an element drawn disabled while the flag is up: inline, or a method every use of which is
@@ -342,28 +361,22 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
     if (attr?.type === 'JSXAttribute' && chain[fi - 1]?.type === 'JSXExpressionContainer') for (const f of disabledBy(attr)) out.add(f);
     const named = [...owner.methods].find(([, m]) => m === fn)?.[0];
     const uses = named ? handedBy.get(named) ?? [] : [];
-    if (uses.length) { const each = uses.map(disabledBy); for (const f of each[0]) if (each.every(x => x.includes(f))) out.add(f); }
+    if (uses.length && uses.length === (refs.get(/** @type {string} */ (named)) ?? 0)) { const each = uses.map(disabledBy); for (const f of each[0]) if (each.every(x => x.includes(f))) out.add(f); }
     return [...out];
   };
   /** event → per send, the flights that hold it @type {Map<string, Set<string>[]>} */
   const sends = new Map();
-  const visit = (/** @type {Node} */ root, /** @type {string} */ m, /** @type {Node[]} */ outer = []) => {
-    setMethod(m);
-    walk(root, (n, inner) => {
-      const parents = [...outer, ...inner];
-      if (n !== root && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
-      const events = eventsOf(n);
-      if (!events?.length) return;
-      const by = new Set(holding([...parents, n]).flatMap(f => [...(busy.get(f) ?? [])]));
-      for (const e of events) (sends.get(e) ?? sends.set(e, []).get(e))?.push(by);
-    });
-  };
-  for (const [name, fn] of owner.methods) if (fn !== owner.node) visit(fn, name);
-  // writes in the owner's own body outside its methods: inline handlers in the JSX
-  const inMethods = new Set([...owner.methods.values()]);
+  // every send in the owner, at any depth (methods, inline handlers, useCallback, effects, listeners): an event is held
+  // only when every one of its sends is, so a send this walk missed would read as held
+  /** @type {Map<Node, string>} */ const nameOf = new Map([...owner.methods].filter(([, m]) => m !== owner.node).map(([k, m]) => [m, k]));
   walk(owner.node, (n, parents) => {
-    if (n !== owner.node && inMethods.has(n)) return false;
-    if (n !== owner.node && isFunction(n) && parents.some(p => p.type === 'JSXAttribute')) { visit(n, '', parents); return false; }
+    let m = '';
+    for (let i = parents.length - 1; i >= 0; i--) if (nameOf.has(parents[i])) { m = /** @type {string} */ (nameOf.get(parents[i])); break; }
+    setMethod(m);
+    const events = eventsOf(n);
+    if (!events?.length) return;
+    const by = new Set(holding([...parents, n]).flatMap(f => [...(busy.get(f) ?? [])]));
+    for (const e of events) (sends.get(e) ?? sends.set(e, []).get(e))?.push(by);
   });
   setMethod('');
   /** @type {Record<string, string[]>} */ const held = {};

@@ -734,6 +734,27 @@ What the first run still misses: without tables, the checks that try every order
 answer on the reset page and one timer note were only found after `init`. Drafting the tables in memory for the
 first run would close that.
 
+### Neon reads the new code for bugs
+
+The owner asked neon to look over the code just pushed and find any bugs. It listed 15, each traced through the code;
+I had found two myself while it read. Run through the CLI, the pushed code missed four real late answers: a button
+turned off while a request is out, beside a second way out that is not (another button, a `useCallback`, a timer in an
+effect), was read as covering every way out, because only methods and inline handlers were walked. The same function
+reached from an Escape handler slipped through the same way. A flag that dropped between two waits, or was raised only
+on some paths, still counted as holding the button. Each case is now a test example that fails on the pushed code.
+
+The system behind them: the guard was read from the places a send usually sits, and an event counted as held when
+every send *found* was held. A send the walk missed made the answer more confident, not less. Now every write in the
+component is walked, at any depth, and anything unproven leaves the way out open.
+
+The rest were in the first-run work. `--root` was replaced by the repository's top; a stray baseline was read before
+`init`; models went to one shared temporary folder. Turning `sm/implicit-machine` off made `sync` delete moved tables,
+because `sync` read the same filtered findings a person sees. The edit hook read the committed file without the
+project's rule levels. And a dismissal matched a key whose last part counts findings of the same kind, so a new
+finding above a dismissed one took its key and was hidden. Dismissals now keep the line of code they were about and
+follow it; an edited line brings the finding back. Neon's lighter points (false alarms where a guard sits in a nested
+callback or a `.finally`, and flights `draft` renamed) are written in spec 22.6 as stated limits.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against

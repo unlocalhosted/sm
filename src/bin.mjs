@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // `sm`: the state oracle's command line (spec section 5). All answers are sorted JSON on stdout.
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -252,7 +252,9 @@ async function committedKeys(env, rel) {
   const { findings } = await analyzeCached(env.cache, rel, text, true);
   /** @type {Map<string, number>} */
   const out = new Map();
-  for (const f of findings) if (f.level === 'error') { const k = f.key.replace(/\|\d+$/, ''); out.set(k, (out.get(k) ?? 0) + 1); }
+  // at the project's own levels (spec 24.2), as the check of the edit is
+  const levels = /** @type {Record<string, string>} */ (env.config.rules ?? {});
+  for (const f of findings) if ((levels[f.rule] ?? f.level) === 'error') { const k = f.key.replace(/\|\d+$/, ''); out.set(k, (out.get(k) ?? 0) + 1); }
   return out;
 }
 /** A repository with a HEAD: a file missing from it is new, so all its findings are the edit's. @param {string} root */
@@ -474,8 +476,10 @@ async function codeFolders(root, chosen) {
  * @param {string} cwd @param {Record<string, string | boolean>} flags
  */
 async function initCommand(cwd, flags) {
-  let root = typeof flags.root === 'string' ? join(cwd, flags.root) : cwd;
-  try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
+  // a folder named with --root is the root as given; without one, the repository's top (or this folder)
+  let root = typeof flags.root === 'string' ? resolve(cwd, flags.root) : cwd;
+  if (!existsSync(root) || !statSync(root).isDirectory()) throw new UsageError('bad-root', `No folder at ${root}.`);
+  if (typeof flags.root !== 'string') try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
   const steps = [];
   /** @type {string[]} */
   let skipped = [];
@@ -501,7 +505,7 @@ async function initCommand(cwd, flags) {
   // today's findings are the baseline: a team starts from where it is, and only what is new fails
   const t1 = Date.now();
   const base = join(root, BASELINE);
-  /** @type {{ rule: string, file: string, line: number, message: string }[]} */
+  /** @type {{ key: string, rule: string, file: string, line: number, message: string }[]} */
   let found = [];
   if (!existsSync(base)) {
     const { answer } = await check({ env, cwd: root, files: [], flags: { 'no-baseline': true }, ...helpers });
@@ -514,7 +518,7 @@ async function initCommand(cwd, flags) {
     for (const f of errors) byRule[f.rule] = (byRule[f.rule] ?? 0) + 1;
     // a value with no table yet is news, not a bug: listed after the bugs
     const late = (/** @type {any} */ f) => Number(f.rule === 'sm/implicit-machine');
-    found = [...errors].sort((a, b) => late(a) - late(b)).map((/** @type {any} */ f) => ({ rule: f.rule, file: f.file, line: f.line, message: f.message }));
+    found = [...errors].sort((a, b) => late(a) - late(b)).map((/** @type {any} */ f) => ({ key: f.key, rule: f.rule, file: f.file, line: f.line, message: f.message }));
     steps.push({ step: 'baseline', path: BASELINE, known: keys.length, byRule, ms: Date.now() - t1 });
   } else steps.push({ step: 'baseline', path: BASELINE, kept: true });
   // the hook scripts, in sm's own folder
@@ -573,7 +577,7 @@ jobs:
     else { mkdirSync(dirname(wf), { recursive: true }); writeFileSync(wf, workflow); steps.push({ step: 'ci', path: '.github/workflows/sm.yml', written: true }); }
   }
   const next = [
-    ...(found.length ? [`${found.length} finding${found.length > 1 ? 's are' : ' is'} in \`found\` and filed in ${BASELINE} as known, so only new ones fail. Read them with \`sm check --no-baseline --text\`; fix one, or dismiss it with \`sm ignore <key> --why "<reason>"\`.`] : []),
+    ...(found.length ? [`${found.length} finding${found.length > 1 ? 's' : ''} (${found.length > 50 ? 'the first 50 are' : found.length > 1 ? 'all are' : 'it is'} in \`found\`, with its key) ${found.length > 1 ? 'are' : 'is'} filed in ${BASELINE} as known, so only new ones fail. Read them with \`sm check --no-baseline --text\`; fix one, or dismiss it with \`sm ignore <key> --why "<reason>"\`.`] : []),
     ...(flags.claude ? [] : ['Agents: merge .state/hooks/claude-settings.json into .claude/settings.json, or run `sm init --claude`.']),
     ...(flags.git ? [] : ['Commits: run `sm init --git`, or add `sh .state/hooks/pre-commit` to your husky or lefthook pre-commit.']),
     ...(flags.ci ? [] : ['CI: copy .state/hooks/github-workflow.yml to .github/workflows/, or run `sm init --ci`.']),
@@ -692,14 +696,17 @@ async function main(argv) {
  */
 async function setupless(cwd, args, flags, argv) {
   let root = typeof flags.root === 'string' ? resolve(cwd, flags.root) : cwd;
-  try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
+  if (!existsSync(root) || !statSync(root).isDirectory()) throw new UsageError('bad-root', `No folder at ${root}.`);
+  if (typeof flags.root !== 'string') try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
   const dirs = SOURCES.filter(d => existsSync(join(root, d)));
   const all = ['**/*.{ts,tsx,js,jsx,mjs,cjs}'];
   const include = args.length || flags.staged || flags['changed-since'] || !dirs.length ? all : dirs.map(d => `${d}/**/*.{ts,tsx,js,jsx,mjs,cjs}`);
   const config = { include, exclude: EXCLUDE, mode: /** @type {'both'} */ ('both'), calls: {}, prover: 'everystate', rules: {} };
   /** @type {Env} */
-  const env = /** @type {any} */ ({ root, config, cache: openCache(root, config, false), log: openLog(root, false), setupless: true, models: join(tmpdir(), 'sm', 'models') });
-  return run(env, 'check', args, flags, cwd, argv);
+  // models and their verdicts go to a folder of this run's own, removed after it: two runs never share one
+  const scratch = mkdtempSync(join(tmpdir(), 'sm-'));
+  const env = /** @type {any} */ ({ root, config, cache: openCache(root, config, false), log: openLog(root, false), setupless: true, models: join(scratch, 'models') });
+  try { return await run(env, 'check', args, flags, cwd, argv); } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 
 /**
@@ -714,7 +721,12 @@ async function ignore(env, cwd, args, flags) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, render({ ignored: [...next].sort((a, b) => cmp(a.key, b.key)), schema: 1 }));
   };
-  if (!args.length) { emit({ command: 'ignore', ignored: list, path: IGNORED, schema: 1 }); return 0; }
+  if (!args.length) {
+    if (flags.remove || typeof flags.why === 'string') throw new UsageError('bad-args', `\`sm ignore${flags.remove ? ' --remove' : ''}\` needs the key of a finding.`);
+    emit({ command: 'ignore', ignored: [...list].sort((a, b) => cmp(a.key, b.key)), path: IGNORED, schema: 1 });
+    return 0;
+  }
+  args = [...new Set(args)];
   if (flags.remove) {
     const gone = list.filter(x => !args.includes(x.key));
     const missing = args.filter(k => !list.some(x => x.key === k));
@@ -726,12 +738,20 @@ async function ignore(env, cwd, args, flags) {
   if (typeof flags.why !== 'string' || !flags.why.trim()) throw new UsageError('bad-flag', '`sm ignore` needs the reason: --why "<why this is not a bug>". It stays beside the key for the next reader.');
   const { check } = await import('./check.mjs');
   const quiet = { ...env, log: openLog(env.root, false) };
-  const { answer, replaced } = await check({ env: quiet, cwd, files: [], flags: { 'no-baseline': true, advice: true }, includeMatcher, relPath, statSync, updateIndex });
+  // the run that reports the key: the same checker and settings the person ran, every finding, the list not applied
+  const pass = Object.fromEntries(['prover', 'no-prove', 'no-cache'].filter(k => flags[k] !== undefined).map(k => [k, flags[k]]));
+  const { answer, replaced } = await check({ env: { ...quiet, raw: true }, cwd, files: [], flags: { ...pass, 'no-baseline': true, advice: true }, includeMatcher, relPath, statSync, updateIndex });
   const known = new Set([...answer.findings.map((/** @type {any} */ f) => f.key), ...[...replaced.values()].flat(), ...list.map(x => x.key)]);
   const unknown = args.filter(k => !known.has(k));
   if (unknown.length) throw new UsageError('unknown-finding', `\`sm check\` reports no finding with the key ${unknown.map(k => `\`${k}\``).join(', ')}. Copy the key from \`sm check --no-baseline --advice\`.`);
   const at = new Date().toISOString().slice(0, 10);
-  write([...list.filter(x => !args.includes(x.key)), ...args.map(key => ({ key, why: String(flags.why).trim(), at }))]);
+  // a stale-answer dismissed takes the late-answer it stands for with it, so a run without the model keeps it dismissed
+  const keys = [...new Set([...args, ...args.flatMap(k => replaced.get(k) ?? [])])];
+  // the line of code each one is about, so the dismissal follows it and never lands on another finding of its kind
+  const byKey = new Map(answer.findings.map((/** @type {any} */ f) => [f.key, f]));
+  // (a late-answer a stale-answer stands for is not in this run's list: it keeps its exact key)
+  const codeOf = (/** @type {string} */ k) => { const f = byKey.get(k); if (!f) return {}; try { return { code: (readFileSync(join(env.root, f.file), 'utf8').split('\n')[f.line - 1] ?? '').trim() }; } catch { return {}; } };
+  write([...list.filter(x => !keys.includes(x.key)), ...keys.map(key => ({ key, why: String(flags.why).trim(), at, ...codeOf(key) }))]);
   emit({ command: 'ignore', added: args, path: IGNORED, schema: 1 });
   return 0;
 }

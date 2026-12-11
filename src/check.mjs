@@ -1,7 +1,7 @@
 // @ts-check
 // `sm check`: format, graph and lint findings for a set of files (spec 5.1, 5.2, 13.6), through the cache, into the log.
 // A target is a code file in `include` or a sidecar under `.state/machines/`; a sidecar target covers the code file it binds.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { UsageError, BASELINE, discover, readBaseline, readIgnored } from './config.mjs';
@@ -24,6 +24,10 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   const { included, sidecars, codeMap, orphans } = await loadAll(env);
   /** @type {string[]} */
   let named = files.map(f => relPath(root, cwd, f));
+  const outside = named.filter(f => f === '..' || f.startsWith('../') || /^([a-zA-Z]:)?\//.test(f));
+  if (outside.length) throw new UsageError('outside-root', `Not under ${root}: ${outside.join(', ')}. Run sm from that file's project, or pass --root.`);
+  // --staged and --changed-since name the files, even when they name none: then nothing is checked
+  const scoped = files.length > 0 || !!flags.staged || typeof flags['changed-since'] === 'string';
   if (flags.staged || typeof flags['changed-since'] === 'string') {
     const args = flags.staged ? ['diff', '--name-only', '--cached'] : ['diff', '--name-only', String(flags['changed-since'])];
     let out;
@@ -42,7 +46,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   let codeFiles;
   /** @type {import('./machine.mjs').Machine[]} */
   let orphanSet;
-  if (named.length) {
+  if (scoped) {
     codeFiles = new Set();
     orphanSet = [];
     for (const f of asked) {
@@ -56,7 +60,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     orphanSet = orphans;
   }
   const { machines, findings, entries, covered } = await collect(env, { files: [...codeFiles].sort(cmp), lint: true, codeMap, orphans: orphanSet });
-  if (!named.length) {
+  if (!scoped) {
     /** @type {Map<string, import('./cache.mjs').Slim[]>} */
     const groups = new Map();
     for (const m of machines) if (m.canonical) groups.set(m.id, [...(groups.get(m.id) ?? []), m]);
@@ -72,22 +76,24 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
       }
     }
   }
-  updateIndex(env, machines, entries, !named.length);
+  updateIndex(env, machines, entries, !scoped);
   // Spec 15 and 16: the machines of the checked files that start flights or make promises, and the systems they are in
   // (or that were named), are checked by everystate. A late answer that moves a state it does not belong to is
   // sm/stale-answer; a promise that breaks is sm/promise-broken at the promise's own line, with the story.
   /** @type {Map<string, string[]>} a stale-answer's key → the keys of the late-answer findings it stands for */
   const replaced = new Map();
+  /** the late-answers a stale-answer stood for, brought back if the project turns stale-answer off @type {Map<string, any[]>} */
+  const asides = new Map();
   if (!flags['no-prove']) {
     const { prove } = await import('./tla.mjs');
     const { loadSystems } = await import('./systems.mjs');
     const { filesWithMachines } = await import('./collect.mjs');
-    const every = named.length
+    const every = scoped
       ? (await collect(env, { files: filesWithMachines(root, await discover(root, config), codeMap), lint: false, codeMap, orphans })).machines
       : machines;
     const systems = await loadSystems(root, every.filter(m => m.canonical).map(m => /** @type {import('./machine.mjs').Canonical} */ (m.canonical)));
     const mine = new Set(machines.filter(m => m.code && codeFiles.has(m.code)).map(m => m.id));
-    const inScope = systems.filter(s => !named.length || named.includes(s.file) || s.machines.some(id => mine.has(id)));
+    const inScope = systems.filter(s => !scoped || named.includes(s.file) || s.machines.some(id => mine.has(id)));
     for (const s of inScope) findings.push(...s.findings);
     const checking = machines.filter(m => m.canonical && mine.has(m.id) && (m.canonical.states.some(st => st.flight) || m.canonical.promises?.length));
     const ids = [...checking.map(m => m.id), ...inScope.map(s => s.id)];
@@ -95,7 +101,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     // a checker asked for by name must be there, even when nothing in this run needs it: never a quiet pass
     if (!ids.length && proverName !== 'everystate') { const { loadProver } = await import('./prover/index.mjs'); await loadProver(proverName, root); }
     if (ids.length) {
-      for (const r of await prove(root, every, ids, inScope, { prover: proverName, cache: !flags['no-cache'], ...(env.models ? { models: env.models } : {}) })) {
+      for (const r of await prove(root, every, ids, inScope, { prover: proverName, cache: !flags['no-cache'] && !env.setupless, ...(env.models ? { models: env.models } : {}) })) {
         for (const ch of r.checks ?? []) {
           if (ch.status === 'kept') continue;
           const owner = r.kind === 'system' ? `system:${r.id}` : `machine:${r.id}`;
@@ -122,7 +128,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
               const names = c.field ? [c.field] : c.flags, scope = c.function ?? (c.owner === 'module' ? null : c.owner);
               const same = (/** @type {any} */ f) => { const [, , sc, detail] = f.key.split('|'); return f.rule === 'sm/late-answer' && f.file === code && names.includes(detail) && (!scope || sc === scope || sc.startsWith(`${scope}.`)); };
               const gone = findings.filter(same);
-              if (gone.length) { replaced.set(key, gone.map(f => f.key)); for (const f of gone) findings.splice(findings.indexOf(f), 1); }
+              if (gone.length) { replaced.set(key, gone.map(f => f.key)); asides.set(key, gone); for (const f of gone) findings.splice(findings.indexOf(f), 1); }
             }
           } else {
             findings.push({ ...base, rule: 'sm/promise-broken', key: `sm/promise-broken|${ch.file}|${owner}|${ch.name}|1`,
@@ -138,7 +144,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   {
     // a whole-repository question (who creates this class?), so asked by a whole check, not by one file's (the edit hook
     // and sync would read every file to answer an advice the hook never shows)
-    const classOwned = named.length ? [] : machines.filter(m => m.canonical && m.owner && m.owner !== 'module' && m.code);
+    const classOwned = scoped ? [] : machines.filter(m => m.canonical && m.owner && m.owner !== 'module' && m.code);
     if (classOwned.length) {
       const { readFileSync } = await import('node:fs');
       const { basename } = await import('node:path');
@@ -183,20 +189,42 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   // spec 24.1: with no .state/ the person has written no tables yet, so a value with no table is news, not a failure
   if (env.setupless) for (const f of findings) if (f.rule === 'sm/implicit-machine') f.level = 'advice';
   // spec 24.2: the project's own level for a rule
-  const levels = /** @type {Record<string, string>} */ (/** @type {any} */ (config).rules ?? {});
+  // (not for sm's own reads, \`sync\` and \`ignore\`: they need every finding there is)
+  const levels = /** @type {Record<string, string>} */ (env.raw ? {} : /** @type {any} */ (config).rules ?? {});
   /** @type {any[]} */
   let all = [];
+  /** @type {any[]} */ const back = [];
   for (const f of findings) {
     const level = levels[f.rule];
-    if (level === 'off') continue;
+    // a stale-answer turned off gives back the late-answer it stood for (spec 22.5: that one steps aside only for it)
+    if (level === 'off') { if (f.rule === 'sm/stale-answer') { back.push(...(asides.get(f.key) ?? [])); replaced.delete(f.key); } continue; }
     if (level) f.level = level;
     all.push(f);
   }
-  // spec 24.3: a finding dismissed with its reason; a dismissed key that no longer appears is said, so the list stays true
-  const ignoredList = env.setupless ? [] : readIgnored(root);
-  const ignoredKeys = new Set(ignoredList.map(x => x.key));
+  for (const f of back) { const level = levels[f.rule]; if (level === 'off') continue; if (level) f.level = level; all.push(f); }
+  // spec 24.3: a finding dismissed with its reason, and a stale-answer that stands for a dismissed late-answer
+  // A key's last part counts findings of the same rule, owner and detail; it shifts when one before it comes or goes, so a
+  // dismissal is matched by the rest of the key, one finding each, and a new finding of the same kind still shows. A
+  // dismissal whose file is gone matches the same rule, owner and detail in another file (moved with its code, as 22.4).
+  // Each dismissal keeps the line of code it was about (\`code\`), and matches a finding of the same rule, owner and detail
+  // on that same line of code, wherever it now is: in another file when its own is gone, or after the key's count moved.
+  // An edited line no longer matches, so the finding comes back rather than another being hidden in its place.
+  const ignoredList = env.setupless || env.raw ? [] : readIgnored(root);
+  const what = (/** @type {string} */ k) => { const [rule, , scope, detail] = k.split('|'); return `${rule}|${scope}|${detail}`; };
+  /** @type {Map<string, string[]>} */ const texts = new Map();
+  const lineOf = (/** @type {any} */ f) => {
+    if (!texts.has(f.file)) { let t = []; try { t = readFileSync(join(root, f.file), 'utf8').split('\n'); } catch { /* gone */ } texts.set(f.file, t); }
+    return (/** @type {string[]} */ (texts.get(f.file))[f.line - 1] ?? '').trim();
+  };
+  const open = ignoredList.map(x => ({ ...x, used: false }));
+  const dismissed = (/** @type {any} */ f) => {
+    const keys = [f.key, ...(replaced.get(f.key) ?? [])];
+    const hit = open.find(x => !x.used && keys.some(k => x.code === undefined ? x.key === k : what(x.key) === what(k) && x.code === lineOf(f)));
+    if (hit) hit.used = true;
+    return !!hit;
+  };
   const before = all.length;
-  all = all.filter(f => !ignoredKeys.has(f.key) && !(replaced.get(f.key) ?? []).some(k => ignoredKeys.has(k)));
+  all = sortFindings(all).filter(f => !dismissed(f));
   const ignored = before - all.length;
   let suppressed = 0;
   let kept = all;
@@ -205,7 +233,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   if (typeof flags.baseline === 'string') {
     if (!existsSync(join(root, flags.baseline))) throw new UsageError('bad-flag', `No baseline at ${flags.baseline}.`);
     baseline = flags.baseline;
-  } else if (!flags['no-baseline'] && existsSync(join(root, BASELINE))) baseline = BASELINE;
+  } else if (!flags['no-baseline'] && !env.setupless && existsSync(join(root, BASELINE))) baseline = BASELINE;
   if (baseline) {
     const keys = new Set(readBaseline(join(root, baseline), baseline));
     // spec 22.4: a known finding in a file that moved is still known. A key names its file; when that file is gone, the
@@ -218,6 +246,8 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
       if (file && !existsSync(join(root, file))) { const m = `${rule}|${scope}|${detail}`; moved.set(m, (moved.get(m) ?? 0) + 1); }
     }
     kept = all.filter(f => {
+      // the baseline holds errors: a finding the project turned down to advice shows as advice
+      if (f.level !== 'error') return true;
       // a stale-answer that stands for a late-answer the team already accepted is the same known finding
       if (keys.has(f.key) || (replaced.get(f.key) ?? []).some(k => keys.has(k))) { suppressed++; return false; }
       const [rule, , scope, detail] = f.key.split('|');
@@ -228,7 +258,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   }
   if (!flags.advice && flags.advice !== undefined) kept = kept.filter(f => f.level !== 'advice');
   const sorted = sortFindings(kept);
-  const targets = named.length ? asked : [...new Set([...codeFiles, ...sidecars.map(s => s.file)])].sort(cmp);
+  const targets = scoped ? asked : [...new Set([...codeFiles, ...sidecars.map(s => s.file)])].sort(cmp);
   checked(env.log, covered, sorted);
   const summary = { advice: sorted.filter(f => f.level === 'advice').length, error: sorted.filter(f => f.level === 'error').length };
   return {

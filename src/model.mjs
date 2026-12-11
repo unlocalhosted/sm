@@ -138,7 +138,9 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
       const may = m.facts.pushes ? `${q(e)} \\in Pushed_${f} \\/ (${q(e)} \\in Loose_${f} /\\ ~IsFlight_${f}(st.${f}))` : `${q(e)} \\in Pushed_${f}`;
       // spec 22.6: a way out the code turns off while a request is out (`disabled={loading}`) is not taken then
       const held = m.facts.held?.[e] ?? [];
-      const free = held.length ? [`~(\\E p \\in air : p[1] = ${q(f)} /\\ p[2] \\in ${set(held)})`] : [];
+      // while the machine waits in that request's state: after a timeout the code has let the flag down, though the answer may still come
+      const out = c.states.filter(s => s.flight && held.includes(s.flight)).map(s => s.name);
+      const free = out.length ? [`~(st.${f} \\in ${set(out)})`] : [];
       L.push(`${a} == ${and([may, `Handles_${f}(st.${f}, ${q(e)})`, ...free, ...guards, `run.${f} < Bound`, move(m.id, e, '"push"', '""', 'air')])}`);
       actions.push(a);
     }

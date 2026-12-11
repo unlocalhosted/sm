@@ -726,7 +726,8 @@ BFS, states visited in sorted order, events in sorted order, so ties break the s
 
 **`sm check [files…] [--baseline <path>] [--staged] [--hook] [--changed-since <ref>]`** → lint, format and graph
 findings for the given files (default: every file in `include`; `--staged`: files in the git index; `--changed-since`:
-files changed since a ref, through `git diff --name-only`). Files given but outside `include` go to `skipped`.
+files changed since a ref, through `git diff --name-only`; when those name no file, nothing is checked). Files given
+but outside `include` go to `skipped`; a file outside the root is `outside-root`.
 
 ```json
 { "command": "check", "files": ["overlay/src/cleanup.js"], "findings": [ { "column": 7, "endColumn": 29, "endLine": 186, "file": "overlay/src/cleanup.js", "fix": "…", "key": "sm/flight-check|overlay/src/cleanup.js|Cleanup.#read|#p|1", "level": "error", "line": 186, "machine": "cleanup", "message": "…", "rule": "sm/flight-check" } ], "schema": 1, "skipped": [], "suppressed": 0, "summary": { "advice": 0, "error": 1 } }
@@ -3223,17 +3224,27 @@ save() } finally { setLoading(false) }`), and the way out cannot be reached whil
 this as `held`: per event, the flights that hold it.
 
 - **The flag.** A boolean field (a class field, a `let`, a ref, a React state) set to `true` in a flight's function
-  before its first wait, and set to `false` after that wait or in a `finally`. A flag set to `false` before the wait
-  holds nothing.
+  before its first wait, on every path (not inside an `if`, `?:`, `&&` or `case`), never set to `false` again before
+  the last wait (a `finally` included), and set to `false` after the last wait. Any other flag holds nothing.
 - **Held.** A write that sends the event cannot run while the flag is up: an `if (flag) return` (or `throw`) before
-  it in its function, the write inside `if (!flag)`, or its function is the handler of an element drawn
-  `disabled={flag}` (inline, or a named function every handler use of which is disabled by the flag). A test that
-  joins flags with `||` (or `&&` under `!`) counts each.
-- **In the model.** An event every send of which is held is not sent while an answer of a flight that holds it is
-  in the air. Both models (TLA+ and Spock) carry the same rule.
+  it in its function or its `case`, the write inside `if (!flag)` or in the `else` of `if (flag)`, with no wait
+  between that test and the write; or its function is the handler of an element drawn `disabled={flag}`: inline, or
+  a named function (`onClick={goBack}`, `onClick={this.goBack}`) whose every use is a handler of an element the flag
+  disables. A function used any other way (called from another function, passed to a listener) is not held by the
+  button. A test that joins flags with `||` (or `&&` under `!`) counts each.
+- **Every send.** Every write in the owner that sends the event is read, at any depth: methods, inline handlers,
+  `useCallback`, effects, listeners, timers. The event is held only when every one of them is.
+- **In the model.** An event every send of which is held is not sent while the machine is in the waiting state of a
+  flight that holds it. After a timeout the machine has left that state, so the way out is open again, though the
+  answer may still come. Both models (TLA+ and Spock) carry the same rule.
+- **Where.** A table bound to code in a sidecar, without a token. A table in the file, one with a token, and the
+  flag form are not read for `held`: their ways out are all sendable, as before.
 
-**Stated limits.** A flag cleared in only some paths after the wait (in a `.then` but not a `.catch`) is read as
-cleared. A `disabled` written as a call (`disabled={isBusy()}`) or spread from props is not read.
+**Stated limits.** These leave a held way out reported (a false alarm, never a missed bug): a flag cleared in a
+`.then`, `.catch` or `.finally` callback (not read); a send inside a callback within a guarded handler
+(`onClick={() => startTransition(() => setStep('a'))}`); a flight whose name `draft` changed from its function's
+(`handle_verify`, a numbered second wait, a `useCallback`). A flag cleared after the last wait in only some paths
+is read as cleared. A `disabled` written as a call (`disabled={isBusy()}`) or spread from props is not read.
 
 ## 23. Faults with no backend: `sm fault` (2026-12-06)
 
@@ -3553,8 +3564,9 @@ after a commit of hundreds of tables, inside 600 notes. Four changes make the fi
 
 `sm check` with no `.state/config.json` in the folder or any parent (and no `--root` that has one) runs on the
 defaults `init` would write: the repository's source folders, or every code file when files are named, with `init`'s
-`exclude` and `mode: both`. It writes nothing: no cache, no log, no index; a model goes to the system's temporary
-folder. The answer carries `setup: false`, and `--text` says so on its first line. `sm/implicit-machine` is advice
+`exclude` and `mode: both`. The root is the folder `--root` names, as given (`bad-root` when there is none), or else
+the repository's top, or else this folder. It reads no baseline and no ignore list, and writes nothing: no cache, no
+log, no index; models and their verdicts go to a temporary folder of the run's own, removed after it. The answer carries `setup: false`, and `--text` says so on its first line. `sm/implicit-machine` is advice
 there: no table has been written yet, by choice. The edit hook (`--hook`) still needs a config.
 
 `sm init` puts what it found in `found` (errors, a value with no table last, at most 50) and a count per rule in the
@@ -3563,16 +3575,23 @@ baseline step, and its first `next` line says how to read and dismiss them.
 ### 24.2 A rule's level
 
 `rules` in `.state/config.json` maps a rule to `error`, `advice` or `off`. It is applied to every finding of a check,
-before the baseline and the ignore list: an `off` rule is not reported, the others take the level given. A name not
-like `sm/<words>` or a level not in the three is `bad-config`.
+before the baseline and the ignore list: an `off` rule is not reported, the others take the level given. A name that
+is not a rule sm reports (with the nearest ones in the message) or a level not in the three is `bad-config`. The edit
+hook reads the committed file at the same levels, so a rule raised to `error` does not make old findings look new.
+A `sm/stale-answer` turned `off` gives back the `sm/late-answer` it stood for (22.5), at that rule's own level.
+`sync` and `ignore` read every finding, whatever the levels and the ignore list say.
 
 ### 24.3 `sm ignore`
 
 `sm ignore <key…> --why "<reason>"` adds each key to `.state/ignored.json` (`{ ignored: [{ key, why, at }] }`, sorted
 by key). The reason is required (`bad-flag`), and a key must be one a whole `sm check --no-baseline --advice` reports
-today, or one already there (`unknown-finding`). `sm ignore` lists them; `--remove <key…>` takes them out. A check drops
-a dismissed key (and a stale-answer that stands for a dismissed late-answer) and counts it in `ignored`. Before
-`init` the list is not read.
+today, or one already there (`unknown-finding`). Each entry keeps the line of code it was about (`code`). `sm ignore` lists them; `--remove <key…>` takes them out;
+either with no key is `bad-args`. `--prover`, `--no-prove` and `--no-cache` pass to the run that checks the key.
+Dismissing a stale-answer dismisses the late-answer it stands for too. A check drops a finding that matches an entry,
+one finding per entry, and counts it in `ignored`: same rule, owner and detail, on the same line of code (in any
+file, so a rename keeps it; whatever the key's count, so a new finding of the same kind above it still shows). An
+edited line matches no more and the finding comes back. An entry with no `code` matches its exact key. A malformed
+entry is `bad-config`. Before `init` the list is not read.
 
 ### 24.4 What the JSON lists
 

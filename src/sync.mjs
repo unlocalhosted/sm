@@ -67,7 +67,7 @@ export async function sync({ env, cwd, files, flags, check, helpers }) {
   const scope = files.length ? files : all;
   const inScope = new Set(scope);
   const bound = [...sidecars.entries()].filter(([, s]) => inScope.has(s.table?.binding?.file) || (s.table?.binding?.file && !existsSync(join(root, s.table.binding.file))));
-  const { answer } = await check({ env, cwd, files: [...new Set([...scope, ...bound.map(([, s]) => s.table.binding.file).filter(f => existsSync(join(root, f)))])], flags: { 'no-baseline': true, 'no-prove': true }, ...helpers });
+  const { answer } = await check({ env: { ...env, raw: true }, cwd, files: [...new Set([...scope, ...bound.map(([, s]) => s.table.binding.file).filter(f => existsSync(join(root, f)))])], flags: { 'no-baseline': true, 'no-prove': true }, ...helpers });
   const findings = answer.findings;
   const broken = new Set(findings.filter((/** @type {any} */ f) => BROKEN.has(f.rule) && f.machine).map((/** @type {any} */ f) => f.machine));
   for (const [id, s] of bound) if (!existsSync(join(root, s.table.binding.file))) broken.add(id);
