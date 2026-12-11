@@ -3662,17 +3662,29 @@ creator gives it) made after the await: `get().status`, a name destructured from
 block the write is in. A value read before the await, or another object's `status` (`res.status`), is not one. One finding per action; when the request changes the server (13), the fix
 keeps the person waiting instead of dropping the answer.
 
-In a MobX class, `runInAction`, `transaction`, `untracked` and `batch` run their callback at once, so a write inside
-one after the await is its method's own, and a flag cleared inside one counts as cleared. Writing the same string after
-the await is no move. A `flow` generator, and a first write inside `runInAction`, are not read yet.
+In a MobX class, `runInAction`, `transaction`, `untracked` and `batch` run their callback once, at once, so the
+callback is read as part of its method, in order: a write inside one before the await starts the wait, one after it is
+the answer, and a flag cleared inside one counts as cleared. Writing the same string after the await is no move.
+
+A MobX `flow` is an async action written as a generator: `load = flow(function* () { … })`, a generator method of a
+class that calls `makeAutoObservable` or `makeObservable`, or `@flow *load()`. Its generator keeps the instance as
+`this`, is the method of its property's name, and each plain `yield` in it waits as `await` does.
 
 ### 25.5 What an edit changed
 
-The edit hook (19) drafts the edited file as committed and as it is now. A drafted race that was there at HEAD is not
+The edit hook (19) drafts the edited file as committed and as it is now, each beside the tables saved with it: a table
+saved since (`sm draft --write`) does not hide a race the committed code had, and that race is not blamed on the edit
+when the saved table reports it. A drafted race that was there at HEAD is not
 blamed on the edit; one the edit makes is. A late-answer the model cleared at HEAD is not counted as there before.
 The hook proves with the checker and flags the check of the edit used (`--prover`, `--no-prove`).
 `sm diff` and the hook's behaviour line compare the drafted machines of the two versions too, matched by the value in
-the code, and `sm contract` lists them, saying they are drafted from the code as it is.
+the code, each version drafted beside its own saved tables; a value that was saved on one side and drafted on the
+other is reported once, as the saved table added or removed. `sm contract` lists them, saying they are drafted from
+the code as it is.
+
+`sm coverage`, `affected` and `conform` read saved tables only. They work from recorded steps, and a run records the
+steps of an in-file table with a send (17.1, 17.3); a drafted table has no send, so it would only be listed as never
+taken.
 
 ### 25.6 null and undefined
 
@@ -3683,6 +3695,10 @@ initial `null` is the starting state. A reset to nothing while a request is out 
 
 `disabled={status === 'loading'}` on the element whose handler leaves `loading`, or `if (status === 'loading') return`
 before the write, turns that way out off while a request waiting in `loading` is out, as a busy flag does (22.6).
+The value is read as a write's value is: a string, a Zod enum member (`Status.enum.loading`), a whole number for a
+numbered step (`step === 1`), or `null`. For a tagged value the test reads its tag (`state.status === 'loading'`,
+`state._tag === 'Loading'`). The test turns the way out off in the state it names only: where two states of a saved
+table wait on one flight, a test of one leaves the other's way out open.
 In a component, a test inside a callback that runs later (a timer, an answer, a listener) reads the render that made
 it, so it turns nothing off.
 

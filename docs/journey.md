@@ -824,6 +824,50 @@ reported, three quiet), and a test inside a `setTimeout` in a component no longe
 an old render. What neon found that we did not fix is in Open gaps; the spec no longer claims MobX `flow` support,
 which only one of five places read.
 
+### Closing what the second read left open
+
+The owner asked for the open gaps to be fixed. We wrote one small file per gap, a guarded and an unguarded version
+of each, and read what sm said before touching the code. Three were false alarms: a button turned off through a
+tagged object (`state.status === 'loading'`), through a Zod enum member, and a MobX `try` whose `catch` was drafted as
+a second request. Two were missed races: a cancel during a `runInAction` load, and anything in a MobX `flow`.
+
+Each had one cause. The test that reads `disabled={…}` read a string beside the field and nothing else, while the
+drafter already read Zod members, tags and numbers; the test now reads the value the way a write is read. A
+`runInAction` callback was its own function to the code that drafts, so the write before the await never started a
+wait and the one in a `catch` looked like a callback landing later; a callback that runs once, at once, is now read in
+its method, in order. A `flow` generator was missed in five places, because each asked "is this a wait?" without
+knowing it was in a `flow`. The fix marks those yields once, when the file is read, so every reader sees the same
+answer, and the generator keeps the instance as `this` and takes its property's name.
+
+Two states of a saved table waiting on one flight: a test of one turned off the way out in both, because the model was
+told the flight, not the state. It is told the state now. In the example, a cancel left open while retrying is
+reported; before the fix sm said nothing there.
+
+The edit hook and `sm diff` now read the committed code beside the tables committed with it. On the examples, saving
+a table, deleting one and leaving one alone each gave the right answer before and after, so this changed what the
+answer rests on more than what it says. `coverage`, `affected` and `conform` stay on saved tables: they read recorded
+steps, and a drafted table has no send to record, so it could only be listed as never taken. The spec says so.
+
+Proof: every unguarded example is reported and every guarded one is quiet (eighteen example files, kept outside the
+repository). The learning app copy gives the same 31 errors and 88 notes, warm check about 1 s.
+
+Neon read these fixes too (`docs/research/neon-gaps-check-2026-12-11.md`, not committed) and named eleven problems,
+each with an input. Reading `runInAction` in place was the root of four: a callback that returns early, an async one
+(`startTransition(async …)`), one read a second time on its own, and the branches and helpers that still stopped at it.
+A callback is now read in place only when it is plain (synchronous, no `return`); anything else is read as before.
+The `disabled` test compared a flight on one button with a state on another and found nothing in common; both are
+states now, and a comparison with a choice in it (`status === (locked ? 'loading' : other)`) names no state. Spock was
+still told flights, so it disagreed with the other two checkers. MobX `flow` was marked in files that do not import
+MobX, and in `makeObservable` classes that never asked for it; it was missed for `@flow.bound` and a module's
+`const load = flow(…)`. A committed table deleted in the working tree, `in-file` mode, and id clashes in `sm diff` were
+handled wrong at the edges.
+
+Each has an example file, and each gives the right answer. The three checkers report the same findings on both sets of
+examples. Two cases neon did not raise, which we found while testing, stay quiet as they were before this work: an
+early `return` inside `runInAction` ahead of the request, and a request chained with `.then` inside one. They are in
+Open gaps. All 238 tests pass on vm-agent, the 14 browser tests included, now that the suite script installs the
+Playwright that matches the box's Chromium.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -854,11 +898,9 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
-- **Drafted-table cases sm does not read yet (neon's second read, chapter 25):** a MobX `flow` generator; a first
-  write inside `runInAction`; a phase compared through a Zod enum, a tagged object or a number
-  (`disabled={step === 1}`), so a button turned off that way still looks open; two saved states that share one flight
-  name, when only one is guarded; the edit hook and `sm diff` reading HEAD with the working tree's saved tables (only
-  matters right after `sm draft --write`); `sm coverage`, `affected` and `conform` read saved tables only.
+- **Two MobX shapes stay unread (chapter 25):** a `runInAction` callback that returns early before the request (it is
+  read as its own function, so the wait it starts is not seen), and a request chained with `.then` inside
+  `runInAction` (the store is not read as a machine).
 - **Order races and missing resets in stores (chapter 25):** the labelled ones need to know who reads a store and
   when, across files (an app acting before its auth store has loaded; a user kept after a 401). Recall stays 27 of
   98; nothing inside one store file shows these.
@@ -996,3 +1038,5 @@ what exists, and in the order it should be built:
   app, findings went from 1,121 to 630, with timer notes grouped per machine. [Chapter 23](#23-closing-the-four-gaps-from-the-learning-app-2026-12-11)
 - Tables are drafted in memory: sm finds late answers with no table written, and `init` writes three files instead
   of hundreds. MobX and Zustand stores get the late-answer check. [Chapter 25](#25-tables-drafted-in-memory-and-stores-2026-12-11)
+- MobX `flow` and `runInAction` stores, and buttons turned off through a Zod enum, a tagged object or a step number,
+  are read right: two missed races are reported and three false alarms are gone. [Chapter 25](#25-tables-drafted-in-memory-and-stores-2026-12-11)

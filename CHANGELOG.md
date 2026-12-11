@@ -18,7 +18,7 @@
     answer lands late, the pattern's late-answer for the value is not reported.
   - Faster: only drafts with a request are model-checked (warm check on the learning app 1.9 s to 1.2 s), and
     `sm prove <saved id>` drafts nothing.
-  - MobX: a write inside `runInAction` belongs to its method; `flow` generators wait at `yield`. Zustand: a guard is a
+  - MobX: a write inside `runInAction` belongs to its method. Zustand: a guard is a
     read of the store's field from `get()`; one finding per action; a request that changes the server keeps the
     person waiting.
   - `sync` writes `generated.json` only where tables are kept; an old `.state/.gitignore` gets `models/`.
@@ -28,6 +28,17 @@
     component's timer or answer callback no longer counts as a guard; Zustand guards must be read after the await,
     and `res.status` is not one; the edit hook honours `--no-prove` and `--prover`; `sm diff` works in a project
     below the repository's top; systems name saved tables only.
+- **The cases neon's second read left open:**
+  - MobX `flow` (a `flow(function* …)` property, a generator method of an observable class, `@flow`) is an async
+    action that waits at each `yield`; a write inside `runInAction` before the await starts the wait, and the callback
+    no longer makes a `try`'s `catch` look like a second request.
+  - A test of the phase turns a way out off when it compares through a Zod enum member, a tagged object's tag, a whole
+    number (`disabled={step === 1}`) or `null`, and only in the state it names when two states share one flight.
+  - The edit hook and `sm diff` read the committed code beside the tables committed with it.
+  - From neon's read of those: a callback is read in place only when it is synchronous with no `return`; a flag on one
+    button and a test of the phase on another hold the same state; Spock turns a way out off as the other checkers
+    do; MobX `flow` needs a MobX import and, in a `makeObservable` class, the `flow` annotation; `@flow.bound` and a
+    module's `const load = flow(…)` are read; `in-file` mode reads no committed table.
 
 - **`sm check` works before `sm init`.** With no `.state/` it runs on the defaults `init` would choose and writes
   nothing, so the first run shows bugs. On the learning app, before its fixes, it listed 30 errors this way.
