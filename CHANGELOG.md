@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Tables are drafted in memory.** A value sm reads as a machine gets the table its code implies on every run, and
+  the model checks it, so late answers are found with no table written. `sm init` writes the config, the baseline and
+  the hooks; `--tables` saves tables as before. `sm/implicit-machine` is off by default (set it to `error` to require
+  saved tables). On the learning app: the same bugs, 31 errors and 88 notes where there were 34 and 596.
+- **Stores:** a MobX store's status written around an await is checked by the model even when only components read
+  it; a Zustand action whose answer undoes another action's move is a late answer.
+
 - **`sm check` works before `sm init`.** With no `.state/` it runs on the defaults `init` would choose and writes
   nothing, so the first run shows bugs. On the learning app, before its fixes, it listed 30 errors this way.
 - **`sm init` lists what it found** (`found`, and a count per rule) before filing it in the baseline.

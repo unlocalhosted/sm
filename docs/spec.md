@@ -594,7 +594,7 @@ Fix: the canonical body.
 
 A file in `include` that oxc cannot parse. Message: oxc's first error message. Fix: `` Fix the syntax error; nothing in this file was checked. `` Line and column from oxc's span.
 
-### 3.10 `sm/implicit-machine` (error)
+### 3.10 `sm/implicit-machine` (off by default since 25; a project sets it to `error` or `advice`)
 
 **Applies to**: every top-level class in `include`, and the module (its top-level `let`/`var`s), on the fields no
 machine of that owner binds (a machine binds its `field`, its `token` and its `flags`). A function expression inside a
@@ -3568,8 +3568,8 @@ after a commit of hundreds of tables, inside 600 notes. Four changes make the fi
 defaults `init` would write: the repository's source folders, or every code file when files are named, with `init`'s
 `exclude` and `mode: both`. The root is the folder `--root` names, as given (`bad-root` when there is none), or else
 the repository's top, or else this folder. It reads no baseline and no ignore list, and writes nothing: no cache, no
-log, no index; models and their verdicts go to a temporary folder of the run's own, removed after it. The answer carries `setup: false`, and `--text` says so on its first line. `sm/implicit-machine` is advice
-there: no table has been written yet, by choice. The edit hook (`--hook`) still needs a config.
+log, no index; models and their verdicts go to a temporary folder of the run's own, removed after it. The answer carries `setup: false`, and `--text` says so on its first line. The edit hook (`--hook`) still needs
+a config.
 
 `sm init` puts what it found in `found` (errors, a value with no table last, at most 50) and a count per rule in the
 baseline step, and its first `next` line says how to read and dismiss them.
@@ -3600,3 +3600,51 @@ entry is `bad-config`. Before `init` the list is not read.
 `sm check`'s JSON lists errors. Advice is counted in `summary.advice` and in `adviceHidden`, and listed with
 `--advice`. The text form already worked so; GitHub and SARIF output are unchanged (advice is a notice there).
 
+
+
+## 25. Tables drafted in memory (2026-12-11)
+
+Until now the model (15) checked only machines with a saved table, so a codebase had to commit hundreds of tables
+before `sm/stale-answer` could find anything, and every value without one was an error. On the learning app `init`
+spent 30 s writing 564 tables, and the first check listed 596 notes about them.
+
+### 25.1 What a check does
+
+A value sm would report as a machine with no table (`sm/implicit-machine`, 3.10) gets the table its code implies,
+drafted on each run as `sm draft` drafts it (18.5) and never written. The model checks it with the saved tables, so
+`sm/stale-answer` and the promises a table carries without being asked (the flight's answer is taken, its wait ends)
+run on it. Only the model's findings come from a drafted table; the notes about its graph and binding (`graph-*`,
+`source-unknown`, `target-unknown`) are a draft's and are not reported. A drafted table's id is the one `sync` would
+give it, and a finding points at the code. `sm prove` with nothing named checks the drafted machines too.
+
+Drafts are cached under `.state/cache/drafts/`, keyed by the file's text and the saved tables bound to it: a check
+drafts again only for a file that changed. Before `init` (24.1) nothing is cached and each run drafts afresh.
+
+### 25.2 Saved tables
+
+A saved table (`.state/machines/<id>.json`) is for what a person adds: promises, links, a token, an edit. `sm init`
+writes none unless `--tables` is given. `sync` keeps the saved tables in step with the code as before (22), and adds a
+table for a new machine only in a project that keeps generated tables (`.state/generated.json` is there) or with
+`--tables`. `sm draft --write` saves one.
+
+`sm/implicit-machine` is `off` by default: a value with no saved table is checked all the same. A project that wants
+every machine written down sets it to `error` in `rules` (24.2).
+
+### 25.3 Stores
+
+A class that makes itself observable (`makeAutoObservable(this)`, `makeObservable(this, …)`, an `@observable` field)
+is watched from other files. A string field it writes before an await and as another string after it, in the same
+method, is a machine even when the class never tests it, so its drafted table reaches the model and a late answer
+in it is `sm/stale-answer`.
+
+A Zustand action (21.6) that sets a field to a string, awaits, and sets it to another string after the await is
+`sm/late-answer` when another action sets the same field to a third string: run that action while the first one
+waits, and the answer undoes it. The answer is not reported when a test of the field (`get().status`) or of a run
+number stands between the await and the write, or when the write is in a `catch`.
+
+### 25.4 Measured
+
+On the learning app before its fixes, with nothing saved: the same bugs as with 564 saved tables (28 impure updaters,
+2 pointer pairs, the stale answer in the password reset), 31 errors and 88 notes where there were 34 and 596, and
+`init` writes three files. On the store folders of two open-source apps at a labelled commit (148 files), the store
+changes report nothing new: no false alarms there, and no new bugs found.
