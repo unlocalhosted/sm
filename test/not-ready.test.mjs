@@ -8,7 +8,7 @@ import { fixture, lineOf, remove, repo, sm } from './helpers.mjs';
 const config = { schema: 1, include: ['*.ts'], exclude: [] };
 const run = (/** @type {string} */ name) => {
   const root = repo({ [name]: fixture('not-ready', name) }, { config });
-  try { return sm(root, ['check', name, '--no-cache', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/not-ready'); } finally { remove(root); }
+  try { return sm(root, ['check', '--advice', name, '--no-cache', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/not-ready'); } finally { remove(root); }
 };
 
 test('not-ready: a step started and not waited for, then its result read; the mined shapes, a callback per item and an object store are each reported at the call', () => {
@@ -42,7 +42,7 @@ test('not-ready: fire-and-forget, a voided analytics call, a flag set before the
 // ── the step is another object's, in another file (spec 21.3.3, "Another object's step")
 const far = (/** @type {string} */ name) => {
   const root = repo(Object.fromEntries(readdirSync(fixture('not-ready', 'far', name)).map(f => [f, fixture('not-ready', 'far', name, f)])), { config });
-  try { return sm(root, ['check', '--no-cache', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/not-ready'); } finally { remove(root); }
+  try { return sm(root, ['check', '--advice', '--no-cache', '--no-log']).json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/not-ready'); } finally { remove(root); }
 };
 
 test('not-ready: a step of another object in another file (a field made with new, a store reached through a typed root, a method from the class it extends, a typed parameter), then that object\'s field read', () => {

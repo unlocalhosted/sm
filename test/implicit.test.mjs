@@ -10,7 +10,7 @@ const F = (/** @type {string} */ name) => fixture('implicit', 'upload', name);
 test('implicit-machine: a string phase and a boolean held across an await, each a finding; declared, clean', () => {
   const root = repo({ 'upload.js': F('before.js') });
   try {
-    const r = sm(root, ['check', 'upload.js']);
+    const r = sm(root, ['check', '--advice', 'upload.js']);
     assert.equal(r.code, 1);
     assert.deepEqual(r.json.findings.map(f => [f.rule, f.key]), [
       ['sm/implicit-machine', 'sm/implicit-machine|upload.js|Upload|phase:#status|1'],
@@ -23,7 +23,7 @@ test('implicit-machine: a string phase and a boolean held across an await, each 
   } finally { remove(root); }
   const fixed = repo({ 'upload.js': F('after.js') });
   try {
-    const r = sm(fixed, ['check', 'upload.js']);
+    const r = sm(fixed, ['check', '--advice', 'upload.js']);
     assert.equal(r.code, 0, r.stdout);
     assert.deepEqual(r.json.findings, []);
     const p = sm(fixed, ['prove']);
@@ -35,21 +35,21 @@ test('implicit-machine: a string phase and a boolean held across an await, each 
 test('stale-answer: cancel keeps the token, so the late answer lands in done; check and prove both say how', () => {
   const root = repo({ 'upload.js': F('racy.js') });
   try {
-    const r = sm(root, ['check', 'upload.js']);
+    const r = sm(root, ['check', '--advice', 'upload.js']);
     assert.equal(r.code, 1);
     assert.deepEqual(r.json.findings.map(f => f.rule), ['sm/stale-answer']);
     assert.equal(r.json.findings[0].message, 'A late answer can move `upload` from a state it does not belong to: starts in `idle`; `send` in `idle` → `sending`; `cancel` in `sending` → `idle`; `resume` in `idle` → `done`; the late send answer `sent` lands in `done`, which it does not belong to, and is taken there as if it were new.');
     const p = sm(root, ['prove', 'upload']);
     assert.equal(p.code, 1);
     assert.deepEqual(p.json.results[0].checks.map(c => [c.name, c.status]), [['noLateMove', 'broken']]);
-    assert.equal(sm(root, ['check', 'upload.js', '--no-prove']).code, 0, '--no-prove skips the model');
+    assert.equal(sm(root, ['check', '--advice', 'upload.js', '--no-prove']).code, 0, '--no-prove skips the model');
   } finally { remove(root); }
 });
 
 test('queue: writes inside the owner queue and a counter bracket need no token; a timer write outside the queue does', () => {
   const root = repo({ 'store.ts': fixture('queue', 'store', 'store.ts'), '.state/machines/store.json': fixture('queue', 'store', 'store.json') });
   try {
-    const r = sm(root, ['check', 'store.ts']);
+    const r = sm(root, ['check', '--advice', 'store.ts']);
     assert.equal(r.code, 1, r.stdout);
     assert.deepEqual(r.json.findings.map(f => [f.rule, f.key]), [['sm/flight-check', 'sm/flight-check|store.ts|Store.tick|count|1']]);
   } finally { remove(root); }
@@ -66,7 +66,7 @@ test('implicit-machine: a numbered phase is a machine; a counter is not', () => 
 `;
   const root = repo({ 'tour.js': { text: src } });
   try {
-    const r = sm(root, ['check', 'tour.js']);
+    const r = sm(root, ['check', '--advice', 'tour.js']);
     assert.deepEqual(r.json.findings.map(f => [f.rule, f.key]), [['sm/implicit-machine', 'sm/implicit-machine|tour.js|Tour|phase:#step|1']]);
     assert.equal(r.json.findings[0].message, '`Tour.#step` is a numbered machine without a table: it holds `0`, `1`, `2`, is written from 3 places and steered on by comparing it with `0`, `1`.');
   } finally { remove(root); }
@@ -86,7 +86,7 @@ test('implicit-machine: flags kept in an object (directly or through an alias) a
 `;
   const root = repo({ 'step.js': { text: src } });
   try {
-    const r = sm(root, ['check', 'step.js']);
+    const r = sm(root, ['check', '--advice', 'step.js']);
     assert.deepEqual(r.json.findings.map(f => f.key), ['sm/implicit-machine|step.js|Step|nested:#rn:open|1']);
     assert.match(r.json.findings[0].message, /^`Step\.#rn` keeps a machine in its object: `\.open` is set from 2 methods and steered on\.$/);
   } finally { remove(root); }
@@ -104,10 +104,10 @@ export class Lamp {
   // lamp.js is used (its LAMP table is imported), the Lamp class never is
   const root = repo({ 'lamp.js': { text: lamp }, 'app.js': { text: "import { LAMP } from './lamp.js';\nexport const first = LAMP.initial;\n" } });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 0, 'advice never blocks');
     assert.deepEqual(r.json.findings.map(f => [f.rule, f.level, f.message]), [['sm/owner-unused', 'advice', 'Nothing in the code creates `Lamp` (no `new Lamp`), so machine `lamp` describes code that never runs.']]);
   } finally { remove(root); }
   const used = repo({ 'lamp.js': { text: lamp }, 'app.js': { text: "import { Lamp } from './lamp.js';\nexport const lamp = new Lamp();\n" } });
-  try { assert.deepEqual(sm(used, ['check']).json.findings, []); } finally { remove(used); }
+  try { assert.deepEqual(sm(used, ['check', '--advice']).json.findings, []); } finally { remove(used); }
 });

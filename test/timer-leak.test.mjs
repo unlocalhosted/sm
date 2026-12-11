@@ -9,7 +9,7 @@ const config = { schema: 1, include: ['*.tsx'], exclude: [] };
 test('timer-leak: an interval no cleanup clears, a timeout that starts itself again, a delayed spinner not cleared on every way out, a timer in a ref; fixes and look-alikes are clean', () => {
   const root = repo({ 'cases.tsx': fixture('timer-leak', 'cases.tsx') }, { config });
   try {
-    const r = sm(root, ['check', 'cases.tsx']);
+    const r = sm(root, ['check', '--advice', 'cases.tsx']);
     const leaks = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/timer-leak');
     assert.deepEqual(leaks.map((/** @type {any} */ f) => f.key.replace(/^sm\/timer-leak\|cases\.tsx\|/, '').replace(/\|1$/, '')), [
       'Clock|interval:dropped',

@@ -24,7 +24,7 @@ test('config: the pre-conversion words editor, unedited, with a sidecar: saving 
   const code = F('text-edit-old', 'text-edit.js'), table = F('text-edit-old', 'text-edit.json');
   const root = repo({ 'text-edit.js': code, [SIDECAR('text-edit')]: table });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 1, r.stdout);
     assert.deepEqual(r.json.files, [SIDECAR('text-edit'), 'text-edit.js'], 'a whole-repo check covers the sidecars');
     const gaps = r.json.findings.filter(f => f.rule === 'sm/graph-cancel-gap');
@@ -47,8 +47,8 @@ test('config: the pre-conversion words editor, unedited, with a sidecar: saving 
     const gapsCmd = sm(root, ['gaps', 'text-edit']);
     assert.equal(gapsCmd.code, 1);
     assert.equal(gapsCmd.json.findings.length, 5);
-    assert.equal(r.stdout, sm(root, ['check', '--no-cache']).stdout, 'byte-identical without the cache');
-    assert.equal(r.stdout, sm(root, ['check']).stdout, 'byte-identical from the cache');
+    assert.equal(r.stdout, sm(root, ['check', '--advice', '--no-cache']).stdout, 'byte-identical without the cache');
+    assert.equal(r.stdout, sm(root, ['check', '--advice']).stdout, 'byte-identical from the cache');
   } finally { remove(root); }
 });
 
@@ -56,7 +56,7 @@ test("config: the old fix panel's flags in the flag form: a write that leaves a 
   const code = F('fixpanel-flags', 'fixpanel.js');
   const root = repo({ 'fixpanel.js': code, [SIDECAR('fix-panel-flags')]: F('fixpanel-flags', 'before.json') });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 0, 'advice never blocks');
     const combo = r.json.findings.filter(f => f.rule === 'sm/flags-combination');
     assert.deepEqual(combo.map(brief), [['sm/flags-combination', 'advice', 'fixpanel.js', lineOf(code, 'celebrate() {'), 'sm/flags-combination|fixpanel.js|FixPanel.celebrate|#done,#holding|1']]);
@@ -70,7 +70,7 @@ test("config: the old fix panel's flags in the flag form: a write that leaves a 
     assert.deepEqual([show.form, show.field, show.flags, show.send, show.token, show.code], ['config', null, ['#done', '#holding', '#keeping', '#on', '#undoing', '#writing'], null, null, 'fixpanel.js']);
     assert.deepEqual(show.states.find(s => s.name === 'writing').is, { '#done': false, '#holding': true, '#keeping': false, '#on': true, '#undoing': false, '#writing': true });
     copyFileSync(F('fixpanel-flags', 'after.json'), join(root, SIDECAR('fix-panel-flags')));
-    const fixed = sm(root, ['check']);
+    const fixed = sm(root, ['check', '--advice']);
     assert.deepEqual(fixed.json.findings.map(f => f.rule).sort(), ['sm/machine-token-missing', 'sm/stale-answer'], 'editing the sidecar misses the cache for its code file');
     assert.equal(fixed.code, 0);
   } finally { remove(root); }
@@ -80,7 +80,7 @@ test('config: write-site checking on the fix panel\'s MOVES shape: a literal tha
   const code = F('writes', 'moves', 'before.js'), table = F('writes', 'moves', 'before.json');
   const root = repo({ 'fixpanel.js': code, [SIDECAR('fix-panel')]: table });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 1);
     assert.deepEqual(r.json.findings.map(brief), [
       ['sm/graph-unreachable', 'error', SIDECAR('fix-panel'), lineOf(table, '"writing"'), 'sm/graph-unreachable|.state/machines/fix-panel.json|machine:fix-panel|writing|1'],
@@ -98,11 +98,11 @@ test('config: write-site checking on the fix panel\'s MOVES shape: a literal tha
     assert.equal(after.fix, "Wrap the write in `if (this.#phase === '<from>')`, or make an earlier `if (this.#phase !== '<from>') return;` the last thing before it (no await between), so the transition can be checked.");
     assert.equal(show.rule, 'sm/source-unknown');
     assert.equal(r.json.findings.filter(f => f.rule === 'sm/flight-check').length, 0, 'the token guard is seen with the bound token');
-    assert.equal(r.stdout, sm(root, ['check', '--no-cache']).stdout);
+    assert.equal(r.stdout, sm(root, ['check', '--advice', '--no-cache']).stdout);
     // the fix is partly the table (holding.on.take) and partly a re-read after the await: both in the pair
     copyFileSync(F('writes', 'moves', 'after.js'), join(root, 'fixpanel.js'));
     copyFileSync(F('writes', 'moves', 'after.json'), join(root, SIDECAR('fix-panel')));
-    const fixed = sm(root, ['check']);
+    const fixed = sm(root, ['check', '--advice']);
     assert.deepEqual([fixed.code, fixed.json.findings], [0, []]);
   } finally { remove(root); }
 });
@@ -111,7 +111,7 @@ test('config: every guard form of 13.4: === block, !== early return, || and && c
   const code = F('writes', 'guards', 'code.js');
   const root = repo({ 'code.js': code, [SIDECAR('lamp')]: F('writes', 'guards', 'lamp.json') });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 1);
     const expected = readFileSync(code, 'utf8').split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => l.includes('// finding:') && !l.startsWith('//'));
     assert.deepEqual(r.json.findings.filter(f => f.rule !== 'sm/timer-handle').map(f => f.line), expected.map(([n]) => n), 'exactly the marked lines, in order');
@@ -130,14 +130,14 @@ test('config: every guard form of 13.4: === block, !== early return, || and && c
     ]);
     assert.deepEqual(r.json.summary, { advice: 7, error: 4 });
     assert.equal(r.json.findings.find(f => f.rule === 'sm/target-unknown').message, '`#phase` is set to something that is not a state name the oracle can read.');
-    assert.equal(r.stdout, sm(root, ['check', '--no-cache']).stdout);
+    assert.equal(r.stdout, sm(root, ['check', '--advice', '--no-cache']).stdout);
   } finally { remove(root); }
 });
 
 test('config: a module owner binds a top-level let; a parameter that shadows it is not a write', () => {
   const root = repo({ 'api.js': F('writes', 'module', 'api.js'), [SIDECAR('api-batcher')]: F('writes', 'module', 'api-batcher.json') });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 0, 'the one finding is advice');
     assert.deepEqual(r.json.findings.map(brief), [['sm/source-unknown', 'advice', 'api.js', lineOf(F('writes', 'module', 'api.js'), "mode = 'direct';"), 'sm/source-unknown|api.js|module.flush|direct|1']]);
     assert.equal(r.json.findings[0].fix, "Wrap the write in `if (mode === '<from>')`, or make an earlier `if (mode !== '<from>') return;` the last thing before it (no await between), so the transition can be checked.");
@@ -177,7 +177,7 @@ for (const c of errors) {
   test(`config: sidecar error: ${c.name} → ${c.rule}, in the sidecar${c.table ? ', table still answerable' : ''}`, () => {
     const root = repo({ 'lamp.js': c.code ?? LAMP_CODE, 'notes.md': { text: '# notes\n' }, [SIDECAR('lamp')]: c.text ?? json(c.value) });
     try {
-      const r = sm(root, ['check']);
+      const r = sm(root, ['check', '--advice']);
       const hits = r.json.findings.filter(f => f.rule === c.rule);
       assert.equal(hits.length, 1, r.stdout);
       const [f] = hits;
@@ -193,7 +193,7 @@ for (const c of errors) {
       else assert.deepEqual([show.code, show.json.error.code], [2, 'unknown-machine'], 'a table error makes the machine invalid');
       const list = sm(root, ['list']);
       assert.ok(list.json.invalid.some(i => i.file === SIDECAR('lamp') && i.findings.some(x => x.rule === c.rule)), 'list.invalid names the sidecar');
-      assert.equal(r.stdout, sm(root, ['check', '--no-cache']).stdout);
+      assert.equal(r.stdout, sm(root, ['check', '--advice', '--no-cache']).stdout);
     } finally { remove(root); }
   });
 }
@@ -201,12 +201,12 @@ for (const c of errors) {
 test('config: a second sidecar on the same owner and field is field-shared (14.1); a sidecar as a named check target covers its code file; an unknown target is skipped', () => {
   const root = repo({ 'lamp.js': LAMP_CODE, [SIDECAR('lamp')]: json(LAMP), [SIDECAR('torch')]: json({ ...LAMP, id: 'torch' }) });
   try {
-    const dup = sm(root, ['check']).json.findings.filter(f => f.rule === 'sm/machine-field-shared');
+    const dup = sm(root, ['check', '--advice']).json.findings.filter(f => f.rule === 'sm/machine-field-shared');
     assert.deepEqual(dup.map(f => [f.file, f.message, f.fix]), [[SIDECAR('torch'), "`#phase` is bound by `lamp` and `torch`; a field holds one machine's state.", 'Bind each machine to its own field: one phase (or one set of flags) per concern.']]);
-    const named = sm(root, ['check', SIDECAR('torch')]);
+    const named = sm(root, ['check', '--advice', SIDECAR('torch')]);
     assert.deepEqual(named.json.files, [SIDECAR('torch')]);
     assert.ok(named.json.findings.some(f => f.rule === 'sm/machine-field-shared'), 'the sidecar target is analysed with its code file');
-    const missing = sm(root, ['check', '.state/machines/nothing.json', 'lamp.js']);
+    const missing = sm(root, ['check', '--advice', '.state/machines/nothing.json', 'lamp.js']);
     assert.deepEqual([missing.json.files, missing.json.skipped], [['lamp.js'], ['.state/machines/nothing.json']]);
   } finally { remove(root); }
 });
@@ -216,7 +216,7 @@ test('config: a second sidecar on the same owner and field is field-shared (14.1
 test('config: mode in-file refuses a sidecar and reads literals as before', () => {
   const root = repo({ 'fixpanel.js': fixture('cli', 'fixpanel.js'), 'lamp.js': LAMP_CODE, [SIDECAR('lamp')]: json(LAMP) }, { config: { schema: 1, include: ['*.js'], exclude: [], mode: 'in-file' } });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 1);
     assert.deepEqual(r.json.findings.map(brief), [['sm/machine-mode', 'error', SIDECAR('lamp'), 1, 'sm/machine-mode|.state/machines/lamp.json|machine:lamp||1']]);
     assert.equal(r.json.findings[0].message, '`.state/machines/lamp.json` is not read: `mode` is `in-file`.');
@@ -233,7 +233,7 @@ test('config: mode config refuses a literal, binds sidecars, and never asks for 
   const flags = fixture('mode-flags', 'fixpanel-six-flags', 'before.js');
   const root = repo({ 'fixpanel.js': literal, 'flags.js': flags, 'lamp.js': LAMP_CODE, [SIDECAR('lamp')]: json(LAMP) }, { config: { schema: 1, include: ['*.js'], exclude: [], mode: 'config' } });
   try {
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     assert.equal(r.code, 1);
     const mode = r.json.findings.filter(f => f.rule === 'sm/machine-mode');
     assert.deepEqual(mode.map(brief), [['sm/machine-mode', 'error', 'fixpanel.js', lineOf(literal, 'export const FIX_PANEL'), 'sm/machine-mode|fixpanel.js|machine:fix-panel|fix-panel|1']]);
@@ -251,9 +251,9 @@ test('config: mode both (the default) takes either per machine; one id in both p
   const root = repo({ 'fixpanel.js': fixture('cli', 'fixpanel.js'), 'lamp.js': LAMP_CODE, [SIDECAR('lamp')]: json(LAMP) });
   try {
     assert.deepEqual(sm(root, ['list']).json.machines.map(m => [m.id, m.form, m.code]), [['fix-panel', 'file', 'fixpanel.js'], ['lamp', 'config', 'lamp.js']]);
-    assert.equal(sm(root, ['check']).json.summary.error, 0);
+    assert.equal(sm(root, ['check', '--advice']).json.summary.error, 0);
     writeFileSync(join(root, SIDECAR('fix-panel')), json({ ...LAMP, id: 'fix-panel' }).text);
-    const r = sm(root, ['check']);
+    const r = sm(root, ['check', '--advice']);
     const dup = r.json.findings.filter(f => f.rule === 'sm/machine-id-duplicate');
     assert.deepEqual(dup.map(f => [f.file, f.message]), [
       [SIDECAR('fix-panel'), 'Machine id `fix-panel` is also declared in fixpanel.js.'],
@@ -266,7 +266,7 @@ test('config: mode both (the default) takes either per machine; one id in both p
 test('config: an unknown mode is the usage error bad-config for every command', () => {
   const root = repo({ 'lamp.js': LAMP_CODE }, { config: { schema: 1, include: ['*.js'], exclude: [], mode: 'sidecar' } });
   try {
-    for (const args of [['list'], ['check'], ['show', 'lamp'], ['gaps']]) {
+    for (const args of [['list'], ['check', '--advice'], ['show', 'lamp'], ['gaps']]) {
       const r = sm(root, args);
       assert.equal(r.code, 2, args.join(' '));
       assert.deepEqual(r.json, { error: { code: 'bad-config', message: '`mode` is "sidecar"; it is one of `in-file`, `config`, `both`.' }, schema: 1 });
@@ -319,20 +319,20 @@ test('config: the hook answers for a sidecar path and for its code file; the bas
       'sm/write-state|fixpanel.js|FixPanel.close|closd|1',
       'sm/write-transition|fixpanel.js|FixPanel.take|holding->writing|1',
     ]);
-    const checked = sm(root, ['check']);
+    const checked = sm(root, ['check', '--advice']);
     assert.deepEqual([checked.code, checked.json.suppressed, checked.json.summary], [0, 3, { advice: 2, error: 0 }]);
     assert.deepEqual([sm(root, ['check', '--hook'], { input: payload(SIDECAR('fix-panel')) }).code], [0], 'debt is silence');
     copyFileSync(F('writes', 'moves', 'after.json'), join(root, SIDECAR('fix-panel')));
     const after = sm(root, ['check', '--hook'], { input: payload(SIDECAR('fix-panel')) });
     assert.equal(after.code, 0, 'the table fix removes two keys; the rest is debt');
-    assert.equal(sm(root, ['check']).json.suppressed, 1);
+    assert.equal(sm(root, ['check', '--advice']).json.suppressed, 1);
   } finally { remove(root); }
 });
 
 test('config: determinism: every command on a config-bound root is byte-identical across runs and with --no-cache / --no-log', () => {
   const root = repo({ 'code.js': F('writes', 'guards', 'code.js'), [SIDECAR('lamp')]: F('writes', 'guards', 'lamp.json'), 'fixpanel.js': fixture('cli', 'fixpanel.js') });
   try {
-    for (const args of [['list'], ['show', 'lamp'], ['on', 'lamp', 'on', 'dim'], ['paths', 'lamp', 'dim'], ['gaps'], ['check'], ['check', SIDECAR('lamp')], ['check', 'code.js']]) {
+    for (const args of [['list'], ['show', 'lamp'], ['on', 'lamp', 'on', 'dim'], ['paths', 'lamp', 'dim'], ['gaps'], ['check', '--advice'], ['check', '--advice', SIDECAR('lamp')], ['check', '--advice', 'code.js']]) {
       const first = sm(root, args);
       assert.equal(first.stdout, sorted(first.json), args.join(' '));
       assert.equal(first.stdout, sm(root, args).stdout, `${args.join(' ')} again`);

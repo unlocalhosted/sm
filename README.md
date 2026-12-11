@@ -30,8 +30,17 @@ sm also finds machines written with Zod or Effect: a union tagged on `status`, `
 
 ## Setup
 
+To see what it finds first, run a check in your repository. Before `init` it uses the same defaults and writes nothing:
+
 ```sh
-npm install --save-dev @unlocalhosted/sm   # Node 22 or newer
+npx @unlocalhosted/sm check --text   # Node 22 or newer
+```
+
+Without tables it runs the checks that need none; `init` adds the tables, and with them the checks that try every order
+of events. To set it up:
+
+```sh
+npm install --save-dev @unlocalhosted/sm
 npx sm init --claude --git --ci
 ```
 
@@ -41,7 +50,16 @@ Commit the `.state/` folder that `init` creates. `init` finds your source folder
 - `--git`: installs a pre-commit hook that syncs and stages tables for staged files and blocks the commit on new error findings.
 - `--ci`: writes `.github/workflows/sm.yml` to fail pull requests when tables are out of date or new findings appear, annotating each new finding on its line and summarizing changed tables.
 
-`init` never overwrites an existing file. If your repo already has a pre-commit hook or uses husky or lefthook, `init` prints `sh .state/hooks/pre-commit` for you to add yourself.
+`init` lists the errors it found (`found` in its output) before it files them in the baseline. `init` never overwrites an existing file. If your repo already has a pre-commit hook or uses husky or lefthook, `init` prints `sh .state/hooks/pre-commit` for you to add yourself.
+
+When a finding is not a bug in your code, dismiss it with the reason, which stays beside its key in `.state/ignored.json`:
+
+```sh
+sm ignore '<key from sm check --advice>' --why "the timer only resets a colour"
+sm ignore                    # the list; --remove <key> brings one back
+```
+
+To change a rule for the whole project, set its level in `.state/config.json`: `"rules": { "sm/timer-handle": "advice" }`, where a level is `error`, `advice` or `off`.
 
 ## What it checks
 
@@ -59,7 +77,7 @@ Four more rules run by default as advice (included in JSON and SARIF output with
 
 ## For agents
 
-Every command answers in JSON, and every finding includes a `fix` field.
+Every command answers in JSON, and every finding includes a `fix` field. `sm check` lists the errors; advice is counted in `summary.advice` and listed with `--advice`.
 
 ```sh
 sm check [files…]          # findings for these files, or the whole repo

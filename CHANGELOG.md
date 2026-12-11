@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`sm check` works before `sm init`.** With no `.state/` it runs on the defaults `init` would choose and writes
+  nothing, so the first run shows bugs. On the learning app, before its fixes, it listed 30 errors this way.
+- **`sm init` lists what it found** (`found`, and a count per rule) before filing it in the baseline.
+- **`sm check`'s JSON lists errors only.** Advice is counted in `summary.advice` and `adviceHidden`, and listed with
+  `--advice`. On the learning app: 34 findings listed, not 630.
+- **A rule's level in `.state/config.json`:** `"rules": { "sm/timer-handle": "advice" }` (`error`, `advice` or `off`).
+- **`sm ignore <key> --why "<reason>"`** dismisses one finding, with its reason, in `.state/ignored.json`. A key `sm
+  check` does not report is refused; `--remove` takes one back; `sm ignore` alone lists them.
 - **A way out turned off while a request is out is not reported as a late answer.** When a request's function sets
   a flag before its wait and clears it after (`setLoading(true)` … `finally { setLoading(false) }`), and a button is
   drawn `disabled={loading}` or its handler starts with `if (loading) return`, `sm prove` no longer sends that

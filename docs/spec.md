@@ -3543,3 +3543,39 @@ the list's answer taken out of the plan, and with an error thrown while it draws
 **Limits.** A poll the page first sends after the trigger is new to sm and is waited for; if it never stops, the
 judge reaches its ceiling and stuck-busy is not reported. With no `ready`, a poll still holds the wait before the
 first step for its 30 s. A `fail-once` probe with no `endpoint` fails the poll too, and then waits for it.
+
+## 24. The first run (2026-12-11)
+
+An outside review (neon, 2026-12-11) and the learning app agreed: the first run showed a count, and the bugs came
+after a commit of hundreds of tables, inside 600 notes. Four changes make the first run a list of bugs.
+
+### 24.1 Before `init`
+
+`sm check` with no `.state/config.json` in the folder or any parent (and no `--root` that has one) runs on the
+defaults `init` would write: the repository's source folders, or every code file when files are named, with `init`'s
+`exclude` and `mode: both`. It writes nothing: no cache, no log, no index; a model goes to the system's temporary
+folder. The answer carries `setup: false`, and `--text` says so on its first line. `sm/implicit-machine` is advice
+there: no table has been written yet, by choice. The edit hook (`--hook`) still needs a config.
+
+`sm init` puts what it found in `found` (errors, a value with no table last, at most 50) and a count per rule in the
+baseline step, and its first `next` line says how to read and dismiss them.
+
+### 24.2 A rule's level
+
+`rules` in `.state/config.json` maps a rule to `error`, `advice` or `off`. It is applied to every finding of a check,
+before the baseline and the ignore list: an `off` rule is not reported, the others take the level given. A name not
+like `sm/<words>` or a level not in the three is `bad-config`.
+
+### 24.3 `sm ignore`
+
+`sm ignore <key…> --why "<reason>"` adds each key to `.state/ignored.json` (`{ ignored: [{ key, why, at }] }`, sorted
+by key). The reason is required (`bad-flag`), and a key must be one a whole `sm check --no-baseline --advice` reports
+today, or one already there (`unknown-finding`). `sm ignore` lists them; `--remove <key…>` takes them out. A check drops
+a dismissed key (and a stale-answer that stands for a dismissed late-answer) and counts it in `ignored`. Before
+`init` the list is not read.
+
+### 24.4 What the JSON lists
+
+`sm check`'s JSON lists errors. Advice is counted in `summary.advice` and in `adviceHidden`, and listed with
+`--advice`. The text form already worked so; GitHub and SARIF output are unchanged (advice is a notice there).
+

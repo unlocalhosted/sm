@@ -9,7 +9,7 @@ const config = { schema: 1, include: ['*.tsx'], exclude: [] };
 test('stale-closure: a state read after a wait, a setter worked out from the old value, an updater run on it; fixes and look-alikes are clean', () => {
   const root = repo({ 'cases.tsx': fixture('stale-closure', 'cases.tsx') }, { config });
   try {
-    const r = sm(root, ['check', 'cases.tsx']);
+    const r = sm(root, ['check', '--advice', 'cases.tsx']);
     const stale = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stale-closure');
     assert.deepEqual(stale.map((/** @type {any} */ f) => f.key.replace(/^sm\/stale-closure\|cases\.tsx\|/, '').replace(/\|1$/, '')).sort(), [
       'Editor.run|read:snippetId',
@@ -30,7 +30,7 @@ test('stale-closure: a state read after a wait, a setter worked out from the old
 test('stale-closure, the set shape wider: one step away, a toggle, a copied Set, a listener added once, a class, a Zustand action; fixes and look-alikes are clean', () => {
   const root = repo({ 'wider.tsx': fixture('stale-closure', 'wider.tsx') }, { config });
   try {
-    const r = sm(root, ['check', 'wider.tsx']);
+    const r = sm(root, ['check', '--advice', 'wider.tsx']);
     const stale = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/stale-closure');
     assert.deepEqual(stale.map((/** @type {any} */ f) => f.key.replace(/^sm\/stale-closure\|wider\.tsx\|/, '').replace(/\|1$/, '')).sort(), [
       'Feed.onMessage|set:messages',

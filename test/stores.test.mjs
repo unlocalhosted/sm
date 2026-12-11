@@ -13,7 +13,7 @@ const keys = (json, rule, file) => json.findings.filter((/** @type {any} */ f) =
 test('no-rollback: onMutate writes the cache and nothing puts it back; an onError rollback, an onSettled refetch and handlers written elsewhere are clean', () => {
   const root = repo({ 'rollback.tsx': fixture('stores', 'rollback.tsx') }, { config });
   try {
-    const r = sm(root, ['check', 'rollback.tsx'], asked);
+    const r = sm(root, ['check', '--advice', 'rollback.tsx'], asked);
     assert.deepEqual(keys(r.json, 'sm/no-rollback', 'rollback.tsx'), [
       'useToggleTodo|useMutation:setQueryData',
       'useRenameTodo|useMutation:setQueriesData',
@@ -24,7 +24,7 @@ test('no-rollback: onMutate writes the cache and nothing puts it back; an onErro
     assert.match(first.message, /there is no `onError`/);
     assert.match(first.fix, /onError/);
     // not asked for: neither rule reports
-    const quiet = sm(root, ['check', 'rollback.tsx', '--no-cache'], { env: { ...process.env, SM_EXPERIMENTAL: '' } });
+    const quiet = sm(root, ['check', '--advice', 'rollback.tsx', '--no-cache'], { env: { ...process.env, SM_EXPERIMENTAL: '' } });
     assert.deepEqual(keys(quiet.json, 'sm/no-rollback', 'rollback.tsx'), []);
   } finally { remove(root); }
 });
@@ -32,7 +32,7 @@ test('no-rollback: onMutate writes the cache and nothing puts it back; an onErro
 test('no-failure-action: a thunk dispatches a request action before an await and no failure; a catch that dispatches, a finally, a failure by value and a .catch are clean', () => {
   const root = repo({ 'thunks.ts': fixture('stores', 'thunks.ts') }, { config });
   try {
-    const r = sm(root, ['check', 'thunks.ts'], asked);
+    const r = sm(root, ['check', '--advice', 'thunks.ts'], asked);
     assert.deepEqual(keys(r.json, 'sm/no-failure-action', 'thunks.ts'), [
       'loadUsers|USERS_REQUEST',
       'loadUsersAgain|fetchUsersRequest',
@@ -47,7 +47,7 @@ test('not-observed: a component reads a MobX store\'s observable field in render
   const dir = (/** @type {string} */ name) => fixture('stores', 'mobx', name);
   const root = repo(Object.fromEntries(['store.ts', 'useStores.ts', 'useTodos.ts', 'theme.ts', 'views.tsx'].map(n => [`app/${n}`, dir(n)])), { config });
   try {
-    const r = sm(root, ['check', 'app/views.tsx']);
+    const r = sm(root, ['check', '--advice', 'app/views.tsx']);
     assert.deepEqual(keys(r.json, 'sm/not-observed', 'app/views.tsx'), [
       'Sidebar|useStores:sidebarOpen',
       'TodoCount|useTodos:count',

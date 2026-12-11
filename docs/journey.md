@@ -715,6 +715,25 @@ before the wait. The first two are clean and the last two still report the late 
 The new test fails on the code before the change. On the learning app the one false error went, and nothing else
 moved (598 findings to 597). Plumb keeps all 61 checks.
 
+## 24. The first run shows bugs (2026-12-11)
+
+The owner asked neon what basic things stand between sm and four or five times the impact, "not fancy features but
+foundational and core". Its first three answers were cheap and checked out when run: `sm check` refused to start
+without `.state/`; `init` filed every bug it found as known and showed a count; and the JSON an agent reads held 597
+findings on the learning app, of which 2 were errors. Nothing let a team set one false alarm aside with a reason, so
+the choice was to accept everything into the baseline or turn CI off.
+
+Now a check before `init` runs on `init`'s own defaults and writes nothing. On the learning app as it was before its
+fixes, that first run listed 30 errors, each one a real bug fixed since: 28 updaters with side effects that run twice, and
+the two sliders that missed `pointercancel`.
+`init` lists what it found before filing it. The JSON lists errors and counts advice (34 listed, not 630). A rule's
+level can be set in the config, and `sm ignore <key> --why` dismisses one finding with its reason, refusing a key
+that no check reports. Four tests cover the slices through the real CLI.
+
+What the first run still misses: without tables, the checks that try every order of events do not run, so the late
+answer on the reset page and one timer note were only found after `init`. Drafting the tables in memory for the
+first run would close that.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -751,6 +770,8 @@ what exists, and in the order it should be built:
     are drafted with a note; a phase could be drafted the same way.
   - Timer writes with no guard are grouped, not judged. sm could tell which timers can fire after the person has moved
     on (nothing clears them when the state is left) and report only those.
+  - A check before `init` runs no model: the late answers and timer notes that need tables are found only after
+    `init` writes them. Drafting them in memory for that run would find them on the first try.
   - Whether a request changed the server is read from the name of what is awaited. A write named `fetchResult` or a
     read named `submitQuery` is taken by its name.
 

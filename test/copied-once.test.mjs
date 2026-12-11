@@ -11,7 +11,7 @@ const config = { schema: 1, include: ['*.tsx'], exclude: [] };
 test('copied-once: a form and a state that take their value at mount and never again; the fixes and the look-alikes are clean', () => {
   const root = repo({ 'cases.tsx': fixture('copied-once', 'cases.tsx') }, { config });
   try {
-    const r = sm(root, ['check', 'cases.tsx']);
+    const r = sm(root, ['check', '--advice', 'cases.tsx']);
     const mine = r.json.findings.filter((/** @type {any} */ f) => f.rule === 'sm/copied-once');
     assert.deepEqual(mine.map((/** @type {any} */ f) => f.key).sort(), [
       'sm/copied-once|cases.tsx|ProfileView|form:formMethods|1',
