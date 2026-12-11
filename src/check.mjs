@@ -88,14 +88,19 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     const { prove } = await import('./tla.mjs');
     const { loadSystems } = await import('./systems.mjs');
     const { filesWithMachines } = await import('./collect.mjs');
-    const every = scoped
+    let every = scoped
       ? (await collect(env, { files: filesWithMachines(root, await discover(root, config), codeMap), lint: false, codeMap, orphans })).machines
       : machines;
+    // spec 25: a machine with no saved table gets the table its code implies, drafted in memory, so the model checks it
+    // with nothing written; only what the model finds is kept from it (its graph and binding notes are a draft's)
+    const { draftedMachines } = await import('./virtual.mjs');
+    const virtual = await draftedMachines(env, findings.filter(f => codeFiles.has(f.file)), codeMap, sidecars);
+    every = [...every, ...virtual];
     const systems = await loadSystems(root, every.filter(m => m.canonical).map(m => /** @type {import('./machine.mjs').Canonical} */ (m.canonical)));
-    const mine = new Set(machines.filter(m => m.code && codeFiles.has(m.code)).map(m => m.id));
+    const mine = new Set([...machines, ...virtual].filter(m => m.code && codeFiles.has(m.code)).map(m => m.id));
     const inScope = systems.filter(s => !scoped || named.includes(s.file) || s.machines.some(id => mine.has(id)));
     for (const s of inScope) findings.push(...s.findings);
-    const checking = machines.filter(m => m.canonical && mine.has(m.id) && (m.canonical.states.some(st => st.flight) || m.canonical.promises?.length));
+    const checking = [...machines, ...virtual].filter(m => m.canonical && mine.has(m.id) && (m.canonical.states.some(st => st.flight) || m.canonical.promises?.length));
     const ids = [...checking.map(m => m.id), ...inScope.map(s => s.id)];
     const proverName = typeof flags.prover === 'string' ? flags.prover : env.config.prover ?? 'everystate';
     // a checker asked for by name must be there, even when nothing in this run needs it: never a quiet pass
@@ -190,7 +195,9 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   if (env.setupless) for (const f of findings) if (f.rule === 'sm/implicit-machine') f.level = 'advice';
   // spec 24.2: the project's own level for a rule
   // (not for sm's own reads, \`sync\` and \`ignore\`: they need every finding there is)
-  const levels = /** @type {Record<string, string>} */ (env.raw ? {} : /** @type {any} */ (config).rules ?? {});
+  // spec 25: a value with no saved table is drafted and checked in memory, so by default it is not reported; a project that
+  // wants every machine written down sets \`sm/implicit-machine\` to \`error\` or \`advice\`
+  const levels = /** @type {Record<string, string>} */ (env.raw ? {} : { 'sm/implicit-machine': 'off', .../** @type {any} */ (config).rules ?? {} });
   /** @type {any[]} */
   let all = [];
   /** @type {any[]} */ const back = [];

@@ -134,8 +134,9 @@ export async function sync({ env, cwd, files, flags, check, helpers }) {
     const at = fresh.indexOf(d);
     if (at !== -1) fresh.splice(at, 1);
   }
-  // 3. every reported machine still with no table gets a generated one
-  for (const d of fresh) {
+  // 3. every reported machine still with no table gets a generated one, where the project keeps generated tables (spec
+  // 25: otherwise sm drafts them in memory on each run, and a table is saved only by \`sm draft --write\` or \`init --tables\`)
+  if (existsSync(join(root, GENERATED)) || flags.tables) for (const d of fresh) {
     if ([...sidecars.values()].some(s => sameBinding(s.table?.binding, d.table.binding))) continue;
     let id = d.id;
     for (let n = 2; sidecars.has(id) || writes.has(`${DIR}/${id}.json`); n++) id = `${d.id}-${n}`;
@@ -163,7 +164,7 @@ export async function sync({ env, cwd, files, flags, check, helpers }) {
 }
 
 /** The draft answers the reported finding: same owner, same field or flags. @param {any} d @param {any} f */
-function answers(d, f) {
+export function answers(d, f) {
   if (d.file !== f.file) return false;
   const [, , scope, detail] = f.key.split('|');
   const b = d.table.binding;

@@ -288,7 +288,9 @@ const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S
   const beside = machines.filter(m => m.table?.owner === name && (m.table?.function ?? null) === fn).map(m => m.id).sort(cmp);
   const besideText = beside.length ? ` beside its machine${beside.length > 1 ? 's' : ''} ${listed(beside)}` : '';
   const report = (/** @type {Node} */ node, /** @type {string} */ detail, /** @type {string} */ message) =>
-    finding({ rule: 'sm/implicit-machine', file, lines: parsed.lines, node, machine: null, scope: label, detail, message, fix });
+    // spec 25: sm drafts its table in memory and checks it on every run, so a value with no saved table is news, not a
+    // failure; a project that wants every machine written down sets the rule to \`error\` (spec 24.2)
+    finding({ rule: 'sm/implicit-machine', level: 'advice', file, lines: parsed.lines, node, machine: null, scope: label, detail, message, fix });
 
   // A component's plain `let` starts over on every render, so it can hold no state between events: only its state and
   // refs are candidates (a `let view = 'table'` picked during render is a derived value).

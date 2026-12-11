@@ -14,7 +14,7 @@ import { collect, loadAll, filesWithMachines } from './collect.mjs';
 import { textOf, github, sarif } from './format.mjs';
 
 const VALUE_FLAGS = new Set(['--why', '--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover']);
-const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace', '--remove']);
+const BOOL_FLAGS = new Set(['--tables', '--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace', '--remove']);
 const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault', 'ignore'];
 
 /** @param {string[]} argv */
@@ -51,7 +51,8 @@ function emit(value) {
 const HELP = `sm finds the state machines in your code and the state bugs in them.
 
 Start:
-  sm init [--claude] [--git] [--ci]   write .state/: the config, a table per machine, the baseline, the hooks
+  sm init [--claude] [--git] [--ci]   write .state/: the config, the baseline, the hooks (--tables: a saved table
+                                      per machine too; without it sm drafts them in memory on every run)
 
 Check:
   sm check [files…]          the bugs, with a fix (--text to read, --advice for advice, --no-baseline for all);
@@ -502,8 +503,11 @@ async function initCommand(cwd, flags) {
   const { sync } = await import('./sync.mjs');
   const { check } = await import('./check.mjs');
   const helpers = { includeMatcher, relPath, statSync, updateIndex };
-  const { actions } = await sync({ env, cwd: root, files: [], flags: {}, check, helpers });
-  steps.push({ step: 'tables', generated: actions.filter(a => a.action === 'drafted').length, path: '.state/machines/', ms: Date.now() - started });
+  // spec 25: sm drafts each machine's table in memory on every run; saved tables are written only when asked (--tables)
+  if (flags.tables) {
+    const { actions } = await sync({ env, cwd: root, files: [], flags: { tables: true }, check, helpers });
+    steps.push({ step: 'tables', generated: actions.filter(a => a.action === 'drafted').length, path: '.state/machines/', ms: Date.now() - started });
+  } else steps.push({ step: 'tables', generated: 0, inMemory: true });
   // today's findings are the baseline: a team starts from where it is, and only what is new fails
   const t1 = Date.now();
   const base = join(root, BASELINE);
@@ -569,7 +573,7 @@ jobs:
   steps.push({ step: 'hooks', path: '.state/hooks/', files: ['pre-commit', 'claude-settings.json', 'github-workflow.yml'] });
   // the cache and the log are this machine's, never the repository's
   const ignore = join(root, '.state/.gitignore');
-  if (!existsSync(ignore)) writeFileSync(ignore, 'cache/\nlog.jsonl*\nopen.json\n');
+  if (!existsSync(ignore)) writeFileSync(ignore, 'cache/\nmodels/\nlog.jsonl*\nopen.json\n');
   // wiring, only where asked and never over what is there
   if (flags.claude) steps.push(wireClaude(root, claudeHooks));
   if (flags.git) steps.push(wireGit(root));
@@ -584,7 +588,7 @@ jobs:
     ...(flags.git ? [] : ['Commits: run `sm init --git`, or add `sh .state/hooks/pre-commit` to your husky or lefthook pre-commit.']),
     ...(flags.ci ? [] : ['CI: copy .state/hooks/github-workflow.yml to .github/workflows/, or run `sm init --ci`.']),
     ...(skipped.length ? [`Not read: ${skipped.map(d => `${d}/`).join(', ')}. Add them to \`include\` in .state/config.json if they hold source.`] : []),
-    'Commit .state/: the config, the tables, generated.json, the baseline and the hooks (its cache and log are ignored).',
+    `Commit .state/: the config, the baseline and the hooks${flags.tables ? ', the tables and generated.json' : ''} (its cache, models and log are ignored).`,
   ];
   emit({ command: 'init', found: found.slice(0, 50), next, root, schema: 1, steps });
   return 0;
@@ -854,8 +858,12 @@ async function run(env, command, args, flags, cwd, argv) {
   if (command === 'ignore') return ignore(env, cwd, args, flags);
   if (command === 'prove') {
     asked(env.log, argv, args[0] ?? null);
-    const { machines, entries } = await loadMachines(env);
-    updateIndex(env, machines, entries, true);
+    const { machines: saved, entries } = await loadMachines(env);
+    updateIndex(env, saved, entries, true);
+    // spec 25: the machines with no saved table too, drafted in memory as \`check\` drafts them
+    const { repoDrafts } = await import('./virtual.mjs');
+    const { codeMap, sidecars } = await loadAll(env);
+    const machines = [...saved, ...await repoDrafts(env, await discover(root, env.config), codeMap, sidecars)];
     const systems = await systemsOf(env, machines);
     for (const id of args) if (!machines.some(m => m.canonical && m.id === id) && !systems.some(s => s.id === id)) {
       throw new UsageError('unknown-machine', `No machine or system \`${id}\`. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}. Systems: ${systems.map(s => s.id).join(', ') || '(none)'}.`);
