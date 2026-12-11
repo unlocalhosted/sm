@@ -267,7 +267,10 @@ async function hook(env, cwd, flags, check) {
 async function committedKeys(env, rel, flags = {}) {
   let text;
   try { text = execFileSync('git', ['show', `HEAD:./${rel}`], { cwd: env.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch { return existsSyncHead(env.root) ? new Map() : null; }
-  let { findings } = await analyzeCached(env.cache, rel, text, true);
+  // the file as committed is read beside the tables committed with it (their own findings were there before the edit)
+  const { sidecarsAt, byCode } = await import('./sidecar.mjs');
+  const headSidecars = await sidecarsAt(env.root, 'HEAD', await includeMatcher(env.config), env.config.mode);
+  let { findings } = await analyzeCached(env.cache, rel, text, true, { mode: env.config.mode, sidecars: byCode(headSidecars).get(rel) ?? [] });
   /** @type {Map<string, number>} */
   const out = new Map();
   // at the project's own levels (spec 24.2), as the check of the edit is
@@ -278,9 +281,7 @@ async function committedKeys(env, rel, flags = {}) {
   const { committedStale } = await import('./virtual.mjs');
   // the file as committed is read beside the tables committed with it: a table saved since (\`sm draft --write\`) does not
   // hide the race the committed code had
-  const { sidecarsAt, byCode } = await import('./sidecar.mjs');
   const { sidecars } = await loadAll(env);
-  const headSidecars = await sidecarsAt(env.root, 'HEAD', await includeMatcher(env.config), env.config.mode);
   // a table committed and since deleted (or renamed) is drafted at HEAD too: its race is then keyed as the draft that
   // reports it now
   const kept = headSidecars.filter(h => sidecars.some(s => s.name === h.name));
