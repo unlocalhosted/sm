@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { UsageError, BASELINE, discover, readBaseline } from './config.mjs';
+import { UsageError, BASELINE, discover, readBaseline, readIgnored } from './config.mjs';
 import { sortFindings, cmp } from './findings.mjs';
 import { checked } from './log.mjs';
 import { collect, loadAll } from './collect.mjs';
@@ -95,7 +95,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     // a checker asked for by name must be there, even when nothing in this run needs it: never a quiet pass
     if (!ids.length && proverName !== 'everystate') { const { loadProver } = await import('./prover/index.mjs'); await loadProver(proverName, root); }
     if (ids.length) {
-      for (const r of await prove(root, every, ids, inScope, { prover: proverName, cache: !flags['no-cache'] })) {
+      for (const r of await prove(root, every, ids, inScope, { prover: proverName, cache: !flags['no-cache'], ...(env.models ? { models: env.models } : {}) })) {
         for (const ch of r.checks ?? []) {
           if (ch.status === 'kept') continue;
           const owner = r.kind === 'system' ? `system:${r.id}` : `machine:${r.id}`;
@@ -180,8 +180,26 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     const generated = untouched(root);
     if (generated.size) for (const f of findings) if (f.machine && generated.has(f.machine) && f.level === 'error' && /^sm\/graph-/.test(f.rule)) f.level = 'advice';
   }
+  // spec 24.1: with no .state/ the person has written no tables yet, so a value with no table is news, not a failure
+  if (env.setupless) for (const f of findings) if (f.rule === 'sm/implicit-machine') f.level = 'advice';
+  // spec 24.2: the project's own level for a rule
+  const levels = /** @type {Record<string, string>} */ (/** @type {any} */ (config).rules ?? {});
+  /** @type {any[]} */
+  let all = [];
+  for (const f of findings) {
+    const level = levels[f.rule];
+    if (level === 'off') continue;
+    if (level) f.level = level;
+    all.push(f);
+  }
+  // spec 24.3: a finding dismissed with its reason; a dismissed key that no longer appears is said, so the list stays true
+  const ignoredList = env.setupless ? [] : readIgnored(root);
+  const ignoredKeys = new Set(ignoredList.map(x => x.key));
+  const before = all.length;
+  all = all.filter(f => !ignoredKeys.has(f.key) && !(replaced.get(f.key) ?? []).some(k => ignoredKeys.has(k)));
+  const ignored = before - all.length;
   let suppressed = 0;
-  let kept = findings;
+  let kept = all;
   /** @type {string | null} */
   let baseline = null;
   if (typeof flags.baseline === 'string') {
@@ -199,7 +217,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
       const [rule, file, scope, detail] = k.split('|');
       if (file && !existsSync(join(root, file))) { const m = `${rule}|${scope}|${detail}`; moved.set(m, (moved.get(m) ?? 0) + 1); }
     }
-    kept = findings.filter(f => {
+    kept = all.filter(f => {
       // a stale-answer that stands for a late-answer the team already accepted is the same known finding
       if (keys.has(f.key) || (replaced.get(f.key) ?? []).some(k => keys.has(k))) { suppressed++; return false; }
       const [rule, , scope, detail] = f.key.split('|');
@@ -215,7 +233,7 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   const summary = { advice: sorted.filter(f => f.level === 'advice').length, error: sorted.filter(f => f.level === 'error').length };
   return {
     code: summary.error ? 1 : 0,
-    answer: { baseline, command: 'check', files: targets, findings: sorted, schema: 1, skipped, suppressed, summary },
+    answer: { baseline, command: 'check', files: targets, findings: sorted, ignored, schema: 1, ...(env.setupless ? { setup: false } : {}), skipped, suppressed, summary },
     replaced,
   };
 }

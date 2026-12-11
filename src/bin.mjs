@@ -2,9 +2,10 @@
 // @ts-check
 // `sm`: the state oracle's command line (spec section 5). All answers are sorted JSON on stdout.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { UsageError, BASELINE, findRoot, loadConfig, discover, includeMatcher, relPath, readBaseline } from './config.mjs';
+import { UsageError, BASELINE, IGNORED, findRoot, loadConfig, discover, includeMatcher, relPath, readBaseline, readIgnored } from './config.mjs';
 import { sortFindings, cmp } from './findings.mjs';
 import { openCache, analyzeCached, readIndex, writeIndex, cachedTable, clearCache } from './cache.mjs';
 import { openLog, asked, machineChanged, flush } from './log.mjs';
@@ -12,9 +13,9 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 import { textOf, github, sarif } from './format.mjs';
 
-const VALUE_FLAGS = new Set(['--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover']);
-const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault'];
+const VALUE_FLAGS = new Set(['--why', '--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover']);
+const BOOL_FLAGS = new Set(['--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace', '--remove']);
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault', 'ignore'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -53,7 +54,8 @@ Start:
   sm init [--claude] [--git] [--ci]   write .state/: the config, a table per machine, the baseline, the hooks
 
 Check:
-  sm check [files…]          the bugs, with a fix (--text to read, --advice for advice, --no-baseline for all)
+  sm check [files…]          the bugs, with a fix (--text to read, --advice for advice, --no-baseline for all);
+                             works before init too: sm's defaults, nothing written
   sm sync [files…]           bring the tables in .state/machines/ up to date with the code
   sm draft <file>            the table a file's code implies (--write to save it)
   sm prove [machine…]        try every order of events against the tables
@@ -74,6 +76,7 @@ Read the tables:
 
 Keep:
   sm baseline write|show     today's findings as known debt
+  sm ignore <key> --why <r>  dismiss one finding, with the reason (no key: the list; --remove to take one back)
   sm cache clear             forget what was read
 
 Every command answers in JSON. sm --version prints the version.
@@ -498,11 +501,21 @@ async function initCommand(cwd, flags) {
   // today's findings are the baseline: a team starts from where it is, and only what is new fails
   const t1 = Date.now();
   const base = join(root, BASELINE);
+  /** @type {{ rule: string, file: string, line: number, message: string }[]} */
+  let found = [];
   if (!existsSync(base)) {
     const { answer } = await check({ env, cwd: root, files: [], flags: { 'no-baseline': true }, ...helpers });
-    const keys = [...new Set(answer.findings.filter((/** @type {any} */ f) => f.level === 'error').map((/** @type {any} */ f) => f.key))].sort(cmp);
+    const errors = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
+    const keys = [...new Set(errors.map((/** @type {any} */ f) => f.key))].sort(cmp);
     writeFileSync(base, render({ keys, schema: 1 }));
-    steps.push({ step: 'baseline', path: BASELINE, known: keys.length, ms: Date.now() - t1 });
+    // spec 24.1: what was found is shown before it is filed as known, so the first run is a list of bugs, not a count
+    /** @type {Record<string, number>} */
+    const byRule = {};
+    for (const f of errors) byRule[f.rule] = (byRule[f.rule] ?? 0) + 1;
+    // a value with no table yet is news, not a bug: listed after the bugs
+    const late = (/** @type {any} */ f) => Number(f.rule === 'sm/implicit-machine');
+    found = [...errors].sort((a, b) => late(a) - late(b)).map((/** @type {any} */ f) => ({ rule: f.rule, file: f.file, line: f.line, message: f.message }));
+    steps.push({ step: 'baseline', path: BASELINE, known: keys.length, byRule, ms: Date.now() - t1 });
   } else steps.push({ step: 'baseline', path: BASELINE, kept: true });
   // the hook scripts, in sm's own folder
   const hooks = join(root, '.state/hooks');
@@ -560,13 +573,14 @@ jobs:
     else { mkdirSync(dirname(wf), { recursive: true }); writeFileSync(wf, workflow); steps.push({ step: 'ci', path: '.github/workflows/sm.yml', written: true }); }
   }
   const next = [
+    ...(found.length ? [`${found.length} finding${found.length > 1 ? 's are' : ' is'} in \`found\` and filed in ${BASELINE} as known, so only new ones fail. Read them with \`sm check --no-baseline --text\`; fix one, or dismiss it with \`sm ignore <key> --why "<reason>"\`.`] : []),
     ...(flags.claude ? [] : ['Agents: merge .state/hooks/claude-settings.json into .claude/settings.json, or run `sm init --claude`.']),
     ...(flags.git ? [] : ['Commits: run `sm init --git`, or add `sh .state/hooks/pre-commit` to your husky or lefthook pre-commit.']),
     ...(flags.ci ? [] : ['CI: copy .state/hooks/github-workflow.yml to .github/workflows/, or run `sm init --ci`.']),
     ...(skipped.length ? [`Not read: ${skipped.map(d => `${d}/`).join(', ')}. Add them to \`include\` in .state/config.json if they hold source.`] : []),
     'Commit .state/: the config, the tables, generated.json, the baseline and the hooks (its cache and log are ignored).',
   ];
-  emit({ command: 'init', next, root, schema: 1, steps });
+  emit({ command: 'init', found: found.slice(0, 50), next, root, schema: 1, steps });
   return 0;
 }
 
@@ -648,7 +662,12 @@ async function main(argv) {
   const cwd = process.cwd();
   if (command === 'init') return initCommand(cwd, flags);
   if (command === 'fault') return faultCommand(args, flags, cwd);
-  const root = findRoot(cwd, typeof flags.root === 'string' ? flags.root : undefined);
+  let root;
+  try { root = findRoot(cwd, typeof flags.root === 'string' ? flags.root : undefined); } catch (error) {
+    // spec 24.1: a check before \`sm init\` runs on sm's defaults and writes nothing, so the first run shows bugs
+    if (command !== 'check' || /** @type {any} */ (error).code !== 'no-config' || flags.hook) throw error;
+    return setupless(cwd, args, flags, argv);
+  }
   if (command === 'cache') {
     if (args[0] !== 'clear') throw new UsageError('unknown-command', 'Unknown cache command. Commands: cache clear.');
     clearCache(root);
@@ -663,6 +682,58 @@ async function main(argv) {
   } finally {
     flush(env.log);
   }
+}
+
+/**
+ * Spec 24.1: \`sm check\` where there is no .state/config.json. The root is the repository (or the folder named with
+ * --root, or this one); the files read are its source folders, as \`init\` would choose them, or every code file when
+ * files are named. Nothing is written: no cache, no log, no index, and models go to the system's temporary folder.
+ * @param {string} cwd @param {string[]} args @param {Record<string, string | boolean>} flags @param {string[]} argv
+ */
+async function setupless(cwd, args, flags, argv) {
+  let root = typeof flags.root === 'string' ? resolve(cwd, flags.root) : cwd;
+  try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
+  const dirs = SOURCES.filter(d => existsSync(join(root, d)));
+  const all = ['**/*.{ts,tsx,js,jsx,mjs,cjs}'];
+  const include = args.length || flags.staged || flags['changed-since'] || !dirs.length ? all : dirs.map(d => `${d}/**/*.{ts,tsx,js,jsx,mjs,cjs}`);
+  const config = { include, exclude: EXCLUDE, mode: /** @type {'both'} */ ('both'), calls: {}, prover: 'everystate', rules: {} };
+  /** @type {Env} */
+  const env = /** @type {any} */ ({ root, config, cache: openCache(root, config, false), log: openLog(root, false), setupless: true, models: join(tmpdir(), 'sm', 'models') });
+  return run(env, 'check', args, flags, cwd, argv);
+}
+
+/**
+ * \`sm ignore\` (spec 24.3): dismiss one finding with its reason, in .state/ignored.json. With no key, the list; with
+ * --remove, the finding comes back. A key must be one \`sm check\` reports today, so a typo never hides nothing.
+ * @param {Env} env @param {string} cwd @param {string[]} args @param {Record<string, string | boolean>} flags
+ */
+async function ignore(env, cwd, args, flags) {
+  const path = join(env.root, IGNORED);
+  const list = readIgnored(env.root);
+  const write = (/** @type {typeof list} */ next) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, render({ ignored: [...next].sort((a, b) => cmp(a.key, b.key)), schema: 1 }));
+  };
+  if (!args.length) { emit({ command: 'ignore', ignored: list, path: IGNORED, schema: 1 }); return 0; }
+  if (flags.remove) {
+    const gone = list.filter(x => !args.includes(x.key));
+    const missing = args.filter(k => !list.some(x => x.key === k));
+    if (missing.length) throw new UsageError('unknown-finding', `Not in ${IGNORED}: ${missing.join(', ')}.`);
+    write(gone);
+    emit({ command: 'ignore', path: IGNORED, removed: args, schema: 1 });
+    return 0;
+  }
+  if (typeof flags.why !== 'string' || !flags.why.trim()) throw new UsageError('bad-flag', '`sm ignore` needs the reason: --why "<why this is not a bug>". It stays beside the key for the next reader.');
+  const { check } = await import('./check.mjs');
+  const quiet = { ...env, log: openLog(env.root, false) };
+  const { answer, replaced } = await check({ env: quiet, cwd, files: [], flags: { 'no-baseline': true, advice: true }, includeMatcher, relPath, statSync, updateIndex });
+  const known = new Set([...answer.findings.map((/** @type {any} */ f) => f.key), ...[...replaced.values()].flat(), ...list.map(x => x.key)]);
+  const unknown = args.filter(k => !known.has(k));
+  if (unknown.length) throw new UsageError('unknown-finding', `\`sm check\` reports no finding with the key ${unknown.map(k => `\`${k}\``).join(', ')}. Copy the key from \`sm check --no-baseline --advice\`.`);
+  const at = new Date().toISOString().slice(0, 10);
+  write([...list.filter(x => !args.includes(x.key)), ...args.map(key => ({ key, why: String(flags.why).trim(), at }))]);
+  emit({ command: 'ignore', added: args, path: IGNORED, schema: 1 });
+  return 0;
 }
 
 /** The repo's systems, read against its valid machines (spec 16.3). @param {Env} env @param {any[]} machines */
@@ -737,10 +808,11 @@ async function run(env, command, args, flags, cwd, argv) {
     // advice the JSON carried read as a clean file)
     const shown = answer.findings.filter((/** @type {any} */ f) => f.level === 'error' || (flags.advice && f.level === 'advice'));
     const advice = flags.advice ? 0 : answer.findings.filter((/** @type {any} */ f) => f.level === 'advice').length;
-    const notes = [answer.suppressed ? `${answer.suppressed} known, in the baseline` : '', advice ? `${advice} advice, listed with --advice` : ''].filter(Boolean);
+    const notes = [answer.suppressed ? `${answer.suppressed} known, in the baseline` : '', answer.ignored ? `${answer.ignored} dismissed, in ${IGNORED}` : '', advice ? `${advice} advice, listed with --advice` : ''].filter(Boolean);
     const known = notes.length ? ` (${notes.join('; ')})` : '';
+    const first = env.setupless ? 'sm: no .state/ here, so this ran on sm\'s defaults and wrote nothing. `sm init` keeps a table per machine, a baseline and the hooks.\n' : '';
     if (format === 'text') {
-      process.stdout.write(shown.length ? textOf(shown, `sm: ${shown.length} finding${shown.length > 1 ? 's' : ''}${known}:`) : `sm: no findings${known}.\n`);
+      process.stdout.write(first + (shown.length ? textOf(shown, `sm: ${shown.length} finding${shown.length > 1 ? 's' : ''}${known}:`) : `sm: no findings${known}.\n`));
       return code;
     }
     if (format === 'github') {
@@ -752,10 +824,12 @@ async function run(env, command, args, flags, cwd, argv) {
       emit(sarif(answer.findings, version, { prefix: repoPrefix(env.root) }));
       return code;
     }
-    emit(answer);
+    // spec 24.4: an agent reads the errors; advice is counted (summary.advice) and listed only when asked for
+    emit(flags.advice ? answer : { ...answer, findings: shown, adviceHidden: advice });
     return code;
   }
   if (command === 'baseline') return baseline(env, cwd, args, flags);
+  if (command === 'ignore') return ignore(env, cwd, args, flags);
   if (command === 'prove') {
     asked(env.log, argv, args[0] ?? null);
     const { machines, entries } = await loadMachines(env);

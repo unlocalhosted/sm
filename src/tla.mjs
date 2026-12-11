@@ -423,12 +423,12 @@ function fixFor(kind, refs, c, owner, changes = null) {
  * everystate. One verdict per check: `kept`, `broken` (with the story) or `error`. A system that does not read is
  * reported with its findings' count and is not checked.
  * @param {string} root @param {Slim[]} machines @param {string[]} ids machine or system ids; none: all @param {System[]} systems
- * @param {{ prover?: string }} [opts] which model checker runs (src/prover/): everystate unless asked
+ * @param {{ prover?: string, cache?: boolean, models?: string }} [opts] which model checker runs (src/prover/): everystate unless asked
  */
 export async function prove(root, machines, ids, systems = [], opts = {}) {
   const prover = await loadProver(opts.prover ?? 'everystate', root);
   modelCache(opts.cache !== false);
-  const dir = join(root, '.state', 'models');
+  const dir = opts.models ?? join(root, '.state', 'models');
   mkdirSync(dir, { recursive: true });
   const results = [];
   const byId = new Map(machines.filter(m => m.canonical).map(m => [m.id, m]));

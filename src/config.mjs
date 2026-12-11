@@ -58,7 +58,42 @@ export function loadConfig(root) {
   // which model checker `sm prove` and `sm check` run (src/prover/); absent means everystate
   const prover = raw.prover === undefined ? 'everystate' : raw.prover;
   if (!PROVER_NAMES.includes(prover)) throw new UsageError('bad-config', `\`prover\` is ${JSON.stringify(prover)}; it is one of ${PROVER_NAMES.map(p => `\`${p}\``).join(', ')}.`);
-  return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode), calls: readCalls(raw.calls), prover };
+  return { include, exclude, mode: /** @type {'in-file' | 'config' | 'both'} */ (mode), calls: readCalls(raw.calls), prover, rules: readRules(raw.rules) };
+}
+
+/** What a rule may be set to in `rules` (spec 24.2). */
+export const RULE_LEVELS = ['error', 'advice', 'off'];
+
+/**
+ * Spec 24.2: the project's own level for a rule, `{ "sm/timer-handle": "advice" }`. A rule set to `off` is not reported.
+ * @param {unknown} raw @returns {Record<string, 'error' | 'advice' | 'off'>}
+ */
+function readRules(raw) {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError('bad-config', '`rules` is not an object; it maps a rule (`sm/timer-handle`) to `error`, `advice` or `off`.');
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const [rule, level] of Object.entries(raw)) {
+    if (!/^sm\/[a-z-]+$/.test(rule)) throw new UsageError('bad-config', `\`rules\` names \`${rule}\`; a rule is named like \`sm/timer-handle\`.`);
+    if (!RULE_LEVELS.includes(/** @type {string} */ (level))) throw new UsageError('bad-config', `\`rules\` sets \`${rule}\` to ${JSON.stringify(level)}; it is one of \`error\`, \`advice\`, \`off\`.`);
+    out[rule] = level;
+  }
+  return out;
+}
+
+/** The findings a person dismissed one by one, each with its reason (spec 24.3). */
+export const IGNORED = '.state/ignored.json';
+
+/** @param {string} root @returns {{ key: string, why: string, at: string }[]} */
+export function readIgnored(root) {
+  const path = join(root, IGNORED);
+  if (!existsSync(path)) return [];
+  let raw;
+  try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch (error) {
+    throw new UsageError('bad-config', `${IGNORED} is not valid JSON: ${/** @type {Error} */ (error).message}`);
+  }
+  if (!raw || !Array.isArray(raw.ignored)) throw new UsageError('bad-config', `${IGNORED} has no \`ignored\` list.`);
+  return raw.ignored.filter((/** @type {any} */ x) => x && typeof x.key === 'string').map((/** @type {any} */ x) => ({ key: x.key, why: String(x.why ?? ''), at: String(x.at ?? '') }));
 }
 
 /** The lists `calls` may hold (spec 21.2). */
