@@ -302,6 +302,7 @@ const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S
   const history = !options.draft ? historyOf(ctx, owner, aliases) : null;
 
   // phase: string literals written from two or more places, steered on by comparison.
+  const observed = isClass && observable(owner.node);
   for (const f of candidates) {
     // a write is its string, or each string a condition picks between (`t === 'dark' ? 'light' : 'dark'`), also inside
     // an updater (`setTheme(t => …)`)
@@ -311,7 +312,9 @@ const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S
     const steered = [...f.compared].filter(v => written.has(v));
     // Written as literals and steered on; or a string field computed from elsewhere and compared against two or more values
     // (the dock's `#health = next`).
-    const byLiterals = written.size >= 2 && literalWrites >= 2 && steered.length > 0;
+    // A store's field (MobX: the class makes itself observable) is steered on by the components that watch it, in other
+    // files: a phase it moves through around an await (\`loading\` before it, \`ready\` after) is a machine there too.
+    const byLiterals = written.size >= 2 && literalWrites >= 2 && (steered.length > 0 || (isClass && observed && aroundAwait(f)));
     const byCompare = stringsOf(f.init).length === 1 && f.compared.size >= 2 && f.writes.length >= 2;
     if (!byLiterals && !byCompare) continue;
     const states = [...new Set([...written, ...f.compared])].sort(cmp);
@@ -722,4 +725,39 @@ function fixFor(mode, owner, isClass) {
   const inFile = `Declare a \`/** @machine */\` table for ${isClass ? `\`${owner}\`` : 'this module'} with one \`field\` holding the phase, list the states these values encode, and route every write through \`#send\`; an awaited answer gets a \`token\` and a \`flight\`.`;
   if (mode === 'config') return `Declare the states in \`${sidecar}\` (\`binding.field\` for a phase, \`binding.flags\` for booleans); the code need not change.`;
   return mode === 'both' ? `${inFile} Or declare it in \`${sidecar}\` with no code change.` : inFile;
+}
+
+/** A class that makes itself observable (MobX): its fields are watched from outside it. @param {Node} cls */
+function observable(cls) {
+  let found = false;
+  walk(cls, (n) => {
+    if (found) return false;
+    if (n.type === 'CallExpression') {
+      const c = n.callee?.type === 'Identifier' ? n.callee.name : null;
+      if ((c === 'makeAutoObservable' || c === 'makeObservable') && n.arguments?.[0]?.type === 'ThisExpression') found = true;
+    }
+    if (n.type === 'Decorator') {
+      const e = n.expression?.type === 'CallExpression' ? n.expression.callee : n.expression;
+      if (e?.type === 'Identifier' && e.name === 'observable') found = true;
+      if (e?.type === 'MemberExpression' && e.object?.type === 'Identifier' && e.object.name === 'observable') found = true;
+    }
+  });
+  return found;
+}
+
+/** The field is written as a string before an await in a function and as another string after it, in the same one. @param {Field} f */
+function aroundAwait(f) {
+  for (const a of f.writes) {
+    if (!a.fn || !stringsOf(a.value).length) continue;
+    for (const b of f.writes) {
+      if (b === a || b.fn !== a.fn || b.node.start <= a.node.end || !stringsOf(b.value).length) continue;
+      let waits = false;
+      walk(/** @type {Node} */ (a.fn), (n) => {
+        if (n !== a.fn && isFunction(n)) return false;
+        if (n.type === 'AwaitExpression' && n.start >= a.node.end && n.end <= b.node.start) waits = true;
+      });
+      if (waits) return true;
+    }
+  }
+  return false;
 }
