@@ -214,6 +214,8 @@ async function hook(env, cwd, flags, check) {
   // a hook never stands in the way because sm itself failed: it says so in a line and lets the edit stand
   try {
     const rel = relPath(env.root, cwd, file);
+    // an edit outside this project is not sm's to check: silence, as for any file outside \`include\`
+    if (rel === '..' || rel.startsWith('../') || /^([a-zA-Z]:)?\//.test(rel)) return 0;
     const { staged, 'changed-since': since, ...own } = flags;   // the hook names its one file; git selection does not apply
     // spec 22: where sync keeps the tables, an edit's tables follow it before it is checked
     let kept = '';
