@@ -759,6 +759,37 @@ became `handleVerify`, so the flag search never found the function). Each is now
 that the pushed code got wrong. The same code without the turned-off button still reports, and so does a timer
 started from the turned-off button, which can fire while the request is out.
 
+## 25. Tables drafted in memory, and stores (2026-12-11)
+
+The itch was the gap we had just measured: the model checked 4 of the 564 tables `init` wrote, writing them took 30
+seconds, and the other 560 brought only notes. A codebase had to commit hundreds of generated files before sm could
+find a single late answer. The owner said to fix both of the root changes: draft and prove tables in memory, and run
+the bug checks on stores and classes.
+
+The system behind the first: the model read only saved tables, so a table had to be written before anything could be
+proved. Now a check drafts each table it needs in memory, the way `sm draft` would, and hands it to the model with
+the saved ones. Drafts are cached by the file's text, so a warm check on the learning app takes 1.1 seconds. Only the
+model's findings come from a drafted table; its graph notes are not shown. `init` writes the config, the baseline and
+the hooks, three things to commit, and `init --tables` still writes every table. A value with no saved table is no longer
+an error by default. Plumb keeps it blocking through its own config, because its working rules say so.
+
+The proof, on the learning app before its fixes: with no table saved, the same bugs as with 564 tables (the stale
+answer in the password reset, 28 impure updaters, 2 pointer pairs), 31 errors and 88 notes where there were 34 and
+596.
+
+The store checks found less than hoped. A MobX store's status is watched by components in other files, so the class
+never tests it, and sm skipped it. Now a string status that an observable class writes before and after an await
+counts as a machine, and with tables in memory the model finds a late answer in it. Zustand actions get the same
+check directly: one action waits and moves the status on, another moves it elsewhere, and the answer undoes it. Small
+examples of each are found, and the guarded versions are quiet. On the store folders of two open-source apps (148
+files) the new checks report nothing, so they raise no false alarms there and find no new bugs either. The recall
+bench did not move: 27 of 98 labelled bugs before and after. Reading the labelled store bugs showed why. Outline's
+login race is the app acting before its auth store has loaded, and Plane's is a user kept in the store after a 401.
+Both need to know who reads the store and when, across files, and no shape inside the store shows them.
+
+Media hooks: the learning app's check before and after (34 errors and 596 notes, then 31 and 88) as two terminal
+screenshots; the `.state` folder before (564 tables) and after (three files).
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -789,7 +820,11 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
-- **What limits sm at the root (measured 2026-12-11 on the learning app, before its fixes, and on the recall bench):**
+- **Order races and missing resets in stores (chapter 25):** the labelled ones need to know who reads a store and
+  when, across files (an app acting before its auth store has loaded; a user kept after a 401). Recall stays 27 of
+  98; nothing inside one store file shows these.
+- **What limits sm at the root (measured 2026-12-11 on the learning app, before its fixes, and on the recall bench;
+  the first two steps were done in chapter 25):**
   the model checks 4 of the 564 tables `init` writes (the rest have no request in them), drafting them all takes 30
   s, and the other 560 bring only notes; a request usually spans several fields (`loading`, `error`, the next step),
   while a table holds one. On the mined real bugs sm flags 22 of 93; order races (0 of 18) and missing resets (0 of
@@ -803,8 +838,6 @@ what exists, and in the order it should be built:
     are drafted with a note; a phase could be drafted the same way.
   - Timer writes with no guard are grouped, not judged. sm could tell which timers can fire after the person has moved
     on (nothing clears them when the state is left) and report only those.
-  - A check before `init` runs no model: the late answers and timer notes that need tables are found only after
-    `init` writes them. Drafting them in memory for that run would find them on the first try.
   - Whether a request changed the server is read from the name of what is awaited. A write named `fetchResult` or a
     read named `submitQuery` is taken by its name.
 
@@ -922,3 +955,5 @@ what exists, and in the order it should be built:
 - Numbered steps get tables, a handler called from another handler is read in its caller's state, a new check finds
   updaters that do things twice, and a late answer that changed the server is no longer to be dropped. On the same
   app, findings went from 1,121 to 630, with timer notes grouped per machine. [Chapter 23](#23-closing-the-four-gaps-from-the-learning-app-2026-12-11)
+- Tables are drafted in memory: sm finds late answers with no table written, and `init` writes three files instead
+  of hundreds. MobX and Zustand stores get the late-answer check. [Chapter 25](#25-tables-drafted-in-memory-and-stores-2026-12-11)
