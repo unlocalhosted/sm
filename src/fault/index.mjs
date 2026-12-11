@@ -1,4 +1,5 @@
 // @ts-check
+import { createHash } from 'node:crypto';
 // `sm fault run|replay` (spec 23): runs a page in Chromium with every request answered here, breaks requests one way
 // at a time, and reports what the page does then that it does not do on a normal run. No backend, no database, no login.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -44,6 +45,10 @@ export async function fault(args, flags, cwd) {
   const errors = findings.filter(f => f.level === 'error').length;
   // A probe that did not run was not checked. That is exit 2, whatever the others found: a run with one is not a pass.
   const notRun = result.probes.filter(p => p.status === 'not-run').length;
+  // what the last run of the default plan came to, for \`sm onboard\` (this machine's, ignored by git)
+  if (sub === 'run' && resolve(planPath) === resolve(cwd, PLAN)) try {
+    writeFileSync(resolve(cwd, '.state/fault/last.json'), JSON.stringify({ at: new Date().toISOString(), plan: planId(readFileSync(planPath, 'utf8')), probes: result.probes.length, notRun, findings: findings.map(f => f.key) }, null, 2) + '\n');
+  } catch { /* the folder is the plan's, so it is there */ }
   return {
     code: notRun ? 2 : errors ? 1 : 0,
     answer: { command: `fault ${sub}`, findings, flakySuppressed: result.flakySuppressed, ms: result.ms, notRun, probes: result.probes, unmatched: result.unmatched, schema: 1 },
@@ -56,7 +61,15 @@ export async function fault(args, flags, cwd) {
  * @param {string | undefined} target @param {Record<string, string | boolean>} flags @param {string} cwd
  * @returns {{ code: number, answer: Record<string, any> }}
  */
-function scrub(target, flags, cwd) {
+/**
+ * Which plan a run was of: its content once scrubbed, so scrubbing it (or reformatting it) is the same plan.
+ * @param {string} text
+ */
+export function planId(text) {
+  return createHash('sha256').update(JSON.stringify(scrubPlan(JSON.parse(text)).plan)).digest('hex').slice(0, 16);
+}
+
+export function scrub(target, flags, cwd) {
   const planPath = resolve(cwd, target ?? PLAN);
   if (!existsSync(planPath)) throw new UsageError('no-plan', `No fault plan at ${relative(cwd, planPath) || planPath}.`);
   let raw;

@@ -3724,3 +3724,49 @@ On the learning app before its fixes, with nothing saved: the same bugs as with 
 2 pointer pairs, the stale answer in the password reset), 31 errors and 88 notes where there were 34 and 596, and
 `init` writes three files. On the store folders of two open-source apps at a labelled commit (148 files), the store
 changes report nothing new: no false alarms there, and no new bugs found.
+
+## 26. Onboarding run by the agent: `sm onboard` (2026-12-11)
+
+Setting sm up is mostly judgement: which findings are real, which flows to save as tables and whether each table says
+what the app means, what a fake server answers. A person rarely does it, so the checks that need it stay off. `sm
+onboard` gives those steps to the coding agent. sm calls no model: it prints what to do, what to judge and what to ask,
+and checks the result from the files. The design and neon's review are in `docs/lld/agent-onboarding.md`.
+
+### 26.1 `sm onboard [--text]`
+
+Works before `init`. The answer lists the steps with a status each (`done`, `todo`, `skipped`, `unavailable`), with
+`blockers` on a step that is not done, and either `next` (the first step to do: `why`, `do`, `judge`, `ask`, `finish`)
+or, when all are done, `summary`, the lines to give the person. `asked` lists the questions put to the person and their
+answers.
+
+1. **setup:** done when `.state/config.json` exists. The guide names the project's package manager, the hook manager
+   that keeps `--git` from writing (husky, lefthook), and the agent-instructions line for agents other than Claude Code.
+2. **sources:** done when every top-level folder holding code is in `include`, or the agent marks the rest as not app
+   code.
+3. **triage:** done when no error is left that is not fixed, dismissed (`sm ignore`) or kept (`--known <key> --note`),
+   and the baseline holds exactly the findings still there (no key for one that is gone, none missing). Before changing
+   app code the agent asks once; the answer, recorded with `--asked`, decides whether the guide says to fix or to keep.
+4. **tables:** done when the agent marks it and no table finding is left and every saved table is marked reviewed. It
+   is done on its own when nothing waits on a request and nothing is saved. `candidates` lists up to 15 drafted
+   machines, those that wait on a request first.
+5. **faults:** `unavailable` when `package.json` names no browser front end (React, Vue, Svelte, Solid, Preact,
+   Angular, Lit, Mithril, Qwik). Otherwise done when the agent marks it, the plan has probes, the last run was of the
+   plan as it is now with no probe left unrun, every runtime finding is kept or gone, and `sm fault scrub --check`
+   passes. An app that needs its own server (Next, Nuxt, Remix, SvelteKit, Astro, TanStack Start, Gatsby) is pointed at
+   `url`. The guide asks for Playwright and its Chromium download when they are missing (`SM_CHROMIUM` counts).
+
+Which moves the tests take is not a step: saved tables are not recorded during a test run (17.1), and a step no project
+can finish would only be noise. The summary says so.
+
+### 26.2 The record
+
+`.state/onboard.json` is committed: `steps` (each `done` with its date and note, or `skipped` with `why`), `known` (key
+to note), `asked` (question, answer, date) and `reviewed` (table ids). It is written with `--done <step> [--note]`,
+`--skip <step> --why`, `--known <key> --note`, `--asked "<q>" --answer "<a>"` and `--reviewed <id>[,<id>…]`. `--done`
+on a step whose blockers are not cleared exits 2 with `not-done` and the blockers, and writes nothing for that step.
+
+### 26.3 What `sm fault run` leaves for it
+
+A run of `.state/fault/plan.json` writes `.state/fault/last.json` (ignored by git with `fault/runs/`): the time, the
+plan's id, the probe count, how many did not run, and the findings' keys. The plan's id is a hash of the plan once
+scrubbed, so scrubbing or reformatting it does not make it another plan.

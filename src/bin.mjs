@@ -13,9 +13,9 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 import { textOf, github, sarif } from './format.mjs';
 
-const VALUE_FLAGS = new Set(['--why', '--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover']);
+const VALUE_FLAGS = new Set(['--why', '--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover', '--done', '--skip', '--note', '--known', '--asked', '--answer', '--reviewed']);
 const BOOL_FLAGS = new Set(['--tables', '--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace', '--remove']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault', 'ignore'];
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault', 'ignore', 'onboard'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -51,6 +51,8 @@ function emit(value) {
 const HELP = `sm finds the state machines in your code and the state bugs in them.
 
 Start:
+  sm onboard                 the setup as steps for your coding agent: where it stands, what to do and judge next,
+                             and the only questions to ask you (tell your agent: "run npx sm onboard and follow it")
   sm init [--claude] [--git] [--ci]   write .state/: the config, the baseline, the hooks (--tables: a saved table
                                       per machine too; without it sm drafts them in memory on every run)
 
@@ -620,7 +622,7 @@ jobs:
   steps.push({ step: 'hooks', path: '.state/hooks/', files: ['pre-commit', 'claude-settings.json', 'github-workflow.yml'] });
   // the cache and the log are this machine's, never the repository's
   const ignore = join(root, '.state/.gitignore');
-  if (!existsSync(ignore)) writeFileSync(ignore, 'cache/\nmodels/\nlog.jsonl*\nopen.json\n');
+  if (!existsSync(ignore)) writeFileSync(ignore, 'cache/\nmodels/\nlog.jsonl*\nopen.json\nfault/last.json\nfault/runs/\n');
   // wiring, only where asked and never over what is there
   if (flags.claude) steps.push(wireClaude(root, claudeHooks));
   if (flags.git) steps.push(wireGit(root));
@@ -631,6 +633,7 @@ jobs:
   }
   const next = [
     ...(found.length ? [`${found.length} finding${found.length > 1 ? 's' : ''} (${found.length > 50 ? 'the first 50 are' : found.length > 1 ? 'all are' : 'it is'} in \`found\`, with its key) ${found.length > 1 ? 'are' : 'is'} filed in ${BASELINE} as known, so only new ones fail. Read them with \`sm check --no-baseline --text\`; fix one, or dismiss it with \`sm ignore <key> --why "<reason>"\`.`] : []),
+    'For a coding agent: `npx sm onboard --text` lists the setup steps that need judgement (deciding each finding, saving and judging tables, trying failures in a browser) and what to ask the person.',
     ...(flags.claude ? [] : ['Agents: merge .state/hooks/claude-settings.json into .claude/settings.json, or run `sm init --claude`.']),
     ...(flags.git ? [] : ['Commits: run `sm init --git`, or add `sh .state/hooks/pre-commit` to your husky or lefthook pre-commit.']),
     ...(flags.ci ? [] : ['CI: copy .state/hooks/github-workflow.yml to .github/workflows/, or run `sm init --ci`.']),
@@ -638,6 +641,46 @@ jobs:
     `Commit .state/: the config, the baseline and the hooks${flags.tables ? ', the tables and generated.json' : ''} (its cache, models and log are ignored).`,
   ];
   emit({ command: 'init', found: found.slice(0, 50), next, root, schema: 1, steps });
+  return 0;
+}
+
+/**
+ * `sm onboard` (spec 26): where the setup stands and the next step, for the agent doing it. Works before `init`.
+ * @param {string} cwd @param {Record<string, string | boolean>} flags
+ */
+async function onboardCommand(cwd, flags) {
+  const { onboard, onboardText } = await import('./onboard.mjs');
+  let root = typeof flags.root === 'string' ? resolve(cwd, flags.root) : cwd;
+  if (typeof flags.root !== 'string') try { root = findRoot(cwd); } catch {
+    try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a repository */ }
+  }
+  const initialised = existsSync(join(root, '.state/config.json'));
+  /** @type {Env | null} */
+  let env = null;
+  const envOf = () => {
+    if (env) return env;
+    const config = loadConfig(root);
+    env = { root, config, cache: openCache(root, config, !flags['no-cache']), log: openLog(root, false) };
+    return env;
+  };
+  const helpers = { includeMatcher, relPath, statSync, updateIndex };
+  const a = await onboard({
+    root, initialised, flags,
+    findings: async () => {
+      const { check } = await import('./check.mjs');
+      const { answer } = await check({ env: envOf(), cwd: root, files: [], flags: { 'no-baseline': true, advice: true }, ...helpers });
+      return answer.findings;
+    },
+    skippedFolders: async () => {
+      const tops = [...new Set(envOf().config.include.map((/** @type {string} */ g) => g.split('/')[0]).filter((/** @type {string} */ d) => !/[*{]/.test(d)))];
+      return tops.length ? codeFolders(root, tops) : [];
+    },
+    machines: async () => (await loadMachines(envOf(), { drafts: true })).machines.filter(m => m.canonical).map(m => {
+      const c = /** @type {any} */ (m.canonical);
+      return { id: m.id, code: m.code, file: m.file, line: m.line, drafted: !!(/** @type {any} */ (m).drafted), states: c.states.map((/** @type {any} */ s) => s.name), flights: [...new Set(c.states.map((/** @type {any} */ s) => s.flight).filter(Boolean))] };
+    }),
+  });
+  if (formatOf(flags) === 'text') process.stdout.write(onboardText(a)); else emit(a);
   return 0;
 }
 
@@ -719,6 +762,7 @@ async function main(argv) {
   const cwd = process.cwd();
   if (command === 'init') return initCommand(cwd, flags);
   if (command === 'fault') return faultCommand(args, flags, cwd);
+  if (command === 'onboard') return onboardCommand(cwd, flags);
   let root;
   try { root = findRoot(cwd, typeof flags.root === 'string' ? flags.root : undefined); } catch (error) {
     // spec 24.1: a check before \`sm init\` runs on sm's defaults and writes nothing, so the first run shows bugs

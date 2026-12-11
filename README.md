@@ -30,27 +30,47 @@ sm also finds machines written with Zod or Effect: a union tagged on `status`, `
 
 ## Setup
 
-To see what it finds first, run a check in your repository. Before `init` it uses the same defaults and writes nothing:
+Most of setting sm up is judgement: which findings are real bugs, which flows are worth writing down as tables, what
+a fake server should answer. A coding agent does that well, so sm hands it the steps. Paste this into Claude Code,
+Codex, Cursor or any agent working in your repository:
 
-```sh
-npx @unlocalhosted/sm check --text   # Node 22 or newer
+```text
+Set up sm, a checker for state bugs, in this repository. Install it as a dev dependency with this project's package
+manager (@unlocalhosted/sm), then run `npx @unlocalhosted/sm onboard --text` and follow it, step by step, until it
+says done. It tells you what to judge and what to ask me. Ask before you change app code, add a dependency or commit.
 ```
 
-Without tables it runs the checks that need none; `init` adds the tables, and with them the checks that try every order
-of events. To set it up:
+The agent goes through five steps, and `sm onboard` checks each one from the files, not from what the agent says:
+
+1. **setup:** `sm init` writes `.state/` and the hooks (asking you first).
+2. **sources:** the folders with app code that sm does not read yet are added.
+3. **triage:** each finding is fixed (if you agree to fixes), kept with a note, or dismissed with a reason.
+4. **tables:** the flows a user goes through are saved as tables and judged against what the app is meant to do,
+   which turns on the checks for dead ends, forbidden moves and broken promises.
+5. **faults:** with your yes, the app is opened in a headless browser with made-up answers to every request, and each
+   control is tried with a failed, slow, reordered or doubled request.
+
+You get asked for permission and for product choices, in plain words. The record of what was decided is
+`.state/onboard.json`, so another agent or a teammate can carry on from where the first one stopped.
+
+To set it up by hand instead:
 
 ```sh
+npx @unlocalhosted/sm check --text   # what it finds today; Node 22 or newer, writes nothing
 npm install --save-dev @unlocalhosted/sm
 npx sm init --claude --git --ci
+npx sm onboard --text                # the remaining steps, for you to do
 ```
 
-Commit the `.state/` folder that `init` creates. `init` finds your source folders and writes a table for each machine it detects under `.state/machines/`. It also saves existing findings in `.state/baseline.json` so only new findings fail from then on.
+`init` finds your source folders, writes `.state/config.json` and saves today's findings in `.state/baseline.json`, so
+only new findings fail from then on. It drafts each machine's table in memory on every run; `sm draft <file> --write`
+saves one. Commit the `.state/` folder.
 
-- `--claude`: merges hooks into `.claude/settings.json` so reads hand the agent that file's machine contract (`sm contract --hook`), and edits sync that file's tables and report only findings the edit introduced (`sm check --hook`).
+- `--claude`: merges hooks into `.claude/settings.json` so reads hand the agent that file's machine contract (`sm contract --hook`), and edits report only findings the edit introduced (`sm check --hook`).
 - `--git`: installs a pre-commit hook that syncs and stages tables for staged files and blocks the commit on new error findings.
 - `--ci`: writes `.github/workflows/sm.yml` to fail pull requests when tables are out of date or new findings appear, annotating each new finding on its line and summarizing changed tables.
 
-`init` lists the errors it found (`found` in its output) before it files them in the baseline. `init` never overwrites an existing file. If your repo already has a pre-commit hook or uses husky or lefthook, `init` prints `sh .state/hooks/pre-commit` for you to add yourself.
+`init` never overwrites an existing file. If your repo already has a pre-commit hook or uses husky or lefthook, `init` prints `sh .state/hooks/pre-commit` for you to add yourself.
 
 When a finding is not a bug in your code, dismiss it with the reason, which stays beside its key in `.state/ignored.json`:
 

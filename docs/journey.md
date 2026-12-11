@@ -895,6 +895,45 @@ new sm give the same findings: no new false alarms, and no new races, since neit
 string status that another action can change. The learning app is unchanged at 31 errors and 88 notes. The three
 checkers agree on every example.
 
+## 26. The agent sets sm up (2026-12-11)
+
+**The itch.** The checks that need intent were left to a person: saving tables and judging them, writing a fault
+plan, and deciding what each finding is. The owner, on the plan where a person reviews each saved table: "person dont understand
+to review it either ask the user to let llm test it", and the copied install command "should also contain text for
+llm ... so that all the cognitive task can be delegated to llm".
+
+**The system behind it.** sm's setup was written for a person at a terminal, and stopped where judgement started. The
+judgement steps were described in the spec and the README, but nothing walked anyone through them or checked them.
+So on every project the extra checks stayed off.
+
+**What we chose.** `sm onboard`: the setup as steps for the agent, printed by the tool that is installed, so the steps
+never fall behind the version. Each run reads the repository and says which step is next, what to run, what to judge,
+and the only questions for the person: permission (add hooks, change code, open the app in a browser, download a
+browser) and product choices, in plain words. The README's setup opens with a block to paste into the agent, which
+installs sm and points it at `sm onboard`. The record (`.state/onboard.json`) is committed, so a second agent can
+carry on.
+
+**Neon's review** (`docs/research/neon-onboard-check-2026-12-11.md`, not committed) changed the design in five ways:
+the agent asks once before changing app code; the baseline is written again after triage; the faults step is marked
+not for this project when there is no browser front end; `--done` is refused while a step's blockers remain; and the
+step for which moves the tests take was dropped, since saved tables are not recorded and no project could finish it.
+
+**The proof.** I followed it as the agent on two small repositories. In one, with a React dependency and a built page,
+it went through all five steps:
+- triage: a late answer fixed with a run number, two findings kept with a note, the baseline written again;
+- tables: one store's table saved, its "no way back" finding dismissed as the design;
+- faults: a plan with one probe, run in Chromium. The run found the real stuck Save button; once the page was fixed,
+  the run found nothing.
+
+Two gaps showed only by running it, and both are fixed:
+- Playwright was installed but its browser was not downloaded, and onboarding did not say so.
+- Scrubbing the plan made the last run look like a run of another plan.
+
+Also checked: on a repository with no front end the faults step shows as not for this project, and a person's no
+skips it with the reason. I ran these as the agent myself; no independent agent has tried it yet.
+
+**Media hooks.** The paste block in the README; `sm onboard --text` before and after each step.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -925,6 +964,10 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
+- **Which moves the tests take, for saved tables (chapter 26):** `sm coverage` and `conform` need a test run recorded,
+  and recording works only for a table written in the code with one send function. Saved and drafted tables are
+  recorded by nothing, so onboarding has no step for it. Neon's note: the write records in `trace.mjs` could feed
+  coverage of states for saved tables, with a recorder that wraps the project's test command.
 - **A `runInAction` that may return before starting the request (chapter 25):** when the callback returns early, the
   method still waits and still writes the answer, from whatever state it was in. sm reads that faithfully: the answer
   is drafted as landing from any state, so the model cannot single out a late answer there. A drafted note says so;
@@ -1068,3 +1111,6 @@ what exists, and in the order it should be built:
   of hundreds. MobX and Zustand stores get the late-answer check. [Chapter 25](#25-tables-drafted-in-memory-and-stores-2026-12-11)
 - MobX `flow` and `runInAction` stores, and buttons turned off through a Zod enum, a tagged object or a step number,
   are read right: two missed races are reported and three false alarms are gone. [Chapter 25](#25-tables-drafted-in-memory-and-stores-2026-12-11)
+- Your coding agent can set sm up: paste one block from the README and it installs sm, decides each finding, saves
+  and judges the tables, and tries failures in a browser, asking you only for permission and product choices.
+  [Chapter 26](#26-the-agent-sets-sm-up-2026-12-11)

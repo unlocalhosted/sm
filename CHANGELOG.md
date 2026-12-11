@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`sm onboard`: the setup run by your coding agent.** The README's setup is a block to paste into the agent. `sm
+  onboard` gives it five steps (setup, sources, triage, tables, faults), each with what to do, what to judge and the
+  only questions to ask you, and checks each step from the files before it counts as done. The record is
+  `.state/onboard.json`. `sm fault run` writes `.state/fault/last.json` so onboarding knows the plan was run as it is.
 - **Tables are drafted in memory.** A value sm reads as a machine gets the table its code implies on every run, and
   the model checks it, so late answers are found with no table written. `sm init` writes the config, the baseline and
   the hooks; `--tables` saves tables as before. `sm/implicit-machine` is off by default (set it to `error` to require
