@@ -739,6 +739,9 @@ what exists, and in the order it should be built:
     are drafted with a note; a phase could be drafted the same way.
   - Timer writes with no guard are grouped, not judged. sm could tell which timers can fire after the person has moved
     on (nothing clears them when the state is left) and report only those.
+  - A way out guarded by a flag is not read as guarded. The learning app's reset page now disables "send another",
+    and returns early from it, while `loading` is set around the save; the model still sends the click, because a
+    flag set before an await and cleared after it is not part of the table.
   - Whether a request changed the server is read from the name of what is awaited. A write named `fetchResult` or a
     read named `submitQuery` is taken by its name.
 
