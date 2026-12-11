@@ -752,8 +752,12 @@ The rest were in the first-run work. `--root` was replaced by the repository's t
 because `sync` read the same filtered findings a person sees. The edit hook read the committed file without the
 project's rule levels. And a dismissal matched a key whose last part counts findings of the same kind, so a new
 finding above a dismissed one took its key and was hidden. Dismissals now keep the line of code they were about and
-follow it; an edited line brings the finding back. Neon's lighter points (false alarms where a guard sits in a nested
-callback or a `.finally`, and flights `draft` renamed) are written in spec 22.6 as stated limits.
+follow it; an edited line brings the finding back. Neon's lighter points were false alarms, and the owner asked for them fixed
+too: a flag brought down in the answer's own callback (`.finally(() => setLoading(false))`, or a promise chain with
+no `await`), a click run inside `startTransition`, and a request whose function `draft` had renamed (`handle_verify`
+became `handleVerify`, so the flag search never found the function). Each is now held, and each is a test example
+that the pushed code got wrong. The same code without the turned-off button still reports, and so does a timer
+started from the turned-off button, which can fire while the request is out.
 
 ## Directions, triaged (2026-11-30)
 

@@ -30,6 +30,10 @@
     once; `--remove` or `--why` with no key is `bad-args`; a malformed entry is `bad-config`; `--prover`,
     `--no-prove` and `--no-cache` reach the run that checks the key; a dismissed stale-answer takes its late-answer.
   - `init`'s `found` carries each finding's key, and says when it lists only the first 50.
+  - Fewer false late-answer alarms: a turned-off button is now read as turned off when its flag comes down in the
+    answer's own callback (`.finally(() => setLoading(false))`, or a promise chain with no `await`), when its click
+    runs inside `startTransition` or an array method, and when `draft` named the request differently from its
+    function (`handle_verify`).
 - **A way out turned off while a request is out is not reported as a late answer.** When a request's function sets
   a flag before its wait and clears it after (`setLoading(true)` … `finally { setLoading(false) }`), and a button is
   drawn `disabled={loading}` or its handler starts with `if (loading) return`, `sm prove` no longer sends that

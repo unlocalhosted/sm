@@ -3225,13 +3225,18 @@ this as `held`: per event, the flights that hold it.
 
 - **The flag.** A boolean field (a class field, a `let`, a ref, a React state) set to `true` in a flight's function
   before its first wait, on every path (not inside an `if`, `?:`, `&&` or `case`), never set to `false` again before
-  the last wait (a `finally` included), and set to `false` after the last wait. Any other flag holds nothing.
+  the last wait (a `finally` included), and set to `false` after the last wait. A wait is an `await` or a promise
+  chain (`.then`, `.catch`, `.finally`); a write in an answer's callback comes after every wait
+  (`await save().finally(() => setLoading(false))`). The flight's function is the one `draft` named it after
+  (`handle_verify` for `handleVerify`, a `useCallback`'s constant, an inline handler's attribute; a numbered flight is
+  its function's second wait). Any other flag holds nothing.
 - **Held.** A write that sends the event cannot run while the flag is up: an `if (flag) return` (or `throw`) before
   it in its function or its `case`, the write inside `if (!flag)` or in the `else` of `if (flag)`, with no wait
   between that test and the write; or its function is the handler of an element drawn `disabled={flag}`: inline, or
   a named function (`onClick={goBack}`, `onClick={this.goBack}`) whose every use is a handler of an element the flag
   disables. A function used any other way (called from another function, passed to a listener) is not held by the
-  button. A test that joins flags with `||` (or `&&` under `!`) counts each.
+  button. A callback run at once inside a held function (`startTransition`, `flushSync`, `forEach`, `map` and the
+  other array methods) is held with it; one run later (a timer, a listener, an answer's callback) is not. A test that joins flags with `||` (or `&&` under `!`) counts each.
 - **Every send.** Every write in the owner that sends the event is read, at any depth: methods, inline handlers,
   `useCallback`, effects, listeners, timers. The event is held only when every one of them is.
 - **In the model.** An event every send of which is held is not sent while the machine is in the waiting state of a
@@ -3240,11 +3245,8 @@ this as `held`: per event, the flights that hold it.
 - **Where.** A table bound to code in a sidecar, without a token. A table in the file, one with a token, and the
   flag form are not read for `held`: their ways out are all sendable, as before.
 
-**Stated limits.** These leave a held way out reported (a false alarm, never a missed bug): a flag cleared in a
-`.then`, `.catch` or `.finally` callback (not read); a send inside a callback within a guarded handler
-(`onClick={() => startTransition(() => setStep('a'))}`); a flight whose name `draft` changed from its function's
-(`handle_verify`, a numbered second wait, a `useCallback`). A flag cleared after the last wait in only some paths
-is read as cleared. A `disabled` written as a call (`disabled={isBusy()}`) or spread from props is not read.
+**Stated limits.** A flag cleared after the last wait in only some paths (a `.then` but not a `.catch`) is read as
+cleared. A `disabled` written as a call (`disabled={isBusy()}`) or spread from props is not read.
 
 ## 23. Faults with no backend: `sm fault` (2026-12-06)
 

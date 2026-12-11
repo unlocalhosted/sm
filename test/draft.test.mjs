@@ -186,6 +186,9 @@ test('check: a way out the code turns off while the request is out (disabled, or
   // `loading` is up from before the wait until its `finally`: the button is off, or its handler returns
   assert.equal(late('disabled.tsx'), false);
   assert.equal(late('returns.tsx'), false);
+  // the flag cleared in the answer's callback (awaited, or a promise chain), the send inside \`startTransition\` in the
+  // turned-off button, a request whose function \`draft\` renamed (\`handle_verify\` is \`handleVerify\`): held too
+  for (const name of ['finally-callback.tsx', 'chain.tsx', 'transition.tsx', 'snake.tsx']) assert.equal(late(name), false, name);
   // nothing turns the way out off, or the flag drops before the wait: the late answer is still told
   assert.equal(late('open.tsx'), true);
   assert.equal(late('early.tsx'), true);

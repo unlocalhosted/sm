@@ -219,7 +219,8 @@ export async function factsOf(root, c, code) {
       for (const s of c.states) if (home.includes(s.name)) for (const o of s.on) if (o.to === to) lands(s, o.event, f.line, () => to);
     }
     const known = new Set(base.answers ?? []);
-    const held = heldWhileOut(ctx, owner, c, eventsOf, (/** @type {string} */ m) => { method = m; });
+    const { eventParts } = await import('./draft.mjs');
+    const held = heldWhileOut(ctx, owner, c, eventsOf, (/** @type {string} */ m) => { method = m; }, eventParts);
     return { ...base, pushes: allEvents.filter(e => !known.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced, held };
   }
   if (!c.flags.length || c.states.some(s => !s.is || Object.values(s.is).some(v => typeof v !== 'boolean'))) return base;
@@ -257,7 +258,7 @@ export async function factsOf(root, c, code) {
  * @param {any} ctx @param {any} owner @param {Canonical} c @param {(n: Node) => string[] | null} eventsOf @param {(m: string) => void} setMethod
  * @returns {Record<string, string[]>}
  */
-function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
+function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts) {
   const field = (/** @type {Node} */ n) => (ctx.isClass ? thisMember(unwrap(n)) : fieldOf(ctx, n));
   /** a boolean write: the flag and the value, or null @param {Node} n @returns {[string, boolean] | null} */
   const flagWrite = (n) => {
@@ -272,18 +273,31 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
     return null;
   };
   const flights = new Set(c.states.map(s => s.flight).filter(Boolean));
+  // each flight's function, found by the name \`draft\` gives a wait (\`handle_verify\` is \`handleVerify\`, a \`useCallback\`
+  // is its constant's name, an inline handler its attribute's); a second wait of one function is its numbered flight
+  /** @type {Map<string, Node>} */ const fnOf = new Map();
+  walk(owner.node, (n, parents) => {
+    if (n.type !== 'AwaitExpression' && !(n.type === 'YieldExpression' && isWait(n)) && !promiseCall(n)) return;
+    const name = eventParts(parents, owner.node)?.name;
+    const fn = [...parents].reverse().find(p => isFunction(p) && !promiseCallback(p, parents));
+    if (name && fn && !fnOf.has(name)) fnOf.set(name, fn);
+  });
   /** flag → the flights during which it is up */
   /** @type {Map<string, Set<string>>} */ const busy = new Map();
-  for (const [name, fn] of owner.methods) {
-    if (fn === owner.node || !flights.has(name)) continue;
+  for (const name of flights) {
+    const fn = fnOf.get(name) ?? fnOf.get(name.replace(/\d+$/, ''));
+    if (!fn || fn === owner.node) continue;
     /** @type {number[]} */ const waits = [];
     /** @type {[string, boolean, number, boolean][]} */ const writes = [];
     walk(fn, (n, up) => {
-      if (n !== fn && isFunction(n)) return false;
-      if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) waits.push(n.start);
+      // an answer's callback (\`.then\`, \`.catch\`, \`.finally\`) runs once the request is back: a write there comes after
+      // every wait; any other function inside is not this one's to read
+      const later = up.some(p => p !== fn && isFunction(p) && promiseCallback(p, up));
+      if (n !== fn && isFunction(n) && !promiseCallback(n, up)) return false;
+      if (!later && (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n)) || promiseCall(n))) waits.push(n.start);
       const w = flagWrite(n);
-      // a raise inside an `if`, a `?:`, a `&&` or a `case` may not happen, so it holds nothing
-      if (w) writes.push([w[0], w[1], n.start, up.slice(up.indexOf(fn) + 1).some(p => p.type === 'IfStatement' || p.type === 'ConditionalExpression' || p.type === 'LogicalExpression' || p.type === 'SwitchCase')]);
+      // a raise inside an \`if\`, a \`?:\`, a \`&&\` or a \`case\` may not happen, so it holds nothing
+      if (w) writes.push([w[0], w[1], later ? Infinity : n.start, up.slice(up.indexOf(fn) + 1).some(p => p.type === 'IfStatement' || p.type === 'ConditionalExpression' || p.type === 'LogicalExpression' || p.type === 'SwitchCase')]);
     });
     if (!waits.length) continue;
     const first = Math.min(...waits), last = Math.max(...waits);
@@ -340,6 +354,13 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
   const holding = (chain) => {
     let fi = -1;
     for (let i = chain.length - 1; i >= 0; i--) if (isFunction(chain[i])) { fi = i; break; }
+    // a callback run at once (\`startTransition(() => …)\`, \`items.forEach(…)\`) is part of the function that calls it
+    while (fi > 0 && atOnce(chain[fi], chain[fi - 1])) {
+      let j = -1;
+      for (let i = fi - 1; i >= 0; i--) if (isFunction(chain[i])) { j = i; break; }
+      if (j < 0) break;
+      fi = j;
+    }
     if (fi < 0) return [];
     /** @type {Set<string>} */ const out = new Set();
     // a test read before a wait says nothing about the flag after it: the request may start during the wait
@@ -385,6 +406,27 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
     if (all.length) held[e] = all.sort(cmp);
   }
   return held;
+}
+
+/** A call answered later: \`x.then(…)\`, \`x.catch(…)\`, \`x.finally(…)\`. @param {Node} n */
+function promiseCall(n) {
+  if (n.type !== 'CallExpression') return false;
+  const c = unwrap(/** @type {any} */ (n).callee);
+  return c?.type === 'MemberExpression' && !c.computed && ['then', 'catch', 'finally'].includes(c.property?.name);
+}
+/** A function handed to \`.then\`, \`.catch\` or \`.finally\`. @param {Node} fn @param {Node[]} parents ending at (or past) fn */
+function promiseCallback(fn, parents) {
+  const i = parents.indexOf(fn), call = i >= 0 ? parents[i - 1] : parents[parents.length - 1];
+  return !!call && promiseCall(call) && /** @type {any} */ (call).arguments.includes(fn);
+}
+/** The calls that run a callback at once, before they return: React's batching helpers and the array methods. */
+const AT_ONCE = new Set(['startTransition', 'flushSync', 'unstable_batchedUpdates', 'batch', 'forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex', 'reduce', 'flatMap']);
+/** A function handed to a call that runs it at once. @param {Node} fn @param {Node} call */
+function atOnce(fn, call) {
+  if (call?.type !== 'CallExpression' || !/** @type {any} */ (call).arguments.includes(fn)) return false;
+  const c = unwrap(/** @type {any} */ (call).callee);
+  const name = c?.type === 'Identifier' ? c.name : c?.type === 'MemberExpression' && !c.computed ? c.property?.name : null;
+  return !!name && AT_ONCE.has(name);
 }
 
 /** What the late answer's request changed on the server, when the story names its flight (`the late handleVerify answer`). @param {Record<string, string | null> | undefined} by @param {string[] | undefined} story */

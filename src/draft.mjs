@@ -53,7 +53,7 @@ function eventOf(parents, ownerNode) {
 }
 
 /** The event's two parts: the function a write belongs to (`copy`), and when a later callback of it runs (`Timeout`). @param {Node[]} parents @param {Node} ownerNode */
-function eventParts(parents, ownerNode) {
+export function eventParts(parents, ownerNode) {
   let suffix = '';
   for (let i = parents.length - 1; i >= 0; i--) {
     const p = parents[i];
