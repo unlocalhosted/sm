@@ -45,7 +45,7 @@ function check(file, text) {
     writeFileSync(join(root, '.state', 'config.json'), JSON.stringify(CONFIG));
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), text);
-    const r = spawnSync(process.execPath, [BIN, 'check', file, '--no-baseline', '--no-log', '--no-cache'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000 });
+    const r = spawnSync(process.execPath, [BIN, 'check', file, '--no-baseline', '--no-log', '--no-cache', '--advice'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120_000 });
     let json;
     try { json = JSON.parse(r.stdout); } catch { return null; }
     if (!json.findings) return null;

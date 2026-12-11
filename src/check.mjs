@@ -219,7 +219,10 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
   const open = ignoredList.map(x => ({ ...x, used: false }));
   const dismissed = (/** @type {any} */ f) => {
     const keys = [f.key, ...(replaced.get(f.key) ?? [])];
-    const hit = open.find(x => !x.used && keys.some(k => x.code === undefined ? x.key === k : what(x.key) === what(k) && x.code === lineOf(f)));
+    // in its own file while that file is there; in another only once its file is gone (moved with its code)
+    const fileOf = (/** @type {string} */ k) => k.split('|')[1];
+    const hit = open.find(x => !x.used && keys.some(k => x.code === undefined ? x.key === k
+      : what(x.key) === what(k) && x.code === lineOf(f) && (fileOf(x.key) === fileOf(k) || !existsSync(join(root, fileOf(x.key))))));
     if (hit) hit.used = true;
     return !!hit;
   };
