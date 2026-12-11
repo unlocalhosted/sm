@@ -242,7 +242,8 @@ test('config: mode config refuses a literal, binds sidecars, and never asks for 
     const implicit = r.json.findings.find(f => f.rule === 'sm/implicit-machine');
     assert.equal(implicit.fix, 'Declare the states in `.state/machines/fix-panel.json` (`binding.field` for a phase, `binding.flags` for booleans); the code need not change.');
     assert.ok(!r.stdout.includes('#send') && !r.stdout.includes('@machine'), r.stdout);
-    assert.deepEqual(sm(root, ['list']).json.machines.map(m => [m.id, m.form]), [['lamp', 'config']], 'the literal is not listed in config mode');
+    // the literal is no machine in config mode; its value is listed only as a table drafted from the code (spec 25)
+    assert.deepEqual(sm(root, ['list']).json.machines.filter(m => !m.drafted).map(m => [m.id, m.form]), [['lamp', 'config']], 'the literal is not listed in config mode');
     assert.equal(sm(root, ['show', 'fix-panel']).json.error.code, 'unknown-machine');
   } finally { remove(root); }
 });

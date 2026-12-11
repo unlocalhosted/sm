@@ -19,7 +19,7 @@ test('implicit-machine: a string phase and a boolean held across an await, each 
       ['sm/stuck-wait', 'sm/stuck-wait|upload.js|Upload.send|#status|1'],
       ['sm/stuck-wait', 'sm/stuck-wait|upload.js|Upload.send|#busy|1'],
       // spec 25: the drafted table reaches the model, which finds that \`cancel\` while the upload is out is undone by its answer
-      ['sm/stale-answer', 'sm/stale-answer|.state/machines/upload-status.json|machine:upload-status|upload-status|1'],
+      ['sm/stale-answer', 'sm/stale-answer|upload.js|Upload|#status|1'],
     ]);
     assert.match(r.json.findings[0].message, /`Upload.#status` is a machine without a table: it holds `done`, `idle`, `sending`/);
   } finally { remove(root); }
