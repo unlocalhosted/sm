@@ -362,14 +362,25 @@ function fieldWaits(file, parsed, out, o) {
     const handsTo = (/** @type {string} */ k) => writes.some(r => r.field === w.field && literal(r.value) && !same(r.value, w.value) && r.parents.some(p => (p.type === 'MethodDefinition' || p.type === 'PropertyDefinition' || p.type === 'Property') && keyName(p.key, p.computed) === k));
     // a live field (\`this.status\`, not a component's render value) read as moved on from the value set
     const set = literal(w.value) ? unwrap(w.value)?.value : undefined;
-    const movedOn = o.live && typeof set === 'string' ? (/** @type {Node} */ t) => {
+    const isField = (/** @type {Node} */ a) => { const u = unwrap(a); return u?.type === 'MemberExpression' && !u.computed && keyName(u.property) === w.field && unwrap(u.object)?.type === 'ThisExpression'; };
+    /** the test, when it is \`want\`, says the field no longer holds the value set @type {((t: Node, want: boolean) => boolean) | null} */
+    const movedOn = o.live && (typeof set === 'string' || typeof set === 'boolean') ? (t, want) => {
       const x = unwrap(t);
-      if (x?.type !== 'BinaryExpression') return false;
+      if (!x) return false;
+      // \`a && b\` true: both true; \`a || b\` false: both false
+      if (x.type === 'LogicalExpression') return (want && x.operator === '&&') || (!want && x.operator === '||') ? movedOn(x.left, want) || movedOn(x.right, want) : false;
+      if (x.type === 'UnaryExpression' && x.operator === '!') return movedOn(x.argument, !want);
+      // a flag read as itself: \`this.loading\` true, while it was set to false (or the other way)
+      if (isField(x) && typeof set === 'boolean') return want !== set;
+      if (x.type !== 'BinaryExpression') return false;
+      const eq = x.operator === '===' || x.operator === '==', ne = x.operator === '!==' || x.operator === '!=';
+      if (!eq && !ne) return false;
       for (const [a, b] of [[x.left, x.right], [x.right, x.left]]) {
-        const u = unwrap(a), lit = unwrap(b);
-        if (!(u?.type === 'MemberExpression' && !u.computed && keyName(u.property) === w.field && unwrap(u.object)?.type === 'ThisExpression') || !isStringLiteral(lit)) continue;
-        if ((x.operator === '!==' || x.operator === '!=') && lit.value === set) return true;
-        if ((x.operator === '===' || x.operator === '==') && lit.value !== set) return true;
+        const lit = unwrap(b);
+        if (!isField(a) || lit?.type !== 'Literal' || (typeof lit.value !== 'string' && typeof lit.value !== 'boolean')) continue;
+        // true when the field is something else than the value set
+        const differs = (eq && want) || (ne && !want) ? lit.value !== set : (ne && want) || (eq && !want) ? lit.value === set : false;
+        if (differs) return true;
       }
       return false;
     } : null;
@@ -1269,7 +1280,8 @@ function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), fro
     const leaves = !!prev && prev.type === 'ExpressionStatement' && /^(navigate|navigateApp|navigateSettings|push|replace|redirect|assign|reload|close|onClose|closeModal|onSuccess|onDone)$/.test(calleeName(prev.expression) ?? '');
     // a return because the value is no longer the one set (\`if (this.status !== 'loading') return\`): something else moved
     // it, and that something owns it now
-    const moved = !!movedOn && parents.some(t => t.type === 'IfStatement' && t.consequent.start <= n.start && t.consequent.end >= n.end && movedOn(t.test));
+    // (a test after the wait only: one before it, around the whole method, says nothing of where the value went)
+    const moved = !!movedOn && parents.some(t => t.type === 'IfStatement' && t.start >= after.end && ((t.consequent.start <= n.start && t.consequent.end >= n.end && movedOn(t.test, true)) || (!!t.alternate && t.alternate.start <= n.start && t.alternate.end >= n.end && movedOn(t.test, false))));
     if (!covered && !handsOn && !leaves && !superseded && !moved) found = n;
   });
   return found;

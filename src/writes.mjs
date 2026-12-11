@@ -87,7 +87,9 @@ export function configFindings(file, parsed, m, shadowed, options = {}) {
   walk(owner.node, (node, parents) => {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
     // a callback read in place is read with the code around it (once: its writes are judged there)
-    if (node !== owner.node && isFunction(node) && !readsInPlace(node, parents)) analyseFunction(ctx, node, parents);
+    // (one outside any function or module body, a class field's initializer, has no code around it to be read with)
+    const around = owner.kind === 'module' || parents.some(p => p !== owner.node && isFunction(p)) || (owner.kind === 'function');
+    if (node !== owner.node && isFunction(node) && !(around && readsInPlace(node, parents))) analyseFunction(ctx, node, parents);
   });
   if (owner.kind === 'module') {
     // Module owners: the top-level statements run once, like a function body (`let mode = …; if (x) mode = 'y';`).
@@ -748,7 +750,7 @@ function statement(ctx, s, k) {
     case 'ReturnStatement': case 'ThrowStatement':
       if (s.argument) k = expression(ctx, s.argument, k);
       // a return from a callback read in place goes on after its call, with what it knew
-      if (s.type === 'ReturnStatement' && ctx.returns) ctx.returns.push(k);
+      if (s.type === 'ReturnStatement' && ctx.returns) { ctx.returns.push(k); if (ctx.stale) ctx.staleReturn = true; }
       return { k, stop: true };
     case 'BreakStatement': case 'ContinueStatement': return { k, stop: true };
     case 'IfStatement': {
@@ -836,11 +838,13 @@ function expression(ctx, e, k) {
         ctx.madeWith.set(node, { k: kk, stale: ctx.stale });
         if (node.body.type !== 'BlockStatement') { kk = expression(ctx, node.body, kk); return false; }
         // what follows the call starts from the end of the body and from each \`return\` in it, joined
-        const outer = ctx.returns;
-        ctx.returns = [];
+        const outer = ctx.returns, outerStale = ctx.staleReturn;
+        ctx.returns = []; ctx.staleReturn = false;
         const r = block(ctx, node.body.body, kk);
         const ends = [...(r.stop ? [] : [r.k]), ...ctx.returns];
-        ctx.returns = outer;
+        // a branch that returned from the callback still goes on after the call: what it made stale stays stale
+        if (ctx.staleReturn) ctx.stale = true;
+        ctx.returns = outer; ctx.staleReturn = outerStale;
         kk = ends.length ? ends.reduce((a, b) => join(a, b)) : r.k;
         return false;
       }

@@ -18,6 +18,15 @@ export async function parse(file, text) {
   return { program, comments: result.comments, errors: result.errors, lines: lineTable(text) };
 }
 
+/** \`flow\`, \`flow.bound\`, \`mobx.flow\`, \`mobx.flow.bound\`. @param {Node | null | undefined} e */
+function isFlowRef(e) {
+  const x = e && unwrap(e);
+  if (x?.type === 'Identifier') return x.name === 'flow';
+  if (x?.type !== 'MemberExpression' || x.computed) return false;
+  const p = keyName(x.property);
+  return p === 'flow' || (p === 'bound' && isFlowRef(x.object));
+}
+
 /**
  * MobX runs a generator as an async action (\`load = flow(function* () { … })\`, a generator method of a class made
  * observable, \`@flow *load()\`): each plain \`yield\` in it waits for a promise, the way \`await\` does. Those yields are
@@ -37,26 +46,29 @@ function markFlows(program) {
       // it names. Read in this class's own constructor only, not in a class or function nested in it.
       let auto = false;
       /** @type {Set<string>} */ const named = new Set();
-      const ctor = n.body.find((/** @type {Node} */ m) => m.type === 'MethodDefinition' && m.kind === 'constructor');
+      // the constructor with a body (an overload signature has none)
+      const ctor = n.body.find((/** @type {Node} */ m) => m.type === 'MethodDefinition' && m.kind === 'constructor' && m.value?.body);
+      /** names \`makeAutoObservable(this, { walk: false })\` leaves out */ const off = new Set();
       if (ctor) walk(ctor.value.body, (x) => {
         if (isFunction(x) || x.type === 'ClassBody') return false;
         if (x.type !== 'CallExpression' || unwrap(x.arguments[0])?.type !== 'ThisExpression') return;
-        if (callName(x) === 'makeAutoObservable') auto = true;
         const notes = unwrap(x.arguments[1]);
+        if (callName(x) === 'makeAutoObservable') {
+          auto = true;
+          if (notes?.type === 'ObjectExpression') for (const p of notes.properties) { const v = unwrap(p.value), k = p.key && keyName(p.key, p.computed); if (k && v?.type === 'Literal' && v.value === false) off.add(k); else if (k && isFlowRef(v)) named.add(k); }
+        }
         if (callName(x) === 'makeObservable' && notes?.type === 'ObjectExpression') for (const p of notes.properties) {
           const v = unwrap(p.value), k = p.key && keyName(p.key, p.computed);
-          if (k && ((v?.type === 'Identifier' && v.name === 'flow') || (v?.type === 'MemberExpression' && unwrap(v.object)?.name === 'flow'))) named.add(k);
+          if (k && isFlowRef(v)) named.add(k);
         }
       });
       for (const m of n.body) {
         const g = m.type === 'MethodDefinition' ? m.value : m.type === 'PropertyDefinition' ? unwrap(m.value) : null;
-        const k = m.key && keyName(m.key, m.computed);
-        // \`@flow\`, \`@flow.bound\`, \`@mobx.flow\`
-        const decorated = (m.decorators ?? []).some((/** @type {Node} */ d) => {
-          const e = unwrap(d.expression);
-          return (e?.type === 'Identifier' && e.name === 'flow') || callName(e) === 'flow' || (e?.type === 'MemberExpression' && ((unwrap(e.object)?.type === 'Identifier' && unwrap(e.object).name === 'flow') || keyName(e.property) === 'flow'));
-        });
-        if (g && isFunction(g) && g.generator && (auto || decorated || (k && named.has(k)))) mark(g);
+        // a computed key (\`*[Symbol.iterator]()\`) is an iterator, never a flow
+        const k = m.key && !m.computed ? keyName(m.key) : null;
+        // \`@flow\`, \`@flow.bound\`, \`@mobx.flow\`, \`@mobx.flow.bound\`, \`@flow(…)\`
+        const decorated = (m.decorators ?? []).some((/** @type {Node} */ d) => { const e = unwrap(d.expression); return isFlowRef(e) || (e?.type === 'CallExpression' && isFlowRef(unwrap(e.callee))); });
+        if (g && isFunction(g) && g.generator && k && ((auto && !off.has(k)) || decorated || named.has(k))) mark(g);
       }
     }
   });

@@ -81,6 +81,9 @@ export function runsNow(fn, parents) {
   return !!name && NOW.has(name) && name !== 'useCallback';
 }
 
+/** Calls that wrap a callback and hand it on to run later as it is (MobX \`action\`, \`action.bound\`). */
+export const WRAPS = new Set(['action', 'bound']);
+
 /** Calls that run their callback once, at once, before they return (a batch, not a loop). */
 const ONCE = new Set(['runInAction', 'transaction', 'untracked', 'batch', 'flushSync', 'startTransition', 'unstable_batchedUpdates']);
 
@@ -106,7 +109,12 @@ export function runsOnce(fn, parents) {
  * @param {Node} fn @param {Node[]} parents
  */
 export function readsInPlace(fn, parents) {
-  return isFunction(fn) && !!fn.body && !fn.async && !fn.generator && runsOnce(fn, parents);
+  // an arrow keeps the caller's \`this\`; a \`function\` has its own, so it is read as a function of its own
+  if (fn?.type !== 'ArrowFunctionExpression' || !fn.body || fn.async || !runsOnce(fn, parents)) return false;
+  // a return under a \`try\` with a \`finally\` runs the \`finally\` first: read as a function of its own
+  let tricky = false;
+  walk(fn.body, (n, up) => { if (tricky || (n !== fn.body && isFunction(n))) return false; if (n.type === 'ReturnStatement' && up.some(p => p.type === 'TryStatement' && p.finalizer)) tricky = true; });
+  return !tricky;
 }
 
 /**
@@ -233,8 +241,11 @@ export function waiterOf(chain) {
   while (i >= 0 && !(isFunction(chain[i]) && !runsNow(chain[i], chain.slice(0, i)))) i--;
   if (i < 0) return null;
   const settles = (/** @type {number} */ j) => {
-    const call = chain[j - 1], c = unwrap(call?.type === 'CallExpression' ? call.callee : null);
-    return call?.type === 'CallExpression' && call.arguments.includes(chain[j]) && c?.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(keyName(c.property) ?? '');
+    let at = j;
+    // through a wrapper that hands the callback on as it is: \`.then(action(() => …))\`
+    if (WRAPS.has(calleeName(chain[at - 1]) ?? '') && chain[at - 1]?.arguments?.includes(chain[at])) at -= 1;
+    const call = chain[at - 1], c = unwrap(call?.type === 'CallExpression' ? call.callee : null);
+    return call?.type === 'CallExpression' && call.arguments.includes(chain[at]) && c?.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(keyName(c.property) ?? '');
   };
   if (!handedOn(chain[i], chain.slice(0, i)) || effectBody(chain[i], chain[i - 1])) return chain[i];
   if (!settles(i)) return null;

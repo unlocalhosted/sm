@@ -197,7 +197,11 @@ export async function committedStale(env, rel, text, codeMap, taken, opts = {}) 
   const { tmpdir } = await import('node:os');
   const read = (/** @type {string} */ f) => f === rel ? text : null;
   const r = await analyzeCached(env.cache, rel, text, true, { mode: env.config.mode, sidecars: codeMap.get(rel) ?? [] });
-  const machines = await draftedMachines(env, r.findings.filter((/** @type {any} */ f) => f.rule === 'sm/implicit-machine'), codeMap, taken, read, { flightsOnly: true });
+  const drafted = await draftedMachines(env, r.findings.filter((/** @type {any} */ f) => f.rule === 'sm/implicit-machine'), codeMap, taken, read, { flightsOnly: true });
+  // the saved tables bound to the file at HEAD are proved too: their races were there before the edit (keyed by table)
+  const saved = r.machines.filter((/** @type {any} */ m) => m.canonical && m.code === rel && m.file !== rel && m.canonical.states.some((/** @type {any} */ s) => s.flight));
+  const savedIds = new Set(saved.map((/** @type {any} */ m) => m.id));
+  const machines = [...drafted, ...saved];
   if (!machines.length) return { stale: [], kept: [] };
   const models = mkdtempSync(join(tmpdir(), 'sm-head-'));
   try {
@@ -208,7 +212,9 @@ export async function committedStale(env, rel, text, codeMap, taken, opts = {}) 
       if (!c) continue;
       const names = c.field ? [c.field] : (c.flags ?? []);
       const builtin = (res.checks ?? []).find((/** @type {any} */ ch) => ch.kind === 'builtin');
+      const m = machines.find(x => x.id === res.id);
       // a flags table's stale-answer is advice (check reports it so), so it was never an error before the edit
+      if (savedIds.has(res.id)) { if (builtin?.status === 'broken' && c.field) stale.push(`sm/stale-answer|${res.file ?? m?.file}|machine:${res.id}|${res.id}`); else if (builtin?.status === 'kept' && res.answers && res.lands?.length) kept.push({ lines: res.lands, names }); continue; }
       if (builtin?.status === 'broken' && c.field) stale.push(`sm/stale-answer|${rel}|${c.function ?? c.owner ?? 'module'}|${c.tag ? `${names.join(',')}:${c.tag}` : names.join(',')}`);
       else if (builtin?.status === 'kept' && res.answers && res.lands?.length) kept.push({ lines: res.lands, names });
     }

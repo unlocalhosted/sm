@@ -14,7 +14,7 @@ import { shadowedIdentifiers } from './scope.mjs';
 import { camel, cmp } from './findings.mjs';
 import { checkModel, modelCache } from './model.mjs';
 import { loadProver } from './prover/index.mjs';
-import { waiterOf, guardedByRun, effectBody, handedOn } from './pins.mjs';
+import { waiterOf, guardedByRun, effectBody, handedOn, WRAPS } from './pins.mjs';
 import { indexSchemas, plainValues, taggedValues, refCall, keepsTag, isWait } from './schemas.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
@@ -105,7 +105,10 @@ export async function factsOf(root, c, code, read = null) {
   const callee = (/** @type {Node} */ n) => { const x = unwrap(n.callee); return isClass ? thisMember(x) : x?.type === 'Identifier' ? x.name : null; };
   const settles = (/** @type {Node[]} */ parents) => parents.some((p, i) => {
     if (!isFunction(p) || i === 0) return false;
-    const call = parents[i - 1];
+    let call = parents[i - 1];
+    // through \`action(…)\`: \`.then(action(() => …))\`
+    const w = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
+    if (w && (w.type === 'Identifier' ? WRAPS.has(w.name) : w.type === 'MemberExpression' && !w.computed && WRAPS.has(keyName(w.property) ?? '')) && i > 1) call = parents[i - 2];
     const c2 = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
     return c2?.type === 'MemberExpression' && ['then', 'catch', 'finally'].includes(keyName(c2.property) ?? '');
   });

@@ -734,7 +734,8 @@ function observable(cls) {
   walk(cls, (n) => {
     if (found) return false;
     if (n.type === 'CallExpression') {
-      const c = n.callee?.type === 'Identifier' ? n.callee.name : null;
+      // \`makeObservable(this, …)\`, \`mobx.makeObservable(this, …)\`
+      const c = n.callee?.type === 'Identifier' ? n.callee.name : n.callee?.type === 'MemberExpression' && !n.callee.computed ? n.callee.property?.name : null;
       if ((c === 'makeAutoObservable' || c === 'makeObservable') && n.arguments?.[0]?.type === 'ThisExpression') found = true;
     }
     if (n.type === 'Decorator') {
@@ -758,7 +759,10 @@ function aroundAwait(f, values) {
       // the other write in an answer's callback of the same function (\`fetch(…).then(() => { this.status = 'ready' })\`)
       // comes after the request, as an await's would
       if (b.fn !== a.fn) {
-        const i = b.parents.indexOf(/** @type {Node} */ (b.fn)), call = b.parents[i - 1];
+        // through a wrapper that hands it on as it is (\`.then(action(() => …))\`)
+        let i = b.parents.indexOf(/** @type {Node} */ (b.fn)), call = b.parents[i - 1];
+        const wrap = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
+        if (wrap && ((wrap.type === 'Identifier' && ['action', 'runInAction'].includes(wrap.name)) || (wrap.type === 'MemberExpression' && !wrap.computed && ['action', 'bound'].includes(wrap.property?.name)))) { i -= 1; call = b.parents[i - 1]; }
         const c = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
         const answered = c?.type === 'MemberExpression' && !c.computed && ['then', 'catch', 'finally'].includes(c.property?.name ?? '');
         if (answered && b.parents.includes(/** @type {Node} */ (a.fn)) && call.start >= a.node.end) return true;
@@ -768,7 +772,7 @@ function aroundAwait(f, values) {
       walk(/** @type {Node} */ (a.fn), (n) => {
         if (n !== a.fn && isFunction(n)) return false;
         // an await, or a \`yield\` in a MobX \`flow\` generator
-        if ((n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && a.fn?.generator)) && n.start >= a.node.end && n.end <= b.node.start) waits = true;
+        if (isWait(n) && n.start >= a.node.end && n.end <= b.node.start) waits = true;
       });
       if (waits) return true;
     }
