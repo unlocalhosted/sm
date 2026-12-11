@@ -8,6 +8,21 @@
   saved tables). On the learning app: the same bugs, 31 errors and 88 notes where there were 34 and 596.
 - **Stores:** a MobX store's status written around an await is checked by the model even when only components read
   it; a Zustand action whose answer undoes another action's move is a late answer.
+- **Fixes from neon's review of drafting in memory:**
+  - A drafted machine's findings are keyed by the value in the code, not by an id the run picked, so two files never
+    share a key and a new race is not hidden behind the baseline of another. Messages name the value
+    (`ResetFlow().step`), and findings and `sm prove` point at its line.
+  - `sm list`, `show`, `on`, `paths`, `reach`, `diff` and `contract` see drafted machines; the edit hook drafts the
+    committed file, so it no longer blames an edit for a race that was there before.
+  - `disabled={status === 'loading'}` turns that way out off as `disabled={loading}` does; where the model proves no
+    answer lands late, the pattern's late-answer for the value is not reported.
+  - Faster: only drafts with a request are model-checked (warm check on the learning app 1.9 s to 1.2 s), and
+    `sm prove <saved id>` drafts nothing.
+  - MobX: a write inside `runInAction` belongs to its method; `flow` generators wait at `yield`. Zustand: a guard is a
+    read of the store's field from `get()`; one finding per action; a request that changes the server keeps the
+    person waiting.
+  - `sync` writes `generated.json` only where tables are kept; an old `.state/.gitignore` gets `models/`.
+  - A value set to `null` or `undefined` has those as states of its drafted table.
 
 - **`sm check` works before `sm init`.** With no `.state/` it runs on the defaults `init` would choose and writes
   nothing, so the first run shows bugs. On the learning app, before its fixes, it listed 30 errors this way.

@@ -3614,18 +3614,33 @@ A value sm would report as a machine with no table (`sm/implicit-machine`, 3.10)
 drafted on each run as `sm draft` drafts it (18.5) and never written. The model checks it with the saved tables, so
 `sm/stale-answer` and the promises a table carries without being asked (the flight's answer is taken, its wait ends)
 run on it. Only the model's findings come from a drafted table; the notes about its graph and binding (`graph-*`,
-`source-unknown`, `target-unknown`) are a draft's and are not reported. A drafted table's id is the one `sync` would
-give it, and a finding points at the code. `sm prove` with nothing named checks the drafted machines too.
+`source-unknown`, `target-unknown`) are a draft's and are not reported. Only drafts with a flight or a promise are
+model-checked; the rest have nothing that can land late.
 
-Drafts are cached under `.state/cache/drafts/`, keyed by the file's text and the saved tables bound to it: a check
-drafts again only for a file that changed. Before `init` (24.1) nothing is cached and each run drafts afresh.
+A drafted table's id is the one `sync` would give it, numbered when it would clash with any id in use (saved or
+in-file). That id is the run's choice, so a drafted machine's findings are keyed and named by the value in the code:
+`sm/stale-answer|<code file>|<function or owner>|<field>|1`, and the message names `ResetFlow().step`, not the id. The
+baseline and `sm ignore` follow the value, and two files never share a key. A finding, and `sm prove`'s result, points
+at the value's line in the code.
+
+Where the model proves that no answer can land late (every way out of the waiting state is turned off while the
+request is out), its verdict stands over the pattern's `sm/late-answer` for the same value.
+
+`sm prove` with nothing named checks the drafted machines too; `sm prove <saved id>` drafts nothing. `sm list`,
+`show`, `on`, `paths`, `reach`, `diff` and `contract` see drafted machines (marked `drafted: true`); `sm gaps` on one
+says to run `sm draft`, since a draft's open questions are `draft`'s to report.
+
+Drafts are cached under `.state/cache/drafts/`, keyed by the file's text and the saved tables bound to it, with the
+file's own ids (numbering across files is the run's): a check drafts again only for a file that changed. Before
+`init` (24.1) nothing is cached and each run drafts afresh. Models go to `.state/models/`; a check adds `models/` to an
+existing `.state/.gitignore`. Systems (16.3) name saved tables only: a machine in a system needs its table written.
 
 ### 25.2 Saved tables
 
 A saved table (`.state/machines/<id>.json`) is for what a person adds: promises, links, a token, an edit. `sm init`
 writes none unless `--tables` is given. `sync` keeps the saved tables in step with the code as before (22), and adds a
 table for a new machine only in a project that keeps generated tables (`.state/generated.json` is there) or with
-`--tables`. `sm draft --write` saves one.
+`--tables`. `sync` writes `.state/generated.json` only in such a project. `sm draft --write` saves one.
 
 `sm/implicit-machine` is `off` by default: a value with no saved table is checked all the same. A project that wants
 every machine written down sets it to `error` in `rules` (24.2).
@@ -3639,10 +3654,34 @@ in it is `sm/stale-answer`.
 
 A Zustand action (21.6) that sets a field to a string, awaits, and sets it to another string after the await is
 `sm/late-answer` when another action sets the same field to a third string: run that action while the first one
-waits, and the answer undoes it. The answer is not reported when a test of the field (`get().status`) or of a run
-number stands between the await and the write, or when the write is in a `catch`.
+waits, and the answer undoes it. The first write must reach the await (a write in a branch that returns first is not
+a wait). The answer is not reported when a test of the store's field stands between the await and the write (a
+`get().status`, or a name read from `get()`, in an `if` that returns or that holds the write), when a run number
+guards it, or when the write is in a `catch`. One finding per action; when the request changes the server (13), the fix
+keeps the person waiting instead of dropping the answer.
 
-### 25.4 Measured
+In a MobX class, `runInAction`, `transaction`, `untracked` and `batch` run their callback at once, so a write inside
+one is its method's own, and a `flow` generator waits at each `yield`. Writing the same string after the await is no
+move.
+
+### 25.5 What an edit changed
+
+The edit hook (19) drafts the edited file as committed and as it is now. A drafted race that was there at HEAD is not
+blamed on the edit; one the edit makes is. A late-answer the model cleared at HEAD is not counted as there before.
+`sm diff` and the hook's behaviour line compare the drafted machines of the two versions too, matched by the value in
+the code, and `sm contract` lists them, saying they are drafted from the code as it is.
+
+### 25.6 null and undefined
+
+When the code sets a value to `null` or `undefined` (`setStatus(null)`), these are states of its drafted table, and an
+initial `null` is the starting state. A reset to nothing while a request is out is then a move a late answer can undo.
+
+### 25.7 A test of the phase holds a way out
+
+`disabled={status === 'loading'}` on the element whose handler leaves `loading`, or `if (status === 'loading') return`
+before the write, turns that way out off while a request waiting in `loading` is out, as a busy flag does (22.6).
+
+### 25.8 Measured
 
 On the learning app before its fixes, with nothing saved: the same bugs as with 564 saved tables (28 impure updaters,
 2 pointer pairs, the stale answer in the password reset), 31 errors and 88 notes where there were 34 and 596, and

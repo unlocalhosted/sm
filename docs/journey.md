@@ -790,6 +790,31 @@ Both need to know who reads the store and when, across files, and no shape insid
 Media hooks: the learning app's check before and after (34 errors and 596 notes, then 31 and 88) as two terminal
 screenshots; the `.state` folder before (564 tables) and after (three files).
 
+### Neon reviews the drafting
+
+Per the standing rule, neon reviewed the new code before we called it done (its notes:
+`docs/research/neon-memory-tables-2026-12-11.md`, not committed). It named ten problems. The one that mattered most:
+a drafted table gets an id the run picks, and a finding was keyed by that id. Two files could draft a table called
+`reset-flow-step`, and a new race in one would hide behind the baseline entry of the other. We reproduced it on a
+copy of the learning app before fixing it. The cause: an id was standing in for "this value in this
+code", which only holds when the id is saved. Keys and messages now name the value (`ResetFlow().step` in its file),
+and findings point at its line instead of a table file that does not exist.
+
+The rest came from the same root: commands that read only saved tables. `sm list`, `show`, `diff`, `contract` and the
+edit hook did not see drafted machines, so an agent reading a file was told it held no machine while `check` reported
+a race in it. They all draft now. The edit hook also drafts the committed version of the file, so it does not blame
+an edit for a race that was there before. On the copy: an unrelated edit to the password-reset page exits 0; deleting
+the `disabled` from a reset button exits 2 and names the race.
+
+Trying neon's null-phase case turned up a false alarm of our own. `disabled={status === 'loading'}` was not read as
+turning the button off, because 22.6 knew only boolean flags. A test of the phase now counts like a flag, and where
+the model proves no answer lands late, the pattern check for the same value stands down.
+
+Smaller fixes: only drafts with a request are model-checked (warm check 1.9 s to 1.2 s), MobX writes inside
+`runInAction` count, Zustand guards must read the store, and `sync` no longer turns a project into one that keeps
+generated tables. The full suite on vm-agent, with Playwright installed so the browser tests run, is in the commit
+that records it.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
