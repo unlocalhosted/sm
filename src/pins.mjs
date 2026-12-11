@@ -24,7 +24,10 @@ import { fieldOf } from './lint.mjs';
 const LATER = new Set(['setTimeout', 'setInterval', 'requestIdleCallback']);
 
 /** Calls that run a callback now, for each item: a callback given to one of these is no later step. */
-export const NOW = new Set(['map', 'forEach', 'filter', 'reduce', 'some', 'every', 'find', 'findIndex', 'flatMap', 'sort', 'useMemo', 'useCallback', 'flushSync', 'startTransition']);
+export const NOW = new Set(['map', 'forEach', 'filter', 'reduce', 'some', 'every', 'find', 'findIndex', 'flatMap', 'sort', 'useMemo', 'useCallback', 'flushSync', 'startTransition',
+  // MobX and signal batching: the callback runs at once (\`runInAction(() => { this.status = 'ready' })\` after an await is that
+  // function's own write)
+  'runInAction', 'transaction', 'untracked', 'batch']);
 
 /** The name a call is made by (`f(…)`: `f`; `a.f(…)`: `f`), or null. @param {Node | undefined} call */
 function calleeName(call) {

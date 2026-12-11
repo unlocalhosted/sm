@@ -43,9 +43,11 @@ import { indexSchemas, plainValues, taggedValues, refCall, keepsTag, isWait } fr
  * @param {string} root @param {Canonical} c @param {string | null} code
  * @returns {Promise<{ bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string, react?: boolean }, pushes?: string[], unguarded?: string[], unguardedAt?: Record<string, { file: string, line: number }>, forced?: Record<string, Record<string, Record<string, string>>> }>}
  */
-export async function factsOf(root, c, code) {
-  if (!code || !existsSync(join(root, code))) return { bumps: [], answers: null };
-  const parsed = await parse(code, readFileSync(join(root, code), 'utf8'));
+export async function factsOf(root, c, code, read = null) {
+  // \`read\`: the code's text from elsewhere (the committed file, for the edit hook)
+  const text = !code ? null : read ? read(code) : existsSync(join(root, code)) ? readFileSync(join(root, code), 'utf8') : null;
+  if (!code || text === null) return { bumps: [], answers: null };
+  const parsed = await parse(code, text);
   const owner = findOwner(parsed.program, c.owner, c.function);
   if (!owner) return { bumps: [], answers: null };
   const isClass = owner.kind === 'class';
@@ -78,7 +80,7 @@ export async function factsOf(root, c, code) {
     if (!x) return [];
     if (x.type === 'ConditionalExpression') return [...valuesOf(x.consequent), ...valuesOf(x.alternate)];
     if (x.type === 'LogicalExpression') return [...valuesOf(x.left), ...valuesOf(x.right)];
-    return c.tag ? taggedValues(x, schemas).filter(([k]) => k === c.tag).map(([, s]) => s) : plainValues(x, schemas);
+    return c.tag ? taggedValues(x, schemas).filter(([k]) => k === c.tag).map(([, s]) => s) : plainValues(x, schemas, c.states.some(s => s.name === 'null' || s.name === 'undefined'));
   };
   const eventsOf = (n) => {
     if (n.type === 'CallExpression' && callee(n) === send && !config) return literalsOf(unwrap(n.arguments[0]));
@@ -309,12 +311,26 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts) {
       if (writes.some(([g, w, at2]) => g === flag && !w && at2 > last)) (busy.get(flag) ?? busy.set(flag, new Set()).get(flag))?.add(name);
     }
   }
+  // a test of the phase itself names its waiting state (\`disabled={status === 'loading'}\`, \`if (status === 'loading')
+  // return\`): it is up exactly while a flight that waits in that state is out
+  if (c.field) for (const st of c.states) if (st.flight) (busy.get(`=${st.name}`) ?? busy.set(`=${st.name}`, new Set()).get(`=${st.name}`))?.add(st.flight);
   if (!busy.size) return {};
-  /** the flags read as true by a test (`loading`, `this.busy`, `a || loading`) @param {Node | null | undefined} t @returns {string[]} */
+  /** \`status === 'loading'\` (either way round): the phase's state it names, or null @param {Node} x */
+  const phaseIs = (x) => {
+    if (!c.field || x.type !== 'BinaryExpression' || (x.operator !== '===' && x.operator !== '==')) return null;
+    for (const [a, b] of [[x.left, x.right], [x.right, x.left]]) {
+      const lit = unwrap(b);
+      if (field(a) === c.field && lit && isStringLiteral(lit)) return busy.has(`=${lit.value}`) ? `=${lit.value}` : null;
+    }
+    return null;
+  };
+  /** the flags read as true by a test (`loading`, `this.busy`, `a || loading`, `status === 'loading'`) @param {Node | null | undefined} t @returns {string[]} */
   const upIn = (t) => {
     const x = t && unwrap(t);
     if (!x) return [];
     if (x.type === 'LogicalExpression' && x.operator === '||') return [...upIn(x.left), ...upIn(x.right)];
+    const p = phaseIs(x);
+    if (p) return [p];
     const f = field(x);
     return f && busy.has(f) ? [f] : [];
   };
@@ -323,6 +339,8 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts) {
     const x = t && unwrap(t);
     if (!x) return [];
     if (x.type === 'LogicalExpression' && x.operator === '&&') return [...downIn(x.left), ...downIn(x.right)];
+    // \`status !== 'loading'\` is the phase out of that state
+    if (x.type === 'BinaryExpression' && (x.operator === '!==' || x.operator === '!=')) { const p = phaseIs({ ...x, operator: '===' }); return p ? [p] : []; }
     return x.type === 'UnaryExpression' && x.operator === '!' ? upIn(x.argument) : [];
   };
   const leaves = (/** @type {Node} */ st) => {
@@ -420,7 +438,7 @@ function promiseCallback(fn, parents) {
   return !!call && promiseCall(call) && /** @type {any} */ (call).arguments.includes(fn);
 }
 /** The calls that run a callback at once, before they return: React's batching helpers and the array methods. */
-const AT_ONCE = new Set(['startTransition', 'flushSync', 'unstable_batchedUpdates', 'batch', 'forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex', 'reduce', 'flatMap']);
+const AT_ONCE = new Set(['startTransition', 'flushSync', 'unstable_batchedUpdates', 'batch', 'runInAction', 'transaction', 'untracked', 'forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex', 'reduce', 'flatMap']);
 /** A function handed to a call that runs it at once. @param {Node} fn @param {Node} call */
 function atOnce(fn, call) {
   if (call?.type !== 'CallExpression' || !/** @type {any} */ (call).arguments.includes(fn)) return false;
@@ -432,7 +450,7 @@ function atOnce(fn, call) {
 /** What the late answer's request changed on the server, when the story names its flight (`the late handleVerify answer`). @param {Record<string, string | null> | undefined} by @param {string[] | undefined} story */
 function lateChange(by, story) {
   if (!by || !story) return null;
-  for (const [name, change] of Object.entries(by)) if (change && story.some(s => s.includes(`late ${name} answer`))) return change;
+  for (const [name, change] of Object.entries(by)) if (change && story.some(s => s.includes(`late ${name} answer`) || s.includes(`late answer to \`${name}\``))) return change;
   return null;
 }
 
@@ -490,7 +508,7 @@ export async function prove(root, machines, ids, systems = [], opts = {}) {
   /** @type {Map<string, Awaited<ReturnType<typeof factsOf>>>} */
   const facts = new Map();
   const factsFor = async (/** @type {Slim} */ m) => {
-    if (!facts.has(m.id)) facts.set(m.id, await factsOf(root, /** @type {Canonical} */ (m.canonical), m.code));
+    if (!facts.has(m.id)) facts.set(m.id, await factsOf(root, /** @type {Canonical} */ (m.canonical), m.code, opts.read ?? null));
     return /** @type {Awaited<ReturnType<typeof factsOf>>} */ (facts.get(m.id));
   };
   for (const m of [...byId.values()].filter(m => !ids.length || ids.includes(m.id)).sort((a, b) => cmp(a.id, b.id))) {

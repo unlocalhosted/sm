@@ -287,7 +287,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
       return k ? `${name}.${k}` : name;
     };
     fieldWaits(file, parsed, out, { name, root: n, writes, tested: new Map(), scope: method, life: 'in the store, and everything that shows it keeps waiting', back: (f, v) => `set({ ${f}: ${v} })` });
-    storeLate(file, parsed, out, writes, method);
+    storeLate(file, parsed, out, writes, method, n);
     return false;
   });
   return out;
@@ -1781,34 +1781,63 @@ function leavesAfter(fn, from) {
  * @param {string} file @param {{ program: Node, lines: number[] }} parsed @param {any[]} out @param {Write[]} writes
  * @param {(w: Write) => string} method
  */
-function storeLate(file, parsed, out, writes, method) {
+function storeLate(file, parsed, out, writes, method, store) {
   const at = (/** @type {Node} */ n) => position(parsed.lines, n.start).line;
   const done = new Set();
   for (const w of writes) {
-    if (!w.fn || !literal(w.value) || !isStringLiteral(w.value) || done.has(w.field)) continue;
+    if (!w.fn || !literal(w.value) || !isStringLiteral(w.value)) continue;
     const wait = awaitAfter(w.fn, w.node.end);
-    if (!wait) continue;
+    // the write must reach the await (\`if (cached) { set({ status: 'cached' }); return }\` before it does not)
+    if (!wait || !leadsTo(w, wait)) continue;
     // the answer's move: a later string the same action writes after the await, not under a test of whether it is current
     const answer = writes.find(r => r.field === w.field && r.fn === w.fn && r.node.start > wait.end && isStringLiteral(r.value) && !same(r.value, w.value)
       && !r.parents.some(p => p.type === 'CatchClause') && !guardedByRun(r, /** @type {Node} */ (w.fn)) && !checksField(r, /** @type {Node} */ (w.fn), w.field, wait));
     if (!answer) continue;
     const away = writes.find(o => o.field === w.field && o.fn && o.fn !== w.fn && !inFunction(o, /** @type {Node} */ (w.fn)) && !inFunction(w, /** @type {Node} */ (o.fn))
       && isStringLiteral(o.value) && !same(o.value, w.value) && !same(o.value, answer.value));
-    if (!away) continue;
-    done.add(w.field);
+    // one finding per action and field: a second action with the same race is its own finding
+    const mark = `${w.field}|${w.fn.start}`;
+    if (!away || done.has(mark)) continue;
+    done.add(mark);
+    // a request that changed the server answers with news: keep the person waiting rather than drop it (as in a component)
+    const change = serverChanges(/** @type {Node} */ (w.fn), store);
     out.push(finding({ rule: 'sm/late-answer', file, lines: parsed.lines, node: answer.node, machine: null, scope: method(answer), detail: w.field,
       message: `If \`${method(away)}\` moves \`${w.field}\` to ${show(away.value)} while the await on line ${at(wait)} is out, the answer still lands and moves it to ${show(answer.value)}: the move is undone.`,
-      fix: `Take the answer only while it is still wanted: check \`get().${w.field} === ${show(w.value, true)}\` before the \`set\` on line ${at(answer.node)}, or keep a run number and ignore an answer that is no longer the latest.` }));
+      fix: change
+        ? `Do not drop this answer: \`${change}\` changes something on the server, so its answer says the change was made. Keep \`${method(away)}\` from moving \`${w.field}\` while it is ${show(w.value)} (\`if (get().${w.field} === ${show(w.value, true)}) return\`), so the person waits for it.`
+        : `Take the answer only while it is still wanted: check \`get().${w.field} === ${show(w.value, true)}\` before the \`set\` on line ${at(answer.node)}, or keep a run number and ignore an answer that is no longer the latest.` }));
   }
 }
 
-/** Between the await and the write, a test of the field itself (`if (get().status !== 'loading') return`). @param {Write} r @param {Node} fn @param {string} field @param {Node} wait */
+/**
+ * Between the await and the write, a test of the store's own field that stops the write: \`get().status\`, or a name read
+ * from it (\`const { status } = get()\`, \`const cur = get().status\`), in an \`if\` that leaves or that the write is inside.
+ * @param {Write} r @param {Node} fn @param {string} field @param {Node} wait
+ */
 function checksField(r, fn, field, wait) {
-  const named = (/** @type {Node} */ t) => { let hit = false; walk(t, u => { if (u.type === 'MemberExpression' && !u.computed && u.property?.name === field) hit = true; }); return hit; };
-  if (r.parents.some(p => (p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.start > wait.end && named(p.test))) return true;
+  const fromGet = (/** @type {Node} */ o) => { const u = unwrap(o); return u?.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && unwrap(u.callee).name === 'get'; };
+  /** names bound to the field read from \`get()\` in the action @type {Set<string>} */
+  const names = new Set();
+  walk(fn, (n) => {
+    if (n.type !== 'VariableDeclarator') return;
+    const init = unwrap(n.init);
+    if (n.id?.type === 'ObjectPattern' && init && fromGet(init)) for (const p of n.id.properties) if (p.type === 'Property' && keyName(p.key) === field && p.value?.type === 'Identifier') names.add(p.value.name);
+    if (n.id?.type === 'Identifier' && init?.type === 'MemberExpression' && !init.computed && init.property?.name === field && fromGet(init.object)) names.add(n.id.name);
+  });
+  const reads = (/** @type {Node} */ t) => {
+    let hit = false;
+    walk(t, (u) => {
+      if (u.type === 'MemberExpression' && !u.computed && u.property?.name === field && fromGet(u.object)) hit = true;
+      if (u.type === 'Identifier' && names.has(u.name)) hit = true;
+    });
+    return hit;
+  };
+  const leaves = (/** @type {Node} */ st) => { const x = st.type === 'BlockStatement' ? st.body[st.body.length - 1] : st; return x?.type === 'ReturnStatement' || x?.type === 'ThrowStatement'; };
+  if (r.parents.some(p => (p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.start > wait.end && reads(p.test))) return true;
   let early = false;
   walk(fn, (n) => {
-    if (n.type === 'IfStatement' && n.start > wait.end && n.end <= r.node.start && named(n.test)) early = true;
+    if (n !== fn && isFunction(n)) return false;
+    if (n.type === 'IfStatement' && n.start > wait.end && n.end <= r.node.start && leaves(n.consequent) && reads(n.test)) early = true;
   });
   return early;
 }

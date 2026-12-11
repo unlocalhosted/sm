@@ -70,14 +70,17 @@ export function indexSchemas(program) {
 }
 
 /** The strings a plain written value can be (`'a'`, `Status.enum.a`, either side of a condition, an updater's answer). @param {Node | null | undefined} v @param {Schemas} s @returns {string[]} */
-export function plainValues(v, s) {
+export function plainValues(v, s, nothing = false) {
   const u = v && unwrap(v);
   if (!u) return [];
   if (isStringLiteral(u)) return [u.value];
+  // spec 25.6: in a table that has them, \`null\` and \`undefined\` are states of their own (a reset to nothing)
+  if (nothing && u.type === 'Literal' && u.value === null && u.raw === 'null') return ['null'];
+  if (nothing && u.type === 'Identifier' && u.name === 'undefined') return ['undefined'];
   const e = enumMember(u, s);
   if (e) return [e];
-  if (u.type === 'ConditionalExpression') return [...plainValues(u.consequent, s), ...plainValues(u.alternate, s)];
-  if ((u.type === 'ArrowFunctionExpression' || u.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') return plainValues(u.body, s);
+  if (u.type === 'ConditionalExpression') return [...plainValues(u.consequent, s, nothing), ...plainValues(u.alternate, s, nothing)];
+  if ((u.type === 'ArrowFunctionExpression' || u.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') return plainValues(u.body, s, nothing);
   return [];
 }
 

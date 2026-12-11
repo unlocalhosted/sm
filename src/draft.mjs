@@ -567,14 +567,23 @@ function valuesOf(owner, field, S) {
   const shadowed = owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner));
   const ctx = { isClass: owner.kind === 'class', owner, shadowed };
   const values = new Set();
-  // a start of `null` (not chosen yet, read on mount) is no state of its own: the first value it is set to is
-  const raw = initOf(owner, field), init = raw?.type === 'Literal' && raw.value === null ? null : raw;
-  const first = init ? plainValues(init, S) : [];
+  // a start of \`null\` (not chosen yet, read on mount) is no state of its own: the first value it is set to is. But a
+  // value the code sets back to \`null\` or \`undefined\` (a reset) has nothing as a state: then that is a state too,
+  // and the start (spec 25.6)
+  const isNothing = (/** @type {Node | null | undefined} */ v) => { const u = v && unwrap(v); return !!u && ((u.type === 'Literal' && u.raw === 'null') || (u.type === 'Identifier' && u.name === 'undefined')); };
+  let nothing = false;
+  walk(owner.node, (node) => {
+    const sc = owner.react ? setterCall(ctx, node) : null;
+    if (sc?.field === field && isNothing(sc.value)) nothing = true;
+    if (node.type === 'AssignmentExpression' && node.operator === '=' && fieldOf(ctx, node.left) === field && isNothing(node.right)) nothing = true;
+  });
+  const raw = initOf(owner, field), init = !nothing && raw?.type === 'Literal' && raw.value === null ? null : raw;
+  const first = init ? plainValues(init, S, nothing) : [];
   if (init && first.length !== 1) return null;
   if (init) values.add(first[0]);
   const lits = (/** @type {Node | null} */ v) => {
     const u = unwrap(v);
-    const one = u ? plainValues(u, S) : [];
+    const one = u ? plainValues(u, S, nothing) : [];
     if (one.length === 1 && u?.type !== 'ConditionalExpression') values.add(one[0]);
     else if (u?.type === 'ConditionalExpression') { lits(u.consequent); lits(u.alternate); }
     else if ((u?.type === 'ArrowFunctionExpression' || u?.type === 'FunctionExpression') && u.body?.type !== 'BlockStatement') lits(u.body);
@@ -584,7 +593,7 @@ function valuesOf(owner, field, S) {
     if (sc?.field === field) lits(sc.value);
     if (node.type === 'AssignmentExpression' && node.operator === '=' && fieldOf(ctx, node.left) === field) lits(node.right);
     if (node.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(node.operator)) {
-      for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) { const x = fieldOf(ctx, a) === field ? plainValues(b, S) : []; if (x.length === 1) values.add(x[0]); }
+      for (const [a, b] of [[node.left, node.right], [node.right, node.left]]) { const x = fieldOf(ctx, a) === field ? plainValues(b, S, nothing) : []; if (x.length === 1) values.add(x[0]); }
     }
     if (node.type === 'SwitchStatement' && fieldOf(ctx, node.discriminant) === field) for (const c of node.cases) { const x = c.test ? plainValues(c.test, S) : []; if (x.length === 1) values.add(x[0]); }
   });

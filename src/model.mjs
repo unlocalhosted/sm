@@ -218,15 +218,17 @@ export function storyOf(trace, fields, looped) {
     let line;
     const w = who(last.m);
     void mm;
+    // the answer by its event, and by its flight when that says more (a drafted table names both after the function)
+    const answer = (/** @type {string} */ a) => ev && ev !== fl ? `${a} ${fl} answer \`${ev}\`` : `${a} answer to \`${fl}\``;
     if (k === 'init') line = single ? `starts in \`${Object.values(st)[0]}\`` : `starts with ${Object.entries(st).map(([f, s]) => `\`${name(f)}\` in \`${s}\``).join(', ')}`;
     else if (k === 'push') line = `${w}\`${ev}\` in \`${from}\` → \`${to}\``;
-    else if (k === 'landed') line = `${w}the ${fl} answer \`${ev}\` lands in \`${from}\` → \`${to}\``;
-    else if (k === 'stale') line = from === to ? `${w}the late ${fl} answer \`${ev}\` lands in \`${from}\`, which it does not belong to, and is taken there as if it were new`
-      : `${w}the late ${fl} answer \`${ev}\` lands in \`${from}\`, which it does not belong to, and moves it to \`${to}\``;
-    else if (k === 'ignored') line = `${w}the ${fl} answer \`${ev}\` lands in \`${from}\`, which does not take it: it is lost`;
-    else if (k === 'dropped') line = `${w}a late ${fl} answer \`${ev}\` is dropped in \`${from}\``;
-    else if (k === 'orphaned') line = `${w}the ${fl} answer \`${ev}\` arrives in \`${from}\`, after its state was left: it goes where \`ifLeft\` says`;
-    else if (k === 'declined') line = `${w}the ${fl} answer \`${ev}\` lands in \`${from}\`, which declines it on purpose`;
+    else if (k === 'landed') line = `${w}${answer('the')} lands in \`${from}\` → \`${to}\``;
+    else if (k === 'stale') line = from === to ? `${w}${answer('the late')} lands in \`${from}\`, which it does not belong to, and is taken there as if it were new`
+      : `${w}${answer('the late')} lands in \`${from}\`, which it does not belong to, and moves it to \`${to}\``;
+    else if (k === 'ignored') line = `${w}${answer('the')} lands in \`${from}\`, which does not take it: it is lost`;
+    else if (k === 'dropped') line = `${w}${answer('a late')} is dropped in \`${from}\``;
+    else if (k === 'orphaned') line = `${w}${answer('the')} arrives in \`${from}\`, after its state was left: it goes where \`ifLeft\` says`;
+    else if (k === 'declined') line = `${w}${answer('the')} lands in \`${from}\`, which declines it on purpose`;
     else if (k === 'lost') line = `${w}the ${fl} answer never comes`;
     else if (k === 'timeout') line = `${w}${fl} takes too long: \`${ev}\` in \`${from}\` → \`${to}\``;
     else line = `${k}`;

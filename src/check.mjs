@@ -1,7 +1,7 @@
 // @ts-check
 // `sm check`: format, graph and lint findings for a set of files (spec 5.1, 5.2, 13.6), through the cache, into the log.
 // A target is a code file in `include` or a sidecar under `.state/machines/`; a sidecar target covers the code file it binds.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { UsageError, BASELINE, discover, readBaseline, readIgnored } from './config.mjs';
@@ -94,8 +94,17 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     // spec 25: a machine with no saved table gets the table its code implies, drafted in memory, so the model checks it
     // with nothing written; only what the model finds is kept from it (its graph and binding notes are a draft's)
     const { draftedMachines } = await import('./virtual.mjs');
-    const virtual = await draftedMachines(env, findings.filter(f => codeFiles.has(f.file)), codeMap, sidecars);
+    // only tables the model checks (a flight or a promise); every id already in use is taken (saved and in-file)
+    const virtual = await draftedMachines(env, findings.filter(f => codeFiles.has(f.file)), codeMap, [...every.map(m => m.id), ...sidecars.map(s => s.name)], undefined, { flightsOnly: true });
     every = [...every, ...virtual];
+    /** the drafted machines by id: where their value is in the code, and how the code names it @type {Map<string, { code: string, scope: string, detail: string, ref: string }>} */
+    const drafted = new Map(virtual.map(m => {
+      const c = /** @type {any} */ (m.canonical);
+      const scope = c.function ?? c.owner ?? 'module';
+      const names = c.field ? [c.field] : (c.flags ?? []);
+      const ref = names.map((/** @type {string} */ n) => c.function ? `${c.function}().${n}` : scope === 'module' ? n : `${scope}.${n}`).join(', ');
+      return [m.id, { code: /** @type {string} */ (m.code), scope, detail: c.tag ? `${names.join(',')}:${c.tag}` : names.join(','), ref }];
+    }));
     const systems = await loadSystems(root, every.filter(m => m.canonical).map(m => /** @type {import('./machine.mjs').Canonical} */ (m.canonical)));
     const mine = new Set([...machines, ...virtual].filter(m => m.code && codeFiles.has(m.code)).map(m => m.id));
     const inScope = systems.filter(s => !scoped || named.includes(s.file) || s.machines.some(id => mine.has(id)));
@@ -106,26 +115,47 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
     // a checker asked for by name must be there, even when nothing in this run needs it: never a quiet pass
     if (!ids.length && proverName !== 'everystate') { const { loadProver } = await import('./prover/index.mjs'); await loadProver(proverName, root); }
     if (ids.length) {
+      // the models go to .state/models/, which a project set up before spec 25 does not ignore yet
+      if (!env.setupless && !env.models) {
+        const ignore = join(root, '.state', '.gitignore');
+        try { const t = readFileSync(ignore, 'utf8'); if (!/^models\/?$/m.test(t)) writeFileSync(ignore, t.replace(/\n?$/, '\n') + 'models/\n'); } catch { /* no ignore file: init writes one */ }
+      }
       for (const r of await prove(root, every, ids, inScope, { prover: proverName, cache: !flags['no-cache'] && !env.setupless, ...(env.models ? { models: env.models } : {}) })) {
         for (const ch of r.checks ?? []) {
+          // spec 25.6: the model read where the answers land and found that none can land late (a way out turned off while
+          // the request is out): its verdict stands over the pattern's late-answer for the same value
+          if (ch.status === 'kept' && ch.kind === 'builtin' && r.kind === 'machine' && r.answers && r.unguarded) {
+            const m = every.find(x => x.id === r.id);
+            const c = m?.canonical;
+            if (c && c.form === 'config' && m?.code) {
+              const names = c.field ? [c.field] : c.flags, scope = c.function ?? (c.owner === 'module' ? null : c.owner);
+              for (const f of findings.filter(f => { const [, , sc, detail] = f.key.split('|'); return f.rule === 'sm/late-answer' && f.file === m.code && names.includes(detail) && (!scope || sc === scope || sc.startsWith(`${scope}.`)); })) findings.splice(findings.indexOf(f), 1);
+            }
+          }
           if (ch.status === 'kept') continue;
           const owner = r.kind === 'system' ? `system:${r.id}` : `machine:${r.id}`;
           const story = ch.story?.length ? `: ${ch.story.join('; ')}.` : '.';
           const said = ch.why ? ` (${ch.why})` : '';
           const base = { level: 'error', file: ch.file, line: ch.line, column: 1, endLine: ch.line, endColumn: 1, machine: r.kind === 'machine' ? r.id : null };
           if (ch.status === 'error') {
-            findings.push({ ...base, rule: 'sm/promise-error', key: `sm/promise-error|${ch.file}|${owner}|${ch.name}|1`,
+            // a drafted table's id is this run's choice: keyed by the value in the code, as its stale-answer is (spec 25.1)
+            const pd = r.kind === 'machine' ? drafted.get(r.id) : null;
+            findings.push({ ...base, rule: 'sm/promise-error', key: pd ? `sm/promise-error|${pd.code}|${pd.scope}|${pd.detail}:${ch.name}|1` : `sm/promise-error|${ch.file}|${owner}|${ch.name}|1`,
               message: `${proverName} could not check \`${ch.name}\` of \`${r.id}\`: ${ch.message}`,
               fix: ch.kind === 'tla' && proverName === 'spock' ? 'Check this promise with `--prover everystate` or `--prover tla-ts`: Spock does not read TLA+.'
-                : ch.kind === 'tla' ? 'Fix the TLA+ expression (spec 16.4 lists the names it can use).' : `Run \`sm prove ${r.id}\` and read its result.` });
+                : ch.kind === 'tla' ? 'Fix the TLA+ expression (spec 16.4 lists the names it can use).' : env.setupless ? `Run \`sm init\`, then \`sm prove ${r.id}\`, and read its result.` : `Run \`sm prove ${r.id}\` and read its result.` });
           } else if (ch.kind === 'builtin') {
             // shown at the code's own line when the model found it there; the key stays on the table (the baseline's)
-            const key = `sm/stale-answer|${r.file ?? ch.file}|${owner}|${r.id}|1`;
             const c = r.kind === 'machine' ? every.find(x => x.id === r.id)?.canonical : null;
+            // spec 25.1: a drafted table has no file and an id of the run's choosing, so its finding is keyed and named by
+            // the value in the code (the baseline and the ignore list follow the code, and two files never share a key)
+            const draft = r.kind === 'machine' ? drafted.get(r.id) : null;
+            const key = draft ? `sm/stale-answer|${draft.code}|${draft.scope}|${draft.detail}|1` : `sm/stale-answer|${r.file ?? ch.file}|${owner}|${r.id}|1`;
             // the flag form is a projection of the code (13.5): what the model finds on it advises, and never blocks
             const flagForm = !!c && c.form === 'config' && !c.field;
             findings.push({ ...base, ...(flagForm ? { level: 'advice' } : {}), rule: 'sm/stale-answer', key,
-              message: `A late answer can move ${r.kind === 'system' ? `a machine of \`${r.id}\`` : `\`${r.id}\``} from a state it does not belong to${story}`, fix: ch.fix });
+              ...(draft ? { drafted: true } : {}),
+              message: `A late answer can move ${r.kind === 'system' ? `a machine of \`${r.id}\`` : `\`${draft ? draft.ref : r.id}\``} from a state it does not belong to${story}`, fix: ch.fix });
             // Spec 22.5: the model's finding carries the steps, so the pattern's finding for the same value steps aside
             // (`sm/late-answer`, spec 21). Only here, where the model did report: with `--no-prove` the pattern still speaks.
             const code = r.kind === 'machine' ? every.find(x => x.id === r.id)?.code : null;

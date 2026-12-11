@@ -218,7 +218,7 @@ const NUM = /^(0|[1-9][0-9]*)$/;
 function vals(ctx, n) {
   const u = n && unwrap(n);
   if (ctx.numbered && u?.type === 'Literal' && Number.isInteger(u.value) && u.value >= 0) return [String(u.value)];
-  return n ? plainValues(n, ctx.S) : [];
+  return n ? plainValues(n, ctx.S, !!ctx.t?.states && ('null' in ctx.t.states || 'undefined' in ctx.t.states)) : [];
 }
 
 function oneValue(ctx, v) {

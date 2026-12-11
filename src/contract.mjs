@@ -40,10 +40,14 @@ export function contractOf(file, machines, systems) {
     const c = m.canonical;
     const where = c.function ? `${c.function}()` : c.owner;
     const field = c.field ?? `flags ${listed(c.flags)}`;
-    lines.push(`Machine \`${m.id}\` (${where}, ${field}${c.send ? `, written only through ${c.send}` : ', written where the code writes it, checked against this table'}${c.token ? `, token ${c.token}` : ''}), from ${c.initial}:`);
+    // a drafted machine (spec 25) is what the code does now, read from it on each run: there is no table to keep to
+    const drafted = !!(/** @type {any} */ (m).drafted);
+    lines.push(`Machine \`${m.id}\` (${where}, ${field}${drafted ? ', drafted from the code as it is (no saved table)' : c.send ? `, written only through ${c.send}` : ', written where the code writes it, checked against this table'}${c.token ? `, token ${c.token}` : ''}), from ${c.initial}:`);
     for (const s of c.states) lines.push(stateLine(s));
     if (c.cancel.length) lines.push(`  every state decides ${listed(c.cancel)}`);
-    for (const f of c.flights) lines.push(`  flight \`${f.name}\`: a late answer is ${f.ifLeft === 'drop' ? 'dropped' : 'handed off'}${f.timeout ? `; \`${f.timeout}\` if it never comes` : ''}`);
+    for (const f of c.flights) lines.push(drafted
+      ? `  flight \`${f.name}\`: an answer that comes after its state was left should do nothing (\`sm check\` says when the code lets it land)`
+      : `  flight \`${f.name}\`: a late answer is ${f.ifLeft === 'drop' ? 'dropped' : 'handed off'}${f.timeout ? `; \`${f.timeout}\` if it never comes` : ''}`);
     for (const p of c.promises) lines.push(`  promise \`${p.name}\` (${p.kind}${p.refs.length ? ` ${p.refs.join(', ')}` : ''})${p.why ? `: ${p.why}` : ''}`);
   }
   for (const s of related) {
@@ -51,9 +55,12 @@ export function contractOf(file, machines, systems) {
     for (const l of s.links) lines.push(linkLine(l));
     for (const p of s.promises ?? []) lines.push(`  promise \`${p.name}\` (${p.kind}${p.refs?.length ? ` ${p.refs.join(', ')}` : ''})${p.why ? `: ${p.why}` : ''}`);
   }
-  lines.push('Change these states only as the tables say; ask `sm on <machine> <state> <event>` or `sm paths` before writing async code, and edit the table first when the behaviour should change.');
+  const saved = all.some(m => !(/** @type {any} */ (m).drafted));
+  lines.push(saved
+    ? 'Change these states only as the tables say; ask `sm on <machine> <state> <event>` or `sm paths` before writing async code, and edit the table first when the behaviour should change.'
+    : 'Ask `sm on <machine> <state> <event>` or `sm paths` before writing async code; after the edit, sm says what changed and whether a late answer can now land where it should not.');
   return {
-    machines: all.map(m => ({ id: m.id, file: m.file, code: m.code, form: m.form })),
+    machines: all.map(m => ({ id: m.id, file: m.file, code: m.code, form: m.form, ...(/** @type {any} */ (m).drafted ? { drafted: true } : {}) })),
     systems: related.map(s => ({ id: s.id, file: s.file })),
     text: `sm: ${file} holds state machines. What they may do:\n${lines.join('\n')}`,
   };
@@ -67,7 +74,9 @@ export function behaviour(diffs) {
   if (!diffs.length) return null;
   const lines = [];
   for (const d of diffs) {
-    if (d.change !== 'changed') { lines.push(`\`${d.id}\` is ${d.change === 'added' ? 'a new machine' : 'gone'}.`); continue; }
+    // a drafted machine (spec 25) is named as the code names its value, in its file
+    const name = d.name ? `\`${d.name}\` in ${d.code}` : `\`${d.id}\``;
+    if (d.change !== 'changed') { lines.push(`${name} is ${d.change === 'added' ? 'a new machine' : 'gone'}.`); continue; }
     const out = [];
     for (const s of d.states.added) out.push(`adds state \`${s}\``);
     for (const s of d.states.removed) out.push(`removes state \`${s}\``);
@@ -80,7 +89,7 @@ export function behaviour(diffs) {
     for (const f of d.flights.added) out.push(`adds flight \`${f}\``);
     for (const f of d.flights.removed) out.push(`removes flight \`${f}\``);
     for (const f of d.flights.changed) out.push(`makes flight \`${f.name}\`'s late answer ${f.to === 'drop' ? 'dropped' : 'handed off'} (was ${f.from === 'drop' ? 'dropped' : 'handed off'})`);
-    if (out.length) lines.push(`This edit ${out.join('; ')} in \`${d.id}\`.`);
+    if (out.length) lines.push(`This edit ${out.join('; ')} in ${name}.`);
   }
   return lines.length ? `sm: what this edit changed in behaviour, against HEAD:\n${lines.join('\n')}` : null;
 }

@@ -8,7 +8,7 @@
 import { finding, listed, kebab, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, keyName, isStringLiteral, topLevelClass, isReference } from './parse.mjs';
 import { findOwner, topLevelFunctions, reactFields } from './machine.mjs';
-import { handedOn, nameOf, refsOf, guardedBy } from './pins.mjs';
+import { handedOn, nameOf, refsOf, guardedBy, runsNow } from './pins.mjs';
 import { fieldOf, rebinds, setterCall, ownerNames } from './lint.mjs';
 import { shadowedIdentifiers } from './scope.mjs';
 import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchArm, TAGS, isWait, armOf } from './schemas.mjs';
@@ -119,7 +119,8 @@ const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S
   /** The nearest function the node runs in, and the member or top-level statement it belongs to. @param {Node[]} parents */
   const where = (parents) => {
     let fn = null;
-    for (let i = parents.length - 1; i >= 0; i--) if (isFunction(parents[i])) { fn = parents[i]; break; }
+    // a callback run at once (\`runInAction(() => …)\`, \`flushSync\`, an array method) is its caller's code
+    for (let i = parents.length - 1; i >= 0; i--) if (isFunction(parents[i]) && !runsNow(parents[i], parents.slice(0, i))) { fn = parents[i]; break; }
     const body = isFn && owner.node.body?.type === 'BlockStatement' ? owner.node.body.body : null;
     const site = isClass ? parents.find(p => members.includes(p)) : body ? parents.find(p => body.includes(p)) : parents.find(p => parsed.program.body.includes(p));
     return { fn, site: site ?? owner.node };
@@ -314,7 +315,7 @@ const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S
     // (the dock's `#health = next`).
     // A store's field (MobX: the class makes itself observable) is steered on by the components that watch it, in other
     // files: a phase it moves through around an await (\`loading\` before it, \`ready\` after) is a machine there too.
-    const byLiterals = written.size >= 2 && literalWrites >= 2 && (steered.length > 0 || (isClass && observed && aroundAwait(f)));
+    const byLiterals = written.size >= 2 && literalWrites >= 2 && (steered.length > 0 || (isClass && observed && aroundAwait(f, stringsOf)));
     const byCompare = stringsOf(f.init).length === 1 && f.compared.size >= 2 && f.writes.length >= 2;
     if (!byLiterals && !byCompare) continue;
     const states = [...new Set([...written, ...f.compared])].sort(cmp);
@@ -323,7 +324,7 @@ const stringsOf = (/** @type {Node | null | undefined} */ v) => plainValues(v, S
     if (states.some(prose)) continue;
     if (history && !history(f, states.length, w => stringsOf(w.value).length > 0)) continue;
     const r = report(at(f), `phase:${f.name}`,
-      `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}.`);
+      `\`${ref(f.name)}\` is a machine without a table${besideText}: it holds ${listed(states)}, is written from ${f.writes.length} places and ${f.compared.size ? `steered on by ${f.compared.size} comparison${f.compared.size > 1 ? 's' : ''}` : 'watched from other files (the class is observable)'}.`);
     r._states = states;   // for \`sm draft\` (18.5): the values read here, setter functions included
     out.push(r);
   }
@@ -745,16 +746,20 @@ function observable(cls) {
   return found;
 }
 
-/** The field is written as a string before an await in a function and as another string after it, in the same one. @param {Field} f */
-function aroundAwait(f) {
+/** The field is written as a string before an await in a function and as another string after it, in the same one. @param {Field} f @param {(v: Node | null | undefined) => string[]} values */
+function aroundAwait(f, values) {
   for (const a of f.writes) {
-    if (!a.fn || !stringsOf(a.value).length) continue;
+    const va = values(a.value);
+    if (!a.fn || !va.length) continue;
     for (const b of f.writes) {
-      if (b === a || b.fn !== a.fn || b.node.start <= a.node.end || !stringsOf(b.value).length) continue;
+      const vb = values(b.value);
+      // another string after it: the same value written twice is no move
+      if (b === a || b.fn !== a.fn || b.node.start <= a.node.end || !vb.length || vb.every(v => va.includes(v))) continue;
       let waits = false;
       walk(/** @type {Node} */ (a.fn), (n) => {
         if (n !== a.fn && isFunction(n)) return false;
-        if (n.type === 'AwaitExpression' && n.start >= a.node.end && n.end <= b.node.start) waits = true;
+        // an await, or a \`yield\` in a MobX \`flow\` generator
+        if ((n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && a.fn?.generator)) && n.start >= a.node.end && n.end <= b.node.start) waits = true;
       });
       if (waits) return true;
     }

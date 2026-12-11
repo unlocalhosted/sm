@@ -105,9 +105,9 @@ function repoPrefix(root) {
  * `check` served the file). `invalid` groups the format findings by the file they are in (a code file or a sidecar).
  * @param {Env} env
  */
-async function loadMachines(env) {
+async function loadMachines(env, opts = {}) {
   const files = await discover(env.root, env.config);
-  const { codeMap, orphans } = await loadAll(env);
+  const { codeMap, orphans, sidecars } = await loadAll(env);
   const { machines, findings, entries } = await collect(env, { files: filesWithMachines(env.root, files, codeMap), lint: false, codeMap, orphans });
   /** @type {Map<string, any[]>} */
   const invalid = new Map();
@@ -115,6 +115,13 @@ async function loadMachines(env) {
   for (const f of findings) if ((f.rule.startsWith('sm/machine-') || f.rule === 'sm/parse') && f.level === 'error') invalid.set(f.file, [...(invalid.get(f.file) ?? []), f]);
   for (const [file, list] of invalid) invalid.set(file, sortFindings(list));
   duplicateIds(machines, invalid);
+  // spec 25: the machines with no saved table, drafted as \`check\` drafts them, for the commands that read machines; marked
+  // \`drafted\` and placed at their code (they have no file of their own), and never put in the index
+  if (opts.drafts) {
+    const { repoDrafts } = await import('./virtual.mjs');
+    // \`drafts\` may name the files to draft in (one file's contract), or be \`true\` for all of them
+    for (const m of await repoDrafts(env, Array.isArray(opts.drafts) ? files.filter(f => /** @type {string[]} */ (opts.drafts).includes(f)) : files, codeMap, [...machines.map(x => x.id), ...sidecars.map(x => x.name)])) machines.push(/** @type {any} */ ({ ...m, file: m.code, drafted: true }));
+  }
   machines.sort((a, b) => cmp(a.id, b.id) || cmp(a.file, b.file) || a.line - b.line);
   return { machines, invalid, findings, entries };
 }
@@ -167,7 +174,12 @@ export function updateIndex(env, machines, entries, whole) {
 function machineById(machines, id) {
   const valid = machines.filter(m => m.canonical);
   const m = valid.find(m => m.id === id);
-  if (!m) throw new UsageError('unknown-machine', `No machine \`${id}\`. Machines: ${valid.map(m => m.id).join(', ') || '(none)'}.`);
+  if (!m) {
+    // a codebase can have hundreds once tables are drafted (spec 25): the nearest names, then the count
+    const near = valid.map(x => x.id).filter(x => x.includes(id) || id.includes(x) || x.split('-')[0] === id.split('-')[0]).slice(0, 10);
+    const ids = valid.length <= 30 ? valid.map(x => x.id).join(', ') : `${(near.length ? near : valid.slice(0, 10).map(x => x.id)).join(', ')} and ${valid.length - (near.length || 10)} more (\`sm list\` shows them all)`;
+    throw new UsageError('unknown-machine', `No machine \`${id}\`. Machines: ${ids || '(none)'}.`);
+  }
   return m;
 }
 
@@ -197,7 +209,10 @@ async function oneMachine(env, id) {
   }
   const { machines, entries } = await loadMachines(env);
   updateIndex(env, machines, entries, true);
-  return machineById(machines, id);
+  if (machines.some(m => m.canonical && m.id === id)) return machineById(machines, id);
+  // not a saved table: one drafted in memory (spec 25)
+  const all = await loadMachines(env, { drafts: true });
+  return machineById(all.machines, id);
 }
 
 /**
@@ -252,12 +267,23 @@ async function hook(env, cwd, flags, check) {
 async function committedKeys(env, rel) {
   let text;
   try { text = execFileSync('git', ['show', `HEAD:${rel}`], { cwd: env.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch { return existsSyncHead(env.root) ? new Map() : null; }
-  const { findings } = await analyzeCached(env.cache, rel, text, true);
+  let { findings } = await analyzeCached(env.cache, rel, text, true);
   /** @type {Map<string, number>} */
   const out = new Map();
   // at the project's own levels (spec 24.2), as the check of the edit is
-  const levels = /** @type {Record<string, string>} */ (env.config.rules ?? {});
+  const levels = /** @type {Record<string, string>} */ ({ 'sm/implicit-machine': 'off', ...(env.config.rules ?? {}) });
+  // spec 25: the committed file's drafted tables, proved as a check proves them: their races were there before the edit,
+  // and a late-answer the model cleared there was not
+  const { committedStale } = await import('./virtual.mjs');
+  const { codeMap, sidecars } = await loadAll(env);
+  const head = await committedStale(env, rel, text, codeMap, sidecars.map(s => s.name));
+  findings = findings.filter((/** @type {any} */ f) => {
+    if (f.rule !== 'sm/late-answer') return true;
+    const [, , sc, detail] = f.key.split('|');
+    return !head.kept.some(k => k.names.includes(detail) && (!k.scope || sc === k.scope || sc.startsWith(`${k.scope}.`)));
+  });
   for (const f of findings) if ((levels[f.rule] ?? f.level) === 'error') { const k = f.key.replace(/\|\d+$/, ''); out.set(k, (out.get(k) ?? 0) + 1); }
+  if ((levels['sm/stale-answer'] ?? 'error') === 'error') for (const k of head.stale) out.set(k, (out.get(k) ?? 0) + 1);
   return out;
 }
 /** A repository with a HEAD: a file missing from it is new, so all its findings are the edit's. @param {string} root */
@@ -284,6 +310,9 @@ async function behaviourOf(env, cwd, file) {
       working: async () => { const r = await loadMachines(env); return r.machines; },
       analyze: (f, text) => analyzeCached(env.cache, f, text, false),
     });
+    // spec 25.5: what the edit did to the file's drafted machines too
+    const { draftedDiff } = await import('./virtual.mjs');
+    diffs.push(...await draftedDiff(env, 'HEAD', [rel], await includeMatcher(env.config), new Set(diffs.map(d => d.id))));
     return behaviour(diffs);
   } catch { return null; }   // no git, no HEAD: the findings still stand on their own
 }
@@ -305,7 +334,8 @@ async function contract(env, cwd, args, flags) {
   }
   if (!target) throw new UsageError('bad-args', '`contract` needs a file: sm contract <file> (spec 19.3).');
   const rel = relPath(env.root, cwd, target);
-  const { machines } = await loadMachines(env);
+  // spec 25: the file's drafted machines too, so an agent reads what its code already does before editing it
+  const { machines } = await loadMachines(env, { drafts: [rel] });
   const systems = await systemsOf(env, machines);
   const { contractOf } = await import('./contract.mjs');
   const c = contractOf(rel, /** @type {any} */ (machines), /** @type {any} */ (systems));
@@ -774,11 +804,11 @@ async function run(env, command, args, flags, cwd, argv) {
   const { root, config } = env;
   if (command === 'list') {
     asked(env.log, argv, null);
-    const { machines, invalid, entries } = await loadMachines(env);
-    updateIndex(env, machines, entries, true);
+    const { machines, invalid, entries } = await loadMachines(env, { drafts: true });
+    updateIndex(env, machines.filter(m => !(/** @type {any} */ (m).drafted)), entries, true);
     emit({
       command, schema: 1,
-      machines: machines.filter(m => m.canonical).map(m => ({ ...summary(/** @type {any} */ (m.canonical)), code: m.code, file: m.file, form: m.form, line: m.line, promises: (m.canonical?.promises ?? []).map(p => p.name) })),
+      machines: machines.filter(m => m.canonical).map(m => ({ ...summary(/** @type {any} */ (m.canonical)), code: m.code, file: m.file, form: m.form, line: m.line, promises: (m.canonical?.promises ?? []).map(p => p.name), ...(/** @type {any} */ (m).drafted ? { drafted: true } : {}) })),
       systems: (await systemsOf(env, machines)).map(s => ({ id: s.id, file: s.file, about: s.about, machines: s.machines, links: s.links.length, promises: s.promises.map(p => p.name), valid: s.valid, findings: s.findings.length })),
       invalid: [...invalid].sort((a, b) => cmp(a[0], b[0])).map(([file, findings]) => ({ file, findings })),
     });
@@ -789,6 +819,11 @@ async function run(env, command, args, flags, cwd, argv) {
     const { machines, findings, entries } = await loadMachines(env);
     updateIndex(env, machines, entries, true);
     let ids = machines.filter(m => m.canonical).map(m => m.id);
+    if (args[0] && !machines.some(m => m.canonical && m.id === args[0])) {
+      // a drafted machine (spec 25) has no gaps of its own to report: what its draft leaves open is \`sm draft\`'s to say
+      const drafted = (await loadMachines(env, { drafts: true })).machines.find(m => m.canonical && m.id === args[0]);
+      if (drafted) throw new UsageError('unknown-machine', `\`${args[0]}\` has no saved table: sm drafts it from ${drafted.code} on each run. \`sm draft ${drafted.code}\` says what that draft leaves open, and \`--write\` saves it.`);
+    }
     if (args[0]) ids = [machineById(machines, args[0]).id];
     const graph = sortFindings(findings.filter(f => f.rule.startsWith('sm/graph-') && ids.includes(f.machine)));
     emit({ command, findings: graph, schema: 1 });
@@ -807,12 +842,12 @@ async function run(env, command, args, flags, cwd, argv) {
   if (command === 'show' || command === 'on' || command === 'paths') {
     asked(env.log, argv, args[0] ?? null);
     if (!args[0]) {
-      const { machines } = await loadMachines(env);
+      const { machines } = await loadMachines(env, { drafts: true });
       throw new UsageError('unknown-machine', `\`${command}\` needs a machine id. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}.`);
     }
     const m = await oneMachine(env, args[0]);
     const c = /** @type {import('./machine.mjs').Canonical} */ (m.canonical);
-    if (command === 'show') { emit({ command, machine: { ...c, code: m.code, file: m.file, line: m.line }, schema: 1 }); return 0; }
+    if (command === 'show') { emit({ command, machine: { ...c, code: m.code, file: m.file, line: m.line, ...(/** @type {any} */ (m).drafted ? { drafted: true } : {}) }, schema: 1 }); return 0; }
     if (!args[1]) throw new UsageError('unknown-state', `\`${command}\` needs a state. States: ${c.states.map(s => s.name).join(', ')}.`);
     requireState(c, args[1]);
     if (command === 'on') {
@@ -836,7 +871,7 @@ async function run(env, command, args, flags, cwd, argv) {
     const advice = flags.advice ? 0 : answer.findings.filter((/** @type {any} */ f) => f.level === 'advice').length;
     const notes = [answer.suppressed ? `${answer.suppressed} known, in the baseline` : '', answer.ignored ? `${answer.ignored} dismissed, in ${IGNORED}` : '', advice ? `${advice} advice, listed with --advice` : ''].filter(Boolean);
     const known = notes.length ? ` (${notes.join('; ')})` : '';
-    const first = env.setupless ? 'sm: no .state/ here, so this ran on sm\'s defaults and wrote nothing. `sm init` keeps a table per machine, a baseline and the hooks.\n' : '';
+    const first = env.setupless ? 'sm: no .state/ here, so this ran on sm\'s defaults and wrote nothing. `sm init` keeps a baseline and the hooks.\n' : '';
     if (format === 'text') {
       process.stdout.write(first + (shown.length ? textOf(shown, `sm: ${shown.length} finding${shown.length > 1 ? 's' : ''}${known}:`) : `sm: no findings${known}.\n`));
       return code;
@@ -863,7 +898,9 @@ async function run(env, command, args, flags, cwd, argv) {
     // spec 25: the machines with no saved table too, drafted in memory as \`check\` drafts them
     const { repoDrafts } = await import('./virtual.mjs');
     const { codeMap, sidecars } = await loadAll(env);
-    const machines = [...saved, ...await repoDrafts(env, await discover(root, env.config), codeMap, sidecars)];
+    // only when asked for every machine, or for one no saved table has
+    const want = !args.length || args.some(id => !saved.some(m => m.canonical && m.id === id));
+    const machines = want ? [...saved, ...await repoDrafts(env, await discover(root, env.config), codeMap, [...saved.map(m => m.id), ...sidecars.map(x => x.name)], { flightsOnly: !args.length })] : saved;
     const systems = await systemsOf(env, machines);
     for (const id of args) if (!machines.some(m => m.canonical && m.id === id) && !systems.some(s => s.id === id)) {
       throw new UsageError('unknown-machine', `No machine or system \`${id}\`. Machines: ${machines.filter(m => m.canonical).map(m => m.id).join(', ') || '(none)'}. Systems: ${systems.map(s => s.id).join(', ') || '(none)'}.`);
@@ -881,7 +918,7 @@ async function run(env, command, args, flags, cwd, argv) {
   if (command === 'reach') {
     asked(env.log, argv, null);
     if (!args.length) throw new UsageError('bad-args', '`reach` needs machines: sm reach <machine…> (spec 20).');
-    const { machines } = await loadMachines(env);
+    const { machines } = await loadMachines(env, { drafts: true });
     const { reach } = await import('./reach.mjs');
     const out = [];
     for (const id of args) {
@@ -957,6 +994,10 @@ async function run(env, command, args, flags, cwd, argv) {
       working: async () => { const r = await loadMachines(env); updateIndex(env, r.machines, r.entries, true); return r.machines; },
       analyze: (file, text) => analyzeCached(env.cache, file, text, false),
     });
+    // spec 25.5: the machines with no saved table, drafted at the ref and now, in the files the change touched
+    const { draftedDiff } = await import('./virtual.mjs');
+    machines.push(...await draftedDiff(env, args[0], files, included, new Set(machines.map(m => m.id))));
+    machines.sort((a, b) => cmp(a.id, b.id));
     if (flags.text) {
       // one paragraph per table the range changed, for a job summary
       const { behaviour } = await import('./contract.mjs');

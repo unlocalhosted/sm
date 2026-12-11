@@ -144,7 +144,10 @@ export async function sync({ env, cwd, files, flags, check, helpers }) {
     actions.push({ id, action: 'drafted', file: d.file });
   }
   actions.sort((a, b) => cmp(a.action, b.action) || cmp(a.id, b.id));
-  if (!flags.check && writes.size) {
+  // spec 25.2: generated.json marks a project that keeps generated tables; only such a project (or \`--tables\`) writes it,
+  // so re-binding one hand-saved table never turns the project into one
+  const keeps = existsSync(join(root, GENERATED)) || !!flags.tables;
+  if (!flags.check && (writes.size || (flags.tables && !existsSync(join(root, GENERATED))))) {
     mkdirSync(dir, { recursive: true });
     const tables = { ...manifest.tables };
     for (const [path, t] of writes) {
@@ -154,9 +157,9 @@ export async function sync({ env, cwd, files, flags, check, helpers }) {
       // a sidecar sync wrote is sync's; an edited one it only re-bound stays the person's
       if (mine.has(id) || !sidecars.has(id)) tables[id] = hashOf(t);
     }
-    writeFileSync(join(root, GENERATED), text({ schema: 1, tables: Object.fromEntries(Object.entries(tables).sort(([a], [b]) => cmp(a, b))) }));
+    if (keeps) writeFileSync(join(root, GENERATED), text({ schema: 1, tables: Object.fromEntries(Object.entries(tables).sort(([a], [b]) => cmp(a, b))) }));
     if (flags.stage) {
-      const paths = [...writes.keys(), GENERATED];
+      const paths = [...writes.keys(), ...(keeps ? [GENERATED] : [])];
       try { execFileSync('git', ['add', '--all', '--', ...paths], { cwd: root, stdio: 'ignore' }); } catch { /* not a repository */ }
     }
   }

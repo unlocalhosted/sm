@@ -20,28 +20,32 @@ const text = (/** @type {any} */ table) => JSON.stringify(table, null, 2) + '\n'
  * @param {{ root: string, config: { mode: string }, cache: import('./cache.mjs').Cache }} env
  * @param {any[]} findings the run's findings: its `sm/implicit-machine` ones say which values have no table
  * @param {Map<string, Machine[]>} codeMap the saved tables, by the code file they bind
- * @param {Machine[]} saved every saved table (their ids are taken)
+ * @param {Iterable<string>} saved the ids already taken (saved tables and in-file machines)
+ * @param {(f: string) => string | null} [read] the code's text (a ref's, for \`sm diff\`)
+ * @param {{ flightsOnly?: boolean }} [opts] flightsOnly: only tables with a flight or a promise (what the model checks)
  * @returns {Promise<Machine[]>}
  */
-export async function virtualTables(env, findings, codeMap, saved) {
+export async function virtualTables(env, findings, codeMap, saved, read = (/** @type {string} */ f) => existsSync(join(env.root, f)) ? readFileSync(join(env.root, f), 'utf8') : null, opts = {}) {
   const reported = findings.filter(f => f.rule === 'sm/implicit-machine');
   if (!reported.length) return [];
   const { draftFile } = await import('./draft.mjs');
   const { answers } = await import('./sync.mjs');
-  const taken = new Set(saved.map(s => s.name));
+  const taken = new Set(saved);
   /** @type {Map<string, any[]>} */
   const byFile = new Map();
   for (const f of reported) byFile.set(f.file, [...(byFile.get(f.file) ?? []), f]);
   /** @type {Machine[]} */
   const out = [];
   for (const file of [...byFile.keys()].sort(cmp)) {
-    const abs = join(env.root, file);
-    if (!existsSync(abs)) continue;
-    const code = readFileSync(abs, 'utf8');
+    const code = read(file);
+    if (code === null) continue;
     const bound = codeMap.get(file) ?? [];
-    const drafts = await cachedDrafts(env, file, code, bound, () => draftFile(file, code, env.config.mode, new Set(taken), bound, { reported: true }));
+    // drafted with no ids taken, so what is cached is the file's own (numbering across files is this run's, below)
+    const drafts = await cachedDrafts(env, file, code, bound, () => draftFile(file, code, env.config.mode, new Set(), bound, { reported: true }));
     for (const d of drafts) {
-      if (!(/** @type {any[]} */ (byFile.get(file))).some(f => answers(d, f))) continue;
+      if (opts.flightsOnly && !Object.values(d.table.states ?? {}).some((/** @type {any} */ st) => st.flight) && !d.table.promises?.length) continue;
+      const said = (/** @type {any[]} */ (byFile.get(file))).find(f => answers(d, f));
+      if (!said) continue;
       let id = d.id;
       for (let n = 2; taken.has(id); n++) id = `${d.id}-${n}`;
       taken.add(id);
@@ -50,6 +54,8 @@ export async function virtualTables(env, findings, codeMap, saved) {
       m.text = t;
       if (!m.table || m.code !== file) continue;
       /** @type {any} */ (m).virtual = true;
+      // where the value is in the code (the line sm reported it on), not a line of the table's text
+      /** @type {any} */ (m).codeLine = said.line;
       out.push(m);
     }
   }
@@ -82,16 +88,17 @@ async function cachedDrafts(env, file, code, bound, make) {
  * @param {any[]} findings @param {Map<string, Machine[]>} codeMap @param {Machine[]} saved
  * @returns {Promise<import('./cache.mjs').Slim[]>}
  */
-export async function draftedMachines(env, findings, codeMap, saved) {
+export async function draftedMachines(env, findings, codeMap, saved, read = (/** @type {string} */ f) => readFileSync(join(env.root, f), 'utf8'), opts = {}) {
   const { analyzeCached } = await import('./cache.mjs');
-  const drafted = await virtualTables(env, findings, codeMap, saved);
+  const drafted = await virtualTables(env, findings, codeMap, saved, read, opts);
   /** @type {import('./cache.mjs').Slim[]} */
   const out = [];
   for (const file of [...new Set(drafted.map(m => /** @type {string} */ (m.code)))].sort(cmp)) {
     const vs = drafted.filter(m => m.code === file);
-    const r = await analyzeCached(env.cache, file, readFileSync(join(env.root, file), 'utf8'), false, { mode: env.config.mode, sidecars: [...(codeMap.get(file) ?? []), ...vs] });
-    const ids = new Set(vs.map(v => v.name));
-    out.push(...r.machines.filter(m => m.canonical && ids.has(m.id)));
+    const r = await analyzeCached(env.cache, file, /** @type {string} */ (read(file)), false, { mode: env.config.mode, sidecars: [...(codeMap.get(file) ?? []), ...vs] });
+    const lines = new Map(vs.map(v => [v.name, /** @type {any} */ (v).codeLine]));
+    // placed at their code: they have no file of their own (what \`sm prove\` and a finding the model cannot place show)
+    out.push(...r.machines.filter(m => m.canonical && lines.has(m.id)).map(m => ({ ...m, file: /** @type {string} */ (m.code), line: lines.get(m.id) ?? m.line })));
   }
   return out;
 }
@@ -101,12 +108,95 @@ export async function draftedMachines(env, findings, codeMap, saved) {
  * \`check\` read them already) for the values with no table.
  * @param {any} env @param {string[]} files @param {Map<string, Machine[]>} codeMap @param {Machine[]} saved
  */
-export async function repoDrafts(env, files, codeMap, saved) {
+export async function repoDrafts(env, files, codeMap, saved, opts = {}) {
   const { analyzeCached } = await import('./cache.mjs');
   const findings = [];
   for (const file of files) {
     const r = await analyzeCached(env.cache, file, readFileSync(join(env.root, file), 'utf8'), true, { mode: env.config.mode, sidecars: codeMap.get(file) ?? [] });
     findings.push(...r.findings.filter(f => f.rule === 'sm/implicit-machine'));
   }
-  return draftedMachines(env, findings, codeMap, saved);
+  return draftedMachines(env, findings, codeMap, saved, undefined, opts);
+}
+
+/**
+ * What a change did to the drafted machines (spec 25.5): for each code file that differs between \`ref\` and the working
+ * tree (of \`files\`, when named), its drafted machines at the ref and now, matched by the value they bind (their ids are
+ * the run's), in \`sm diff\`'s shape.
+ * @param {any} env @param {string} ref @param {string[]} files @param {(f: string) => boolean} included
+ * @param {Set<string>} savedIds ids a saved table already reports
+ */
+export async function draftedDiff(env, ref, files, included, savedIds) {
+  const { git, showMany, tableDiff, emptyDiff } = await import('./diff.mjs');
+  const { analyzeCached } = await import('./cache.mjs');
+  const { loadAll } = await import('./collect.mjs');
+  const changed = git(env.root, ['diff', '--name-only', '--relative', ref, '--']).split('\n').filter(Boolean)
+    .filter(f => included(f) && (!files.length || files.includes(f))).sort(cmp);
+  if (!changed.length) return [];
+  const { codeMap, sidecars } = await loadAll(env);
+  const atRef = showMany(env.root, ref, changed);
+  /** @param {(f: string) => string | null} read */
+  const side = async (read) => {
+    const findings = [];
+    for (const file of changed) {
+      const text = read(file);
+      if (text === null) continue;
+      const r = await analyzeCached(env.cache, file, text, true, { mode: env.config.mode, sidecars: codeMap.get(file) ?? [] });
+      findings.push(...r.findings.filter((/** @type {any} */ f) => f.rule === 'sm/implicit-machine'));
+    }
+    /** @type {Map<string, { id: string, c: any }>} */
+    const out = new Map();
+    for (const m of await draftedMachines(env, findings, codeMap, sidecars.map(x => x.name), read)) {
+      const c = /** @type {any} */ (m.canonical);
+      const names = c.field ? [c.field] : (c.flags ?? []);
+      const name = names.map((/** @type {string} */ n) => c.function ? `${c.function}().${n}` : c.owner === 'module' ? n : `${c.owner}.${n}`).join(', ');
+      out.set(`${m.code}|${c.function ?? c.owner}|${names.join(',')}|${c.tag ?? ''}`, { id: m.id, c, name, code: m.code });
+    }
+    return out;
+  };
+  const before = await side(f => atRef.has(f) ? /** @type {string} */ (atRef.get(f)) : null);
+  const after = await side(f => existsSync(join(env.root, f)) ? readFileSync(join(env.root, f), 'utf8') : null);
+  const out = [];
+  for (const k of [...new Set([...before.keys(), ...after.keys()])].sort(cmp)) {
+    const a = before.get(k), b = after.get(k);
+    const id = (b ?? a)?.id ?? k;
+    if (savedIds.has(id)) continue;
+    const strip = (/** @type {any} */ c) => JSON.stringify({ ...c, id: null });
+    const where = { drafted: true, name: (b ?? a)?.name, code: (b ?? a)?.code };
+    if (a && b) { if (strip(a.c) !== strip(b.c)) out.push({ change: 'changed', id, ...where, ...tableDiff(a.c, b.c) }); }
+    else out.push({ change: a ? 'removed' : 'added', id, ...where, ...emptyDiff() });
+  }
+  return out;
+}
+
+/**
+ * The stale-answer keys the drafted tables of one file had as committed (spec 25.1), so the edit hook does not blame an
+ * edit for a race that was there before it. Drafted, proved and keyed as \`check\` keys them, from the committed text.
+ * @param {any} env @param {string} rel @param {string} text the file at HEAD @param {Map<string, Machine[]>} codeMap
+ * @param {Iterable<string>} taken
+ * @returns {Promise<{ stale: string[], kept: { scope: string | null, names: string[] }[] }>} the stale-answer keys (without
+ *   their ordinal), and the values whose late answers the model proved cannot land (their pattern late-answers step aside)
+ */
+export async function committedStale(env, rel, text, codeMap, taken) {
+  const { analyzeCached } = await import('./cache.mjs');
+  const { prove } = await import('./tla.mjs');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const read = (/** @type {string} */ f) => f === rel ? text : null;
+  const r = await analyzeCached(env.cache, rel, text, true, { mode: env.config.mode, sidecars: codeMap.get(rel) ?? [] });
+  const machines = await draftedMachines(env, r.findings.filter((/** @type {any} */ f) => f.rule === 'sm/implicit-machine'), codeMap, taken, read, { flightsOnly: true });
+  if (!machines.length) return { stale: [], kept: [] };
+  const models = mkdtempSync(join(tmpdir(), 'sm-head-'));
+  try {
+    /** @type {string[]} */ const stale = [];
+    /** @type {{ scope: string | null, names: string[] }[]} */ const kept = [];
+    for (const res of await prove(env.root, machines, machines.map(m => m.id), [], { prover: env.config.prover ?? 'everystate', cache: false, models, read })) {
+      const c = /** @type {any} */ (machines.find(m => m.id === res.id)?.canonical);
+      if (!c) continue;
+      const names = c.field ? [c.field] : (c.flags ?? []);
+      const builtin = (res.checks ?? []).find((/** @type {any} */ ch) => ch.kind === 'builtin');
+      if (builtin?.status === 'broken') stale.push(`sm/stale-answer|${rel}|${c.function ?? c.owner ?? 'module'}|${c.tag ? `${names.join(',')}:${c.tag}` : names.join(',')}`);
+      else if (builtin?.status === 'kept' && res.answers && res.unguarded) kept.push({ scope: c.function ?? (c.owner === 'module' ? null : c.owner), names });
+    }
+    return { stale, kept };
+  } finally { rmSync(models, { recursive: true, force: true }); }
 }
