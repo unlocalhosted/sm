@@ -89,7 +89,7 @@ export function showMany(root, ref, files) {
   /** @type {Map<string, string>} */
   const out = new Map();
   if (!files.length) return out;
-  const raw = execFileSync('git', ['cat-file', '--batch'], { cwd: root, input: files.map(f => `${ref}:${f}`).join('\n') + '\n', maxBuffer: 512 * 1024 * 1024 });
+  const raw = execFileSync('git', ['cat-file', '--batch'], { cwd: root, input: files.map(f => `${ref}:./${f}`).join('\n') + '\n', maxBuffer: 512 * 1024 * 1024 });
   let at = 0;
   for (const f of files) {
     const nl = raw.indexOf(10, at);

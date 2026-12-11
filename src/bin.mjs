@@ -245,7 +245,7 @@ async function hook(env, cwd, flags, check) {
     const changed = await behaviourOf(env, cwd, file);
     // spec 22.3: the findings this edit brought, against the file as committed; the ones that were there before are
     // counted, not listed, so an agent fixes what it did and is not sent after old debt
-    const before = await committedKeys(env, rel);
+    const before = await committedKeys(env, rel, own);
     const errors = answer.findings.filter((/** @type {any} */ f) => f.level === 'error');
     // a stale-answer stands for the late-answer the committed file already had (spec 22.5): it was there before
     const mine = before ? errors.filter((/** @type {any} */ f) => !takeKey(before, f.key) && !(replaced?.get(f.key) ?? []).some((/** @type {string} */ k) => takeKey(before, k))) : errors;
@@ -264,7 +264,7 @@ async function hook(env, cwd, flags, check) {
 }
 
 /** The error keys of the file as committed, analysed alone, as a multiset (key without its ordinal → count), or null with no HEAD. @param {Env} env @param {string} rel */
-async function committedKeys(env, rel) {
+async function committedKeys(env, rel, flags = {}) {
   let text;
   try { text = execFileSync('git', ['show', `HEAD:${rel}`], { cwd: env.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch { return existsSyncHead(env.root) ? new Map() : null; }
   let { findings } = await analyzeCached(env.cache, rel, text, true);
@@ -274,14 +274,12 @@ async function committedKeys(env, rel) {
   const levels = /** @type {Record<string, string>} */ ({ 'sm/implicit-machine': 'off', ...(env.config.rules ?? {}) });
   // spec 25: the committed file's drafted tables, proved as a check proves them: their races were there before the edit,
   // and a late-answer the model cleared there was not
+  // (with \`--no-prove\` the check of the edit proves nothing, so neither does this)
   const { committedStale } = await import('./virtual.mjs');
   const { codeMap, sidecars } = await loadAll(env);
-  const head = await committedStale(env, rel, text, codeMap, sidecars.map(s => s.name));
-  findings = findings.filter((/** @type {any} */ f) => {
-    if (f.rule !== 'sm/late-answer') return true;
-    const [, , sc, detail] = f.key.split('|');
-    return !head.kept.some(k => k.names.includes(detail) && (!k.scope || sc === k.scope || sc.startsWith(`${k.scope}.`)));
-  });
+  const head = flags['no-prove'] ? { stale: [], kept: [] }
+    : await committedStale(env, rel, text, codeMap, [...(await loadMachines(env)).machines.map(m => m.id), ...sidecars.map(s => s.name)], typeof flags.prover === 'string' ? { prover: flags.prover } : {});
+  findings = findings.filter((/** @type {any} */ f) => f.rule !== 'sm/late-answer' || !head.kept.some(k => k.lines.includes(f.line) && k.names.includes(f.key.split('|')[3])));
   for (const f of findings) if ((levels[f.rule] ?? f.level) === 'error') { const k = f.key.replace(/\|\d+$/, ''); out.set(k, (out.get(k) ?? 0) + 1); }
   if ((levels['sm/stale-answer'] ?? 'error') === 'error') for (const k of head.stale) out.set(k, (out.get(k) ?? 0) + 1);
   return out;
@@ -335,7 +333,10 @@ async function contract(env, cwd, args, flags) {
   if (!target) throw new UsageError('bad-args', '`contract` needs a file: sm contract <file> (spec 19.3).');
   const rel = relPath(env.root, cwd, target);
   // spec 25: the file's drafted machines too, so an agent reads what its code already does before editing it
-  const { machines } = await loadMachines(env, { drafts: [rel] });
+  let { machines } = await loadMachines(env, { drafts: [rel] });
+  // a drafted id is numbered across the repo: when the file has one, draft them all so the ids are the ones \`sm on\`
+  // and \`sm show\` use (drafts are cached per file, so this reads, but rarely drafts)
+  if (machines.some(m => /** @type {any} */ (m).drafted)) machines = (await loadMachines(env, { drafts: true })).machines;
   const systems = await systemsOf(env, machines);
   const { contractOf } = await import('./contract.mjs');
   const c = contractOf(rel, /** @type {any} */ (machines), /** @type {any} */ (systems));
@@ -795,7 +796,8 @@ async function ignore(env, cwd, args, flags) {
 /** The repo's systems, read against its valid machines (spec 16.3). @param {Env} env @param {any[]} machines */
 async function systemsOf(env, machines) {
   const { loadSystems } = await import('./systems.mjs');
-  return loadSystems(env.root, machines.filter(m => m.canonical).map(m => m.canonical));
+  // spec 25.1: systems name saved tables only (a drafted id is the run's choice)
+  return loadSystems(env.root, machines.filter(m => m.canonical && !m.drafted && !m.virtual).map(m => m.canonical));
 }
 
 /** @param {Env} env @param {string} command @param {string[]} args @param {Record<string, string | boolean>} flags @param {string} cwd @param {string[]} argv */
@@ -899,7 +901,8 @@ async function run(env, command, args, flags, cwd, argv) {
     const { repoDrafts } = await import('./virtual.mjs');
     const { codeMap, sidecars } = await loadAll(env);
     // only when asked for every machine, or for one no saved table has
-    const want = !args.length || args.some(id => !saved.some(m => m.canonical && m.id === id));
+    const savedSystems = args.length ? await systemsOf(env, saved) : [];
+    const want = !args.length || args.some(id => !saved.some(m => m.canonical && m.id === id) && !savedSystems.some(s => s.id === id));
     const machines = want ? [...saved, ...await repoDrafts(env, await discover(root, env.config), codeMap, [...saved.map(m => m.id), ...sidecars.map(x => x.name)], { flightsOnly: !args.length })] : saved;
     const systems = await systemsOf(env, machines);
     for (const id of args) if (!machines.some(m => m.canonical && m.id === id) && !systems.some(s => s.id === id)) {

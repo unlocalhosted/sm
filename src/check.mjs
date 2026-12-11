@@ -105,7 +105,8 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
       const ref = names.map((/** @type {string} */ n) => c.function ? `${c.function}().${n}` : scope === 'module' ? n : `${scope}.${n}`).join(', ');
       return [m.id, { code: /** @type {string} */ (m.code), scope, detail: c.tag ? `${names.join(',')}:${c.tag}` : names.join(','), ref }];
     }));
-    const systems = await loadSystems(root, every.filter(m => m.canonical).map(m => /** @type {import('./machine.mjs').Canonical} */ (m.canonical)));
+    // spec 25.1: systems name saved tables only
+    const systems = await loadSystems(root, every.filter(m => m.canonical && !drafted.has(m.id)).map(m => /** @type {import('./machine.mjs').Canonical} */ (m.canonical)));
     const mine = new Set([...machines, ...virtual].filter(m => m.code && codeFiles.has(m.code)).map(m => m.id));
     const inScope = systems.filter(s => !scoped || named.includes(s.file) || s.machines.some(id => mine.has(id)));
     for (const s of inScope) findings.push(...s.findings);
@@ -124,12 +125,13 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
         for (const ch of r.checks ?? []) {
           // spec 25.6: the model read where the answers land and found that none can land late (a way out turned off while
           // the request is out): its verdict stands over the pattern's late-answer for the same value
-          if (ch.status === 'kept' && ch.kind === 'builtin' && r.kind === 'machine' && r.answers && r.unguarded) {
+          // (only for the answers the model saw land: a late-answer at a line it did not model is not its to clear)
+          if (ch.status === 'kept' && ch.kind === 'builtin' && r.kind === 'machine' && r.answers && r.lands?.length) {
             const m = every.find(x => x.id === r.id);
             const c = m?.canonical;
             if (c && c.form === 'config' && m?.code) {
-              const names = c.field ? [c.field] : c.flags, scope = c.function ?? (c.owner === 'module' ? null : c.owner);
-              for (const f of findings.filter(f => { const [, , sc, detail] = f.key.split('|'); return f.rule === 'sm/late-answer' && f.file === m.code && names.includes(detail) && (!scope || sc === scope || sc.startsWith(`${scope}.`)); })) findings.splice(findings.indexOf(f), 1);
+              const names = c.field ? [c.field] : c.flags;
+              for (const f of findings.filter(f => f.rule === 'sm/late-answer' && f.file === m.code && r.lands.includes(f.line) && names.includes(f.key.split('|')[3]))) findings.splice(findings.indexOf(f), 1);
             }
           }
           if (ch.status === 'kept') continue;
@@ -160,8 +162,9 @@ export async function check({ env, cwd, files, flags, includeMatcher, relPath, s
             // (`sm/late-answer`, spec 21). Only here, where the model did report: with `--no-prove` the pattern still speaks.
             const code = r.kind === 'machine' ? every.find(x => x.id === r.id)?.code : null;
             if (c && c.form === 'config' && code && !flagForm) {
-              const names = c.field ? [c.field] : c.flags, scope = c.function ?? (c.owner === 'module' ? null : c.owner);
-              const same = (/** @type {any} */ f) => { const [, , sc, detail] = f.key.split('|'); return f.rule === 'sm/late-answer' && f.file === code && names.includes(detail) && (!scope || sc === scope || sc.startsWith(`${scope}.`)); };
+              // a module machine's late-answers are scoped \`module\` or \`module.<fn>\`, never the file's components
+              const names = c.field ? [c.field] : c.flags, scope = c.function ?? c.owner;
+              const same = (/** @type {any} */ f) => { const [, , sc, detail] = f.key.split('|'); return f.rule === 'sm/late-answer' && f.file === code && names.includes(detail) && (sc === scope || sc.startsWith(`${scope}.`)); };
               const gone = findings.filter(same);
               if (gone.length) { replaced.set(key, gone.map(f => f.key)); asides.set(key, gone); for (const f of gone) findings.splice(findings.indexOf(f), 1); }
             }

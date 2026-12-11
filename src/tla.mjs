@@ -14,7 +14,7 @@ import { shadowedIdentifiers } from './scope.mjs';
 import { camel, cmp } from './findings.mjs';
 import { checkModel, modelCache } from './model.mjs';
 import { loadProver } from './prover/index.mjs';
-import { waiterOf, guardedByRun, effectBody } from './pins.mjs';
+import { waiterOf, guardedByRun, effectBody, handedOn } from './pins.mjs';
 import { indexSchemas, plainValues, taggedValues, refCall, keepsTag, isWait } from './schemas.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
@@ -295,7 +295,7 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts) {
       // an answer's callback (\`.then\`, \`.catch\`, \`.finally\`) runs once the request is back: a write there comes after
       // every wait; any other function inside is not this one's to read
       const later = up.some(p => p !== fn && isFunction(p) && promiseCallback(p, up));
-      if (n !== fn && isFunction(n) && !promiseCallback(n, up)) return false;
+      if (n !== fn && isFunction(n) && !promiseCallback(n, up) && !atOnce(n, up[up.length - 1])) return false;
       if (!later && (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n)) || promiseCall(n))) waits.push(n.start);
       const w = flagWrite(n);
       // a raise inside an \`if\`, a \`?:\`, a \`&&\` or a \`case\` may not happen, so it holds nothing
@@ -385,7 +385,10 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts) {
     /** @type {number[]} */ const waits = [];
     walk(chain[fi], (n) => { if (n !== chain[fi] && isFunction(n)) return false; if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) waits.push(n.start); });
     const write = chain[chain.length - 1];
-    const fresh = (/** @type {Node} */ test) => !waits.some(w => w > test.start && w < write.start);
+    // in a component, a callback that runs later (a timer, an answer, a listener) reads the state of the render that made
+    // it: its test of the flag is old, and holds nothing
+    const old = !!owner.react && handedOn(chain[fi], chain.slice(0, fi));
+    const fresh = (/** @type {Node} */ test) => !old && !waits.some(w => w > test.start && w < write.start);
     for (let i = fi + 1; i < chain.length; i++) {
       const p = chain[i];
       if (p.type === 'IfStatement' && chain[i + 1] === p.consequent && fresh(p)) for (const f of downIn(p.test)) out.add(f);
@@ -525,6 +528,8 @@ export async function prove(root, machines, ids, systems = [], opts = {}) {
       return (stale && f.unguardedAt?.[`${stale.flight}.${stale.event}`]) || null;
     };
     results.push(summarise({ kind: 'machine', id: c.id, model: `.state/models/${name}${prover.ext}`, file: m.file, distinct, bumps: f.bumps, answers: f.answers, ...(f.unguarded ? { unguarded: f.unguarded } : {}),
+      // the lines the model saw an answer land at (what a kept verdict speaks for)
+      ...(f.unguardedAt ? { lands: [...new Set(Object.values(f.unguardedAt).map(x => x.line))].sort((a, b) => a - b) } : {}),
       checks: checks.map(ch => ({ ...ch, line: landsAt(ch)?.line ?? (ch.kind === 'builtin' ? m.line : lines[ch.name] ?? m.line), file: landsAt(ch)?.file ?? m.file,
         ...(ch.status === 'broken' ? { fix: fixFor(ch.kind, (c.promises ?? []).find(p => p.name === ch.name)?.refs ?? [], c, f.owner, lateChange(f.changes, ch.story)) } : {}) })) }));
   }

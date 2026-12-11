@@ -125,7 +125,7 @@ export async function repoDrafts(env, files, codeMap, saved, opts = {}) {
  * @param {any} env @param {string} ref @param {string[]} files @param {(f: string) => boolean} included
  * @param {Set<string>} savedIds ids a saved table already reports
  */
-export async function draftedDiff(env, ref, files, included, savedIds) {
+export async function draftedDiff(env, ref, files, included, savedIds, taken = []) {
   const { git, showMany, tableDiff, emptyDiff } = await import('./diff.mjs');
   const { analyzeCached } = await import('./cache.mjs');
   const { loadAll } = await import('./collect.mjs');
@@ -145,7 +145,7 @@ export async function draftedDiff(env, ref, files, included, savedIds) {
     }
     /** @type {Map<string, { id: string, c: any }>} */
     const out = new Map();
-    for (const m of await draftedMachines(env, findings, codeMap, sidecars.map(x => x.name), read)) {
+    for (const m of await draftedMachines(env, findings, codeMap, [...taken, ...sidecars.map(x => x.name)], read)) {
       const c = /** @type {any} */ (m.canonical);
       const names = c.field ? [c.field] : (c.flags ?? []);
       const name = names.map((/** @type {string} */ n) => c.function ? `${c.function}().${n}` : c.owner === 'module' ? n : `${c.owner}.${n}`).join(', ');
@@ -173,10 +173,12 @@ export async function draftedDiff(env, ref, files, included, savedIds) {
  * edit for a race that was there before it. Drafted, proved and keyed as \`check\` keys them, from the committed text.
  * @param {any} env @param {string} rel @param {string} text the file at HEAD @param {Map<string, Machine[]>} codeMap
  * @param {Iterable<string>} taken
- * @returns {Promise<{ stale: string[], kept: { scope: string | null, names: string[] }[] }>} the stale-answer keys (without
- *   their ordinal), and the values whose late answers the model proved cannot land (their pattern late-answers step aside)
+ * @param {{ prover?: string }} [opts]
+ * @returns {Promise<{ stale: string[], kept: { lines: number[], names: string[] }[] }>} the stale-answer keys (without
+ *   their ordinal), with the advice ones apart, and where the model proved no late answer lands (late-answers there
+ *   step aside)
  */
-export async function committedStale(env, rel, text, codeMap, taken) {
+export async function committedStale(env, rel, text, codeMap, taken, opts = {}) {
   const { analyzeCached } = await import('./cache.mjs');
   const { prove } = await import('./tla.mjs');
   const { mkdtempSync, rmSync } = await import('node:fs');
@@ -188,14 +190,15 @@ export async function committedStale(env, rel, text, codeMap, taken) {
   const models = mkdtempSync(join(tmpdir(), 'sm-head-'));
   try {
     /** @type {string[]} */ const stale = [];
-    /** @type {{ scope: string | null, names: string[] }[]} */ const kept = [];
-    for (const res of await prove(env.root, machines, machines.map(m => m.id), [], { prover: env.config.prover ?? 'everystate', cache: false, models, read })) {
+    /** @type {{ lines: number[], names: string[] }[]} */ const kept = [];
+    for (const res of await prove(env.root, machines, machines.map(m => m.id), [], { prover: opts.prover ?? env.config.prover ?? 'everystate', cache: false, models, read })) {
       const c = /** @type {any} */ (machines.find(m => m.id === res.id)?.canonical);
       if (!c) continue;
       const names = c.field ? [c.field] : (c.flags ?? []);
       const builtin = (res.checks ?? []).find((/** @type {any} */ ch) => ch.kind === 'builtin');
-      if (builtin?.status === 'broken') stale.push(`sm/stale-answer|${rel}|${c.function ?? c.owner ?? 'module'}|${c.tag ? `${names.join(',')}:${c.tag}` : names.join(',')}`);
-      else if (builtin?.status === 'kept' && res.answers && res.unguarded) kept.push({ scope: c.function ?? (c.owner === 'module' ? null : c.owner), names });
+      // a flags table's stale-answer is advice (check reports it so), so it was never an error before the edit
+      if (builtin?.status === 'broken' && c.field) stale.push(`sm/stale-answer|${rel}|${c.function ?? c.owner ?? 'module'}|${c.tag ? `${names.join(',')}:${c.tag}` : names.join(',')}`);
+      else if (builtin?.status === 'kept' && res.answers && res.lands?.length) kept.push({ lines: res.lands, names });
     }
     return { stale, kept };
   } finally { rmSync(models, { recursive: true, force: true }); }

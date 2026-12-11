@@ -1791,7 +1791,7 @@ function storeLate(file, parsed, out, writes, method, store) {
     if (!wait || !leadsTo(w, wait)) continue;
     // the answer's move: a later string the same action writes after the await, not under a test of whether it is current
     const answer = writes.find(r => r.field === w.field && r.fn === w.fn && r.node.start > wait.end && isStringLiteral(r.value) && !same(r.value, w.value)
-      && !r.parents.some(p => p.type === 'CatchClause') && !guardedByRun(r, /** @type {Node} */ (w.fn)) && !checksField(r, /** @type {Node} */ (w.fn), w.field, wait));
+      && !r.parents.some(p => p.type === 'CatchClause') && !guardedByRun(r, /** @type {Node} */ (w.fn)) && !checksField(r, /** @type {Node} */ (w.fn), w.field, wait, store));
     if (!answer) continue;
     const away = writes.find(o => o.field === w.field && o.fn && o.fn !== w.fn && !inFunction(o, /** @type {Node} */ (w.fn)) && !inFunction(w, /** @type {Node} */ (o.fn))
       && isStringLiteral(o.value) && !same(o.value, w.value) && !same(o.value, answer.value));
@@ -1811,33 +1811,52 @@ function storeLate(file, parsed, out, writes, method, store) {
 
 /**
  * Between the await and the write, a test of the store's own field that stops the write: \`get().status\`, or a name read
- * from it (\`const { status } = get()\`, \`const cur = get().status\`), in an \`if\` that leaves or that the write is inside.
- * @param {Write} r @param {Node} fn @param {string} field @param {Node} wait
+ * from \`get()\` after the await (\`const { status } = get()\`, \`const cur = get().status\`, \`const s = get()\` then
+ * \`s.status\`), in an \`if\` that holds the write or that leaves the block the write is in before it.
+ * @param {Write} r @param {Node} fn @param {string} field @param {Node} wait @param {Node} store the store's creator
  */
-function checksField(r, fn, field, wait) {
-  const fromGet = (/** @type {Node} */ o) => { const u = unwrap(o); return u?.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && unwrap(u.callee).name === 'get'; };
-  /** names bound to the field read from \`get()\` in the action @type {Set<string>} */
-  const names = new Set();
+function checksField(r, fn, field, wait, store) {
+  const creator = /** @type {any} */ (unwrap(store));
+  const getName = isFunction(creator) && creator.params?.[1]?.type === 'Identifier' ? creator.params[1].name : 'get';
+  const fromGet = (/** @type {Node} */ o) => { const u = /** @type {any} */ (unwrap(o)); return u?.type === 'CallExpression' && unwrap(u.callee)?.type === 'Identifier' && unwrap(u.callee).name === getName; };
+  /** names bound to the field, and names bound to the whole state, read from \`get()\` after the await @type {Set<string>} */
+  const names = new Set(), states = new Set();
   walk(fn, (n) => {
-    if (n.type !== 'VariableDeclarator') return;
+    if (n !== fn && isFunction(n)) return false;
+    // a read before the await is the value from before: it says nothing about now
+    if (n.type !== 'VariableDeclarator' || n.start < wait.end) return;
     const init = unwrap(n.init);
-    if (n.id?.type === 'ObjectPattern' && init && fromGet(init)) for (const p of n.id.properties) if (p.type === 'Property' && keyName(p.key) === field && p.value?.type === 'Identifier') names.add(p.value.name);
+    if (n.id?.type === 'ObjectPattern' && init && fromGet(init)) for (const p of n.id.properties) {
+      if (p.type !== 'Property' || keyName(p.key) !== field) continue;
+      const v = p.value?.type === 'AssignmentPattern' ? p.value.left : p.value;
+      if (v?.type === 'Identifier') names.add(v.name);
+    }
     if (n.id?.type === 'Identifier' && init?.type === 'MemberExpression' && !init.computed && init.property?.name === field && fromGet(init.object)) names.add(n.id.name);
+    if (n.id?.type === 'Identifier' && init && fromGet(init)) states.add(n.id.name);
   });
   const reads = (/** @type {Node} */ t) => {
     let hit = false;
-    walk(t, (u) => {
-      if (u.type === 'MemberExpression' && !u.computed && u.property?.name === field && fromGet(u.object)) hit = true;
-      if (u.type === 'Identifier' && names.has(u.name)) hit = true;
+    walk(t, (u, up) => {
+      if (u.type === 'MemberExpression' && !u.computed && u.property?.name === field) {
+        const o = unwrap(u.object);
+        if (fromGet(o) || (o?.type === 'Identifier' && states.has(o.name))) hit = true;
+      }
+      if (u.type === 'Identifier' && names.has(u.name) && isReference(u, up[up.length - 1])) hit = true;
     });
     return hit;
   };
   const leaves = (/** @type {Node} */ st) => { const x = st.type === 'BlockStatement' ? st.body[st.body.length - 1] : st; return x?.type === 'ReturnStatement' || x?.type === 'ThrowStatement'; };
-  if (r.parents.some(p => (p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.start > wait.end && reads(p.test))) return true;
-  let early = false;
-  walk(fn, (n) => {
-    if (n !== fn && isFunction(n)) return false;
-    if (n.type === 'IfStatement' && n.start > wait.end && n.end <= r.node.start && leaves(n.consequent) && reads(n.test)) early = true;
-  });
-  return early;
+  const inside = r.parents.slice(r.parents.indexOf(fn) + 1);
+  // the write is inside an \`if\` or \`?:\` that tests the field
+  if (inside.some(p => (p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.start > wait.end && reads(p.test))) return true;
+  // an \`if (…) return\` that tests it, earlier in a block the write is in
+  for (let i = 0; i < inside.length; i++) {
+    const b = inside[i];
+    if (b.type !== 'BlockStatement') continue;
+    for (const st of b.body) {
+      if (st === inside[i + 1] || st.start >= r.node.start) break;
+      if (st.type === 'IfStatement' && st.start > wait.end && !st.alternate && leaves(st.consequent) && reads(st.test)) return true;
+    }
+  }
+  return false;
 }

@@ -439,9 +439,16 @@ export async function draftFile(file, text, mode, taken, sidecars = [], options 
       // a start that depends on something (`useState(done ? 'laid' : 'predict')`): a table has one start, so it is
       // drafted from the last arm (the usual case), and the other is left open for the person
       const either = !!known && start.length > 1 && start.every(v => known.includes(v));
-      const stateValues = known && (!init || start.length === 1 || either)
+      let stateValues = known && (!init || start.length === 1 || either)
         ? { values: known, initial: init ? start[either ? start.length - 1 : 0] : known[0] }
         : valuesOf(owner, field, indexSchemas(parsed.program));
+      // spec 25.6: a reset to nothing (\`setStatus(null)\`) is a state even when the start is a string, which the values
+      // sm reported (\`known\`) leave out
+      if (known && stateValues && stateValues.values === known) {
+        const all = valuesOf(owner, field, indexSchemas(parsed.program));
+        const nothing = (all?.values ?? []).filter(v => (v === 'null' || v === 'undefined') && !known.includes(v));
+        if (nothing.length) stateValues = { ...stateValues, values: [...known, ...nothing].sort(cmp) };
+      }
       if (!stateValues) {
         const reason = 'sm cannot read every value it starts as or is set to; write its table by hand.';
         skipped.push({ file, machine: `${label}.${field}`, reason }); continue;
