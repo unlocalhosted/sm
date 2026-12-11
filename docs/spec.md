@@ -3662,19 +3662,32 @@ creator gives it) made after the await: `get().status`, a name destructured from
 block the write is in. A value read before the await, or another object's `status` (`res.status`), is not one. One finding per action; when the request changes the server (13), the fix
 keeps the person waiting instead of dropping the answer.
 
-In a MobX class, `runInAction`, `transaction`, `untracked` and `batch` run their callback once, at once, so the
-callback is read as part of its method, in order: a write inside one before the await starts the wait, one after it is
-the answer, and a flag cleared inside one counts as cleared. Writing the same string after the await is no move.
+In a MobX class, `runInAction`, `transaction`, `untracked` and `batch` run their callback once, at once, so an arrow
+callback that is not `async` is read as part of its method, in order: a write inside one before the await starts the
+wait, one after it is the answer, and a flag cleared inside one counts as cleared. A `return` inside it leaves the
+callback, not the method: what follows the call starts from the end of the callback and from each `return`. A
+`function` callback (its own `this`), an `async` one, and one that returns from inside a `try` with a `finally` are
+read as functions of their own. Writing the same string after the await is no move.
 
-A MobX `flow` is an async action written as a generator: `load = flow(function* () { … })`, a generator method of a
-class that calls `makeAutoObservable` or `makeObservable`, or `@flow *load()`. Its generator keeps the instance as
+A write in a `.then`, `.catch` or `.finally` callback of a request, directly or through `action(…)`, is after the
+request, as a write after an `await` is.
+
+A `return` after the wait is not a stuck wait when the test it stands behind says the field has moved on from the value
+set: `if (this.status !== 'loading') return`, its `else`, a test of it joined by `&&`, or `if (!this.loading) return`
+for a flag set to `true`. A test before the wait says nothing of where the value went.
+
+A MobX `flow` is an async action written as a generator, in a file that imports MobX: `load = flow(function* () { … })`,
+`const load = flow(…)` in a module, a generator method of a class whose constructor calls `makeAutoObservable(this)`
+(and does not turn it off there), one named `flow` in `makeObservable(this, { … })`, or one decorated `@flow`,
+`@flow.bound` or `@mobx.flow`. An iterator (`*[Symbol.iterator]()`) is none. Its generator keeps the instance as
 `this`, is the method of its property's name, and each plain `yield` in it waits as `await` does.
 
 ### 25.5 What an edit changed
 
 The edit hook (19) drafts the edited file as committed and as it is now, each beside the tables saved with it: a table
 saved since (`sm draft --write`) does not hide a race the committed code had, and that race is not blamed on the edit
-when the saved table reports it. A drafted race that was there at HEAD is not
+when the saved table reports it. The committed tables' own findings are read with the committed file, so they are not
+the edit's either. A drafted race that was there at HEAD is not
 blamed on the edit; one the edit makes is. A late-answer the model cleared at HEAD is not counted as there before.
 The hook proves with the checker and flags the check of the edit used (`--prover`, `--no-prove`).
 `sm diff` and the hook's behaviour line compare the drafted machines of the two versions too, matched by the value in

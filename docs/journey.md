@@ -868,6 +868,33 @@ early `return` inside `runInAction` ahead of the request, and a request chained 
 Open gaps. All 238 tests pass on vm-agent, the 14 browser tests included, now that the suite script installs the
 Playwright that matches the box's Chromium.
 
+### The last two MobX shapes, and a measure of the gain
+
+The owner asked for the two MobX shapes left open to be fixed, and for a measure of the improvement. The `.then` case
+was wider than it looked: no MobX store that answers with `.then`, inside `runInAction` or not, was read as a machine,
+because the check that a field is written before and after a request knew only `await`. A write in a `.then`,
+`.catch` or `.finally` of the same method now counts, also through `action(…)`. The early return was read
+correctly once a `return` in an in-place callback was taken as leaving the callback, not the method. What that reading
+shows is that the code itself does not say where the answer lands, so sm leaves a note there and reports no race
+(Open gaps).
+
+Trying it turned up an older false alarm: `if (this.status !== 'loading') return` after the request was reported as
+leaving the status stuck, though it returns only when something else has moved it. Neon's read of this layer
+(`docs/research/neon-mobx-check-2026-12-11.md`, not committed) found nine more problems, the worst a crash on a
+TypeScript constructor overload in any MobX file. Also found: a guard before the request hiding a real stuck wait,
+`function` callbacks taken as the method's own, more ways to write a MobX `flow`, `.then(action(…))`, and the edit hook
+blaming a saved table's own findings on an unrelated edit. Each has an example and is fixed.
+
+**How much better.** We ran sm as it was before chapter 25's gap work (commit `70a383b`) and as it is now on every
+example file written along the way: 41 files, 20 with a late-answer race and 18 without, each labelled by hand. Before:
+6 of the 20 races found and 3 false alarms. Now: 19 of 20 found, no false alarms. The one missed is the early return
+above. The "return leaves the status stuck" warnings on those files went from 6 to 1; five of the six were false, and
+the one left is real. The examples were written to cover these shapes, so they show the shapes work, not how common
+they are. On real store code, the store folders of Plane (77 files) and Outline (71 files), both MobX apps, old and
+new sm give the same findings: no new false alarms, and no new races, since neither keeps a request's progress in a
+string status that another action can change. The learning app is unchanged at 31 errors and 88 notes. The three
+checkers agree on every example.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -898,9 +925,10 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
-- **Two MobX shapes stay unread (chapter 25):** a `runInAction` callback that returns early before the request (it is
-  read as its own function, so the wait it starts is not seen), and a request chained with `.then` inside
-  `runInAction` (the store is not read as a machine).
+- **A `runInAction` that may return before starting the request (chapter 25):** when the callback returns early, the
+  method still waits and still writes the answer, from whatever state it was in. sm reads that faithfully: the answer
+  is drafted as landing from any state, so the model cannot single out a late answer there. A drafted note says so;
+  the race itself is not reported.
 - **Order races and missing resets in stores (chapter 25):** the labelled ones need to know who reads a store and
   when, across files (an app acting before its auth store has loaded; a user kept after a 401). Recall stays 27 of
   98; nothing inside one store file shows these.

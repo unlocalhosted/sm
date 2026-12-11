@@ -39,6 +39,10 @@
     button and a test of the phase on another hold the same state; Spock turns a way out off as the other checkers
     do; MobX `flow` needs a MobX import and, in a `makeObservable` class, the `flow` annotation; `@flow.bound` and a
     module's `const load = flow(…)` are read; `in-file` mode reads no committed table.
+  - MobX stores that answer with `.then` (also inside `runInAction` and through `action(…)`) are read as machines; a
+    `return` inside `runInAction` goes on after the call; `if (this.status !== 'loading') return` after the request is
+    not a stuck wait; no crash on a constructor overload; the edit hook reads the committed file beside its committed
+    tables. On 41 labelled examples: 19 of 20 races found and no false alarms, where there were 6 and 3.
 
 - **`sm check` works before `sm init`.** With no `.state/` it runs on the defaults `init` would choose and writes
   nothing, so the first run shows bugs. On the learning app, before its fixes, it listed 30 errors this way.
