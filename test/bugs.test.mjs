@@ -21,7 +21,7 @@ test('bugs with no table: a wait that a failure leaves set, a cancel undone by a
       'sm/implicit-machine Loader|phase:status',
       'sm/implicit-machine Loader2|phase:status',
       'sm/implicit-machine Steps|phase:stage',
-      'sm/late-answer Loader.go|status',
+      'sm/stale-answer|.state/machines/loader-status.json|machine:loader-status|loader-status', // spec 25: its drafted table is proved
       'sm/stuck-wait Loader2.go|status',
       'sm/stuck-wait Save.onClick|saving',
       'sm/stuck-wait Save4.onClick|saving',
@@ -31,7 +31,8 @@ test('bugs with no table: a wait that a failure leaves set, a cancel undone by a
     ].sort());
     const by = (/** @type {string} */ rule) => r.json.findings.find((/** @type {any} */ f) => f.rule === rule);
     assert.match(by('sm/stuck-wait').message, /if `save\(…\)` fails, `saving` stays `true`/);
-    assert.match(by('sm/late-answer').message, /^If `cancel` moves `status` to `'idle'` while the await on line \d+ is out, the answer still lands and moves it to `'done'`/);
+    // spec 25: the model reads the same race from the drafted table, with the steps
+    assert.match(by('sm/stale-answer').message, /^A late answer can move `loader-status` from a state it does not belong to/);
     assert.match(by('sm/effect-race').message, /^When `id` changes while this effect's request is out/);
     assert.match(by('sm/timer-overlap').message, /within 1500 ms/);
     assert.match(by('sm/double-submit').message, /^Pressing `<button>` again before `pay\(…\)` answers sends it again/);

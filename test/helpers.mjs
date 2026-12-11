@@ -23,7 +23,10 @@ export function repo(files, options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'sm-'));
   if (options.config !== null) {
     mkdirSync(join(root, '.state'));
-    writeFileSync(join(root, '.state', 'config.json'), JSON.stringify(options.config ?? { schema: 1, include: ['*.js', '*.ts'], exclude: [] }));
+    // the suite was written when a value with no saved table blocked; spec 25 made that a project's choice, and these
+    // tests keep it (a test of the default passes \`rules\` itself)
+    const config = /** @type {any} */ (options.config ?? { schema: 1, include: ['*.js', '*.ts'], exclude: [] });
+    writeFileSync(join(root, '.state', 'config.json'), JSON.stringify('rules' in config ? config : { ...config, rules: { 'sm/implicit-machine': 'error' } }));
   }
   for (const [name, source] of Object.entries(files)) {
     mkdirSync(join(root, name, '..'), { recursive: true });   // `.state/machines/<id>.json` and other nested names

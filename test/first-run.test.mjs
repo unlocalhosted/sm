@@ -96,3 +96,24 @@ test('rules: a misspelt rule is refused with the near ones', () => {
     assert.match(r.json.error.message, /sm\/impure-updater/);
   } finally { remove(root); }
 });
+
+// Spec 25: tables drafted in memory. A value with no saved table is checked by the model all the same, `init` saves
+// none, and a store's late answer is found (MobX through the model, Zustand directly); guarded twins are quiet.
+const stores = (/** @type {string} */ n) => fixture('stores-late', n);
+test('tables in memory: init saves none; the model finds the late answers in a class store, a Zustand store and a loader; guarded twins are quiet', () => {
+  const root = repo({
+    'loader.tsx': fixture('draft', 'loader.tsx'), 'mobx.ts': stores('mobx.ts'), 'zustand.ts': stores('zustand.ts'),
+    'zustand-guarded.ts': stores('zustand-guarded.ts'), 'zustand-alone.ts': stores('zustand-alone.ts'),
+  }, { config: null });
+  try {
+    const init = sm(root, ['init', '--root', root]);
+    assert.equal(init.code, 0, init.stdout + init.stderr);
+    assert.ok(!existsSync(join(root, '.state', 'machines')), 'no table is saved');
+    const r = sm(root, ['check', '--no-baseline']);
+    assert.equal(r.code, 1, r.stdout + r.stderr);
+    const got = r.json.findings.filter((/** @type {any} */ f) => /stale-answer|late-answer/.test(f.rule)).map((/** @type {any} */ f) => `${f.rule} ${f.file}`).sort();
+    assert.deepEqual(got, ['sm/late-answer zustand.ts', 'sm/stale-answer loader.tsx', 'sm/stale-answer mobx.ts']);
+    assert.ok(!rules(r).includes('sm/implicit-machine'), 'a value with no saved table is not a finding by default');
+    assert.ok(!existsSync(join(root, '.state', 'machines')), 'still none after a check');
+  } finally { remove(root); }
+});

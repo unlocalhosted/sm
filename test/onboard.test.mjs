@@ -20,7 +20,7 @@ test('onboarding: init writes only .state, a table per real machine and today\'s
     git(root, ['init', '-q']);
     git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app']);
     const before = readFileSync(join(root, 'src/app.tsx'), 'utf8');
-    const init = sm(root, ['init']);
+    const init = sm(root, ['init', '--tables']);
     assert.equal(init.code, 0, init.stdout + init.stderr);
     assert.equal(readFileSync(join(root, 'src/app.tsx'), 'utf8'), before, 'init edits no code');
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(root, '.state/generated.json'), 'utf8')).tables), ['loader-status', 'steps-stage']);
@@ -77,7 +77,7 @@ test('pull request: init names the folders it left out; CI forms say what to do,
   try {
     git(root, ['init', '-q']);
     git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app']);
-    const init = sm(root, ['init']);
+    const init = sm(root, ['init', '--tables']);
     assert.equal(init.code, 0, init.stdout + init.stderr);
     assert.deepEqual(init.json.steps[0].skipped, ['web']);
     assert.ok(init.json.next.includes('Not read: web/. Add them to `include` in .state/config.json if they hold source.'));
@@ -127,7 +127,7 @@ test('pull request: in a monorepo, annotation paths are relative to the reposito
   try {
     git(root, ['init', '-q']);
     const pkg = join(root, 'packages/app');
-    assert.equal(sm(pkg, ['init']).code, 0);
+    assert.equal(sm(pkg, ['init', '--tables']).code, 0);
     edit(root, 'packages/app/src/app.tsx', s => s.replace('try { await pay(); } finally { setPaying(false); }', 'await pay(); setPaying(false);'));
     const a = sm(pkg, ['check', '--format', 'github', '--no-log']);
     assert.match(a.stdout, /^::error file=packages\/app\/src\/app\.tsx,line=\d+,/);
@@ -139,7 +139,7 @@ test('onboarding: after init, an edit that adds one guarded step is told as one 
   const root = repo({ 'src/wizard.tsx': fixture('draft', 'wizard.tsx') }, { config: null });
   try {
     git(root, ['init', '-q']);
-    assert.equal(sm(root, ['init']).code, 0);
+    assert.equal(sm(root, ['init', '--tables']).code, 0);
     git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app and sm init']);
     assert.deepEqual(table(root, 'wizard-step').states, { fill: { on: { back: 'pick', clickReview: 'review' } }, pick: { on: { clickFill: 'fill' } }, review: { on: { clickFill: 'fill' } } });
     // one more button, drawn only in `review`
@@ -162,7 +162,7 @@ test('onboarding: after init the loader\'s wait is a flight; prove breaks it wit
   const root = repo({ 'src/loader.tsx': fixture('draft', 'loader.tsx') }, { config: null });
   try {
     git(root, ['init', '-q']);
-    assert.equal(sm(root, ['init']).code, 0);
+    assert.equal(sm(root, ['init', '--tables']).code, 0);
     const t = table(root, 'loader-status');
     assert.deepEqual([t.states.loading.flight, t.flights], ['start', { start: { ifLeft: 'drop' } }]);
     assert.deepEqual(JSON.parse(readFileSync(join(root, '.state/baseline.json'), 'utf8')).keys,
@@ -194,7 +194,7 @@ test('onboarding: a loader that checks its run number is kept by prove; the edit
   const root = repo({ 'src/loader.tsx': fixture('draft', 'loader-fixed.tsx') }, { config: null });
   try {
     git(root, ['init', '-q']);
-    assert.equal(sm(root, ['init']).code, 0);
+    assert.equal(sm(root, ['init', '--tables']).code, 0);
     git(root, ['add', '-A']); git(root, ['commit', '-qm', 'app and sm init']);
     assert.equal(table(root, 'loader-status').states.loading.flight, 'start');
     const p = sm(root, ['prove']);
