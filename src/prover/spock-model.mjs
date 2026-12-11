@@ -100,7 +100,10 @@ export function buildSpockModel(members, links, promises, bound) {
       if (may === undefined) continue;
       const a = `push_${f}_${e}`;
       actions.push(a);
-      L.push(`    action ${a}(self) -> State {\n        ${[...(may ? [`require ${may};`] : []), `require handles_${f}(self.st_${f}, ${n(e)});`, ...guardOf(m.id, e).map(g => `require ${g};`), `require self.run_${f} < BOUND;`, move(m.id, e, n('push'), n(''), 'self.air')].join('\n        ')}\n    }`);
+      // spec 22.6: a way out the code turns off while a request is out is not taken then
+      const held = m.facts.held?.[e] ?? [];
+      const free = held.length ? [`require all p in self.air { !(p.m == ${n(f)} && (${any(held.map(h => `p.fl == ${n(h)}`))})) };`] : [];
+      L.push(`    action ${a}(self) -> State {\n        ${[...(may ? [`require ${may};`] : []), `require handles_${f}(self.st_${f}, ${n(e)});`, ...free, ...guardOf(m.id, e).map(g => `require ${g};`), `require self.run_${f} < BOUND;`, move(m.id, e, n('push'), n(''), 'self.air')].join('\n        ')}\n    }`);
     }
     const answers = [...new Set(c.states.filter(s => s.flight).flatMap(s => s.on.map(o => o.event)))].sort(cmp);
     const answersFrom = (/** @type {string} */ home) => {

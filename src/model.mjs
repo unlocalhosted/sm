@@ -17,7 +17,7 @@ import { cmp } from './findings.mjs';
 
 /** @typedef {import('./machine.mjs').Canonical} Canonical */
 /** @typedef {import('./promises.mjs').Promise_} Promise_ */
-/** @typedef {{ id: string, c: Canonical, facts: { bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string }, pushes?: string[], unguarded?: string[], forced?: Record<string, Record<string, Record<string, string>>> } }} Member */
+/** @typedef {{ id: string, c: Canonical, facts: { bumps: string[], answers: string[] | null, senders?: Record<string, string[]>, owner?: { kind: string, name: string }, pushes?: string[], unguarded?: string[], forced?: Record<string, Record<string, Record<string, string>>>, held?: Record<string, string[]> } }} Member */
 /** @typedef {{ when: string, then: string[], only: string[], unless?: string[] }} Link */
 
 const q = (/** @type {string} */ s) => JSON.stringify(s);
@@ -136,7 +136,10 @@ export function buildModel(name, members, links, promises, bound, opts = {}) {
       const guards = guardOf(m.id, e);
       const a = `Push_${f}_${e}`;
       const may = m.facts.pushes ? `${q(e)} \\in Pushed_${f} \\/ (${q(e)} \\in Loose_${f} /\\ ~IsFlight_${f}(st.${f}))` : `${q(e)} \\in Pushed_${f}`;
-      L.push(`${a} == ${and([may, `Handles_${f}(st.${f}, ${q(e)})`, ...guards, `run.${f} < Bound`, move(m.id, e, '"push"', '""', 'air')])}`);
+      // spec 22.6: a way out the code turns off while a request is out (`disabled={loading}`) is not taken then
+      const held = m.facts.held?.[e] ?? [];
+      const free = held.length ? [`~(\\E p \\in air : p[1] = ${q(f)} /\\ p[2] \\in ${set(held)})`] : [];
+      L.push(`${a} == ${and([may, `Handles_${f}(st.${f}, ${q(e)})`, ...free, ...guards, `run.${f} < Bound`, move(m.id, e, '"push"', '""', 'air')])}`);
       actions.push(a);
     }
     const answers = [...new Set(c.states.filter(s => s.flight).flatMap(s => (s.on ?? []).map(o => o.event)))].sort(cmp);

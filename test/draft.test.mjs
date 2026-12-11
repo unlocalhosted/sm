@@ -173,3 +173,20 @@ test('check: writes from callbacks that run later, with no guard, are one note f
     assert.match(notes[0].message, /line 6 .*line 7/);
   } finally { remove(root); }
 });
+
+test('check: a way out the code turns off while the request is out (disabled, or an early return on its flag) is not a late answer', () => {
+  /** @param {string} name */
+  const late = (name) => {
+    const root = repo({ 'reset.tsx': fixture('held', name) }, { config });
+    try {
+      assert.equal(sm(root, ['draft', '--write']).code, 0);
+      return sm(root, ['check', '--no-cache']).json.findings.some((/** @type {any} */ f) => f.rule === 'sm/stale-answer');
+    } finally { remove(root); }
+  };
+  // `loading` is up from before the wait until its `finally`: the button is off, or its handler returns
+  assert.equal(late('disabled.tsx'), false);
+  assert.equal(late('returns.tsx'), false);
+  // nothing turns the way out off, or the flag drops before the wait: the late answer is still told
+  assert.equal(late('open.tsx'), true);
+  assert.equal(late('early.tsx'), true);
+});

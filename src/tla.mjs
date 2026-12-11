@@ -219,7 +219,8 @@ export async function factsOf(root, c, code) {
       for (const s of c.states) if (home.includes(s.name)) for (const o of s.on) if (o.to === to) lands(s, o.event, f.line, () => to);
     }
     const known = new Set(base.answers ?? []);
-    return { ...base, pushes: allEvents.filter(e => !known.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced };
+    const held = heldWhileOut(ctx, owner, c, eventsOf, (/** @type {string} */ m) => { method = m; });
+    return { ...base, pushes: allEvents.filter(e => !known.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced, held };
   }
   if (!c.flags.length || c.states.some(s => !s.is || Object.values(s.is).some(v => typeof v !== 'boolean'))) return base;
   const { flagSteps } = await import('./draft.mjs');
@@ -244,6 +245,133 @@ export async function factsOf(root, c, code) {
     }
   }
   return { ...base, answers: [...landing].sort(cmp), pushes: allEvents.filter(e => !landing.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced };
+}
+
+/**
+ * Spec 22.6: the ways out the code turns off while a request is out. A request's function sets a flag before its first
+ * wait and clears it after (`setLoading(true); try { await save() } finally { setLoading(false) }`): the flag is up
+ * exactly while that flight is out. A write that sends an event is held by the flag when the code cannot reach it
+ * while the flag is up: an `if (loading) return` before it in its function (or the write inside `if (!loading)`), or
+ * its function is the handler of an element drawn `disabled={loading}`. An event every send of which is held is not
+ * sent while that flight is out. Returns, per event, the flights that hold it.
+ * @param {any} ctx @param {any} owner @param {Canonical} c @param {(n: Node) => string[] | null} eventsOf @param {(m: string) => void} setMethod
+ * @returns {Record<string, string[]>}
+ */
+function heldWhileOut(ctx, owner, c, eventsOf, setMethod) {
+  const field = (/** @type {Node} */ n) => (ctx.isClass ? thisMember(unwrap(n)) : fieldOf(ctx, n));
+  /** a boolean write: the flag and the value, or null @param {Node} n @returns {[string, boolean] | null} */
+  const flagWrite = (n) => {
+    if (n.type === 'AssignmentExpression' && n.operator === '=') {
+      const r = unwrap(n.right), f = field(n.left);
+      return f && r?.type === 'Literal' && typeof r.value === 'boolean' ? [f, r.value] : null;
+    }
+    if (n.type === 'CallExpression' && owner.react) {
+      const sc = setterCall(ctx, n), v = sc?.value && unwrap(sc.value);
+      return sc && v?.type === 'Literal' && typeof v.value === 'boolean' ? [sc.field, v.value] : null;
+    }
+    return null;
+  };
+  const flights = new Set(c.states.map(s => s.flight).filter(Boolean));
+  /** flag → the flights during which it is up */
+  /** @type {Map<string, Set<string>>} */ const busy = new Map();
+  for (const [name, fn] of owner.methods) {
+    if (fn === owner.node || !flights.has(name)) continue;
+    /** @type {number[]} */ const waits = [];
+    /** @type {[string, boolean, number, boolean][]} */ const writes = [];
+    walk(fn, (n, up) => {
+      if (n !== fn && isFunction(n)) return false;
+      if (n.type === 'AwaitExpression' || (n.type === 'YieldExpression' && isWait(n))) waits.push(n.start);
+      const w = flagWrite(n);
+      // a write in a `finally` runs after the wait whatever the answer
+      if (w) writes.push([w[0], w[1], n.start, up.some((p, i) => p.type === 'TryStatement' && p.finalizer === up[i + 1])]);
+    });
+    if (!waits.length) continue;
+    const first = Math.min(...waits);
+    for (const [flag, v, at] of writes) {
+      if (!v || at > first) continue;
+      if (writes.some(([g, w, at2, fin]) => g === flag && !w && (at2 > first || fin))) (busy.get(flag) ?? busy.set(flag, new Set()).get(flag))?.add(name);
+    }
+  }
+  if (!busy.size) return {};
+  /** the flags read as true by a test (`loading`, `this.busy`, `a || loading`) @param {Node | null | undefined} t @returns {string[]} */
+  const upIn = (t) => {
+    const x = t && unwrap(t);
+    if (!x) return [];
+    if (x.type === 'LogicalExpression' && x.operator === '||') return [...upIn(x.left), ...upIn(x.right)];
+    const f = field(x);
+    return f && busy.has(f) ? [f] : [];
+  };
+  /** the flags read as false by a test (`!loading`, `!a && !loading`) @param {Node | null | undefined} t @returns {string[]} */
+  const downIn = (t) => {
+    const x = t && unwrap(t);
+    if (!x) return [];
+    if (x.type === 'LogicalExpression' && x.operator === '&&') return [...downIn(x.left), ...downIn(x.right)];
+    return x.type === 'UnaryExpression' && x.operator === '!' ? upIn(x.argument) : [];
+  };
+  const leaves = (/** @type {Node} */ st) => {
+    const x = st.type === 'BlockStatement' ? st.body[st.body.length - 1] : st;
+    return x?.type === 'ReturnStatement' || x?.type === 'ThrowStatement';
+  };
+  /** the flags `disabled={…}` holds up on the element whose handler attribute is `attr` @param {Node} attr */
+  const disabledBy = (attr) => /** @type {any} */ (elementOf.get(attr))?.attributes?.flatMap((/** @type {any} */ a) => a.type === 'JSXAttribute' && a.name?.name === 'disabled' && a.value?.type === 'JSXExpressionContainer' ? upIn(a.value.expression) : []) ?? [];
+  // each handler attribute, with its element, and the method names it hands on (`onClick={handleBack}`)
+  /** @type {Map<string, Node[]>} */ const handedBy = new Map();
+  /** @type {Map<Node, Node>} */ const elementOf = new Map();
+  walk(owner.node, (n, up) => {
+    if (n.type !== 'JSXAttribute' || !/^on[A-Z]/.test(/** @type {any} */ (n).name?.name ?? '')) return;
+    elementOf.set(n, up[up.length - 1]);
+    const v = /** @type {any} */ (n).value?.type === 'JSXExpressionContainer' ? unwrap(/** @type {any} */ (n).value.expression) : null;
+    if (v?.type === 'Identifier' && owner.methods.has(v.name)) (handedBy.get(v.name) ?? handedBy.set(v.name, []).get(v.name))?.push(n);
+  });
+  /** the flags that keep the code from reaching this write while they are up @param {Node[]} chain */
+  const holding = (chain) => {
+    let fi = -1;
+    for (let i = chain.length - 1; i >= 0; i--) if (isFunction(chain[i])) { fi = i; break; }
+    if (fi < 0) return [];
+    /** @type {Set<string>} */ const out = new Set();
+    for (let i = fi + 1; i < chain.length; i++) {
+      const p = chain[i];
+      if (p.type === 'IfStatement' && chain[i + 1] === p.consequent) for (const f of downIn(p.test)) out.add(f);
+      if (p.type === 'BlockStatement') for (const st of p.body) {
+        if (st === chain[i + 1]) break;
+        if (st.type === 'IfStatement' && !st.alternate && leaves(st.consequent)) for (const f of upIn(st.test)) out.add(f);
+      }
+    }
+    // the handler of an element drawn disabled while the flag is up: inline, or a method every use of which is
+    const fn = chain[fi], attr = chain[fi - 2];
+    if (attr?.type === 'JSXAttribute' && chain[fi - 1]?.type === 'JSXExpressionContainer') for (const f of disabledBy(attr)) out.add(f);
+    const named = [...owner.methods].find(([, m]) => m === fn)?.[0];
+    const uses = named ? handedBy.get(named) ?? [] : [];
+    if (uses.length) { const each = uses.map(disabledBy); for (const f of each[0]) if (each.every(x => x.includes(f))) out.add(f); }
+    return [...out];
+  };
+  /** event → per send, the flights that hold it @type {Map<string, Set<string>[]>} */
+  const sends = new Map();
+  const visit = (/** @type {Node} */ root, /** @type {string} */ m, /** @type {Node[]} */ outer = []) => {
+    setMethod(m);
+    walk(root, (n, inner) => {
+      const parents = [...outer, ...inner];
+      if (n !== root && isFunction(n) && n.type !== 'ArrowFunctionExpression') return false;
+      const events = eventsOf(n);
+      if (!events?.length) return;
+      const by = new Set(holding([...parents, n]).flatMap(f => [...(busy.get(f) ?? [])]));
+      for (const e of events) (sends.get(e) ?? sends.set(e, []).get(e))?.push(by);
+    });
+  };
+  for (const [name, fn] of owner.methods) if (fn !== owner.node) visit(fn, name);
+  // writes in the owner's own body outside its methods: inline handlers in the JSX
+  const inMethods = new Set([...owner.methods.values()]);
+  walk(owner.node, (n, parents) => {
+    if (n !== owner.node && inMethods.has(n)) return false;
+    if (n !== owner.node && isFunction(n) && parents.some(p => p.type === 'JSXAttribute')) { visit(n, '', parents); return false; }
+  });
+  setMethod('');
+  /** @type {Record<string, string[]>} */ const held = {};
+  for (const [e, list] of sends) {
+    const all = [...list[0]].filter(fl => list.every(s => s.has(fl)));
+    if (all.length) held[e] = all.sort(cmp);
+  }
+  return held;
 }
 
 /** What the late answer's request changed on the server, when the story names its flight (`the late handleVerify answer`). @param {Record<string, string | null> | undefined} by @param {string[] | undefined} story */
