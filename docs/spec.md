@@ -3624,7 +3624,7 @@ baseline and `sm ignore` follow the value, and two files never share a key. A fi
 at the value's line in the code.
 
 Where the model proves that no answer can land late (every way out of the waiting state is turned off while the
-request is out), its verdict stands over the pattern's `sm/late-answer` for the same value.
+request is out), its verdict stands over the pattern's `sm/late-answer` at those answers' lines (25.7).
 
 `sm prove` with nothing named checks the drafted machines too; `sm prove <saved id>` drafts nothing. `sm list`,
 `show`, `on`, `paths`, `reach`, `diff` and `contract` see drafted machines (marked `drafted: true`); `sm gaps` on one
@@ -3655,19 +3655,22 @@ in it is `sm/stale-answer`.
 A Zustand action (21.6) that sets a field to a string, awaits, and sets it to another string after the await is
 `sm/late-answer` when another action sets the same field to a third string: run that action while the first one
 waits, and the answer undoes it. The first write must reach the await (a write in a branch that returns first is not
-a wait). The answer is not reported when a test of the store's field stands between the await and the write (a
-`get().status`, or a name read from `get()`, in an `if` that returns or that holds the write), when a run number
-guards it, or when the write is in a `catch`. One finding per action; when the request changes the server (13), the fix
+a wait). The answer is not reported when a test of the store's field stands between the await and the write, when a run number
+guards it, or when the write is in a `catch`. A test of the field is a read from `get()` (by whatever name the
+creator gives it) made after the await: `get().status`, a name destructured from it (with or without a default), or
+`s.status` where `s = get()`. It counts in an `if` that holds the write, or in an `if` that returns earlier in a
+block the write is in. A value read before the await, or another object's `status` (`res.status`), is not one. One finding per action; when the request changes the server (13), the fix
 keeps the person waiting instead of dropping the answer.
 
 In a MobX class, `runInAction`, `transaction`, `untracked` and `batch` run their callback at once, so a write inside
-one is its method's own, and a `flow` generator waits at each `yield`. Writing the same string after the await is no
-move.
+one after the await is its method's own, and a flag cleared inside one counts as cleared. Writing the same string after
+the await is no move. A `flow` generator, and a first write inside `runInAction`, are not read yet.
 
 ### 25.5 What an edit changed
 
 The edit hook (19) drafts the edited file as committed and as it is now. A drafted race that was there at HEAD is not
 blamed on the edit; one the edit makes is. A late-answer the model cleared at HEAD is not counted as there before.
+The hook proves with the checker and flags the check of the edit used (`--prover`, `--no-prove`).
 `sm diff` and the hook's behaviour line compare the drafted machines of the two versions too, matched by the value in
 the code, and `sm contract` lists them, saying they are drafted from the code as it is.
 
@@ -3680,6 +3683,11 @@ initial `null` is the starting state. A reset to nothing while a request is out 
 
 `disabled={status === 'loading'}` on the element whose handler leaves `loading`, or `if (status === 'loading') return`
 before the write, turns that way out off while a request waiting in `loading` is out, as a busy flag does (22.6).
+In a component, a test inside a callback that runs later (a timer, an answer, a listener) reads the render that made
+it, so it turns nothing off.
+
+Where the model proves that no answer lands late, it clears the pattern's `sm/late-answer` only at the lines where it
+saw an answer land: a second request on the same value that the drafted table does not model keeps its finding.
 
 ### 25.8 Measured
 

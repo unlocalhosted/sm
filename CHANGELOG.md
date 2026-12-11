@@ -22,7 +22,12 @@
     read of the store's field from `get()`; one finding per action; a request that changes the server keeps the
     person waiting.
   - `sync` writes `generated.json` only where tables are kept; an old `.state/.gitignore` gets `models/`.
-  - A value set to `null` or `undefined` has those as states of its drafted table.
+  - A value set to `null` or `undefined` has those as states of its drafted table, whatever it starts as.
+  - From neon's second read: a proof clears a pattern late-answer only at a line where it saw an answer land, so a
+    second request on the same value, or another component in the file, keeps its finding; a test of the state in a
+    component's timer or answer callback no longer counts as a guard; Zustand guards must be read after the await,
+    and `res.status` is not one; the edit hook honours `--no-prove` and `--prover`; `sm diff` works in a project
+    below the repository's top; systems name saved tables only.
 
 - **`sm check` works before `sm init`.** With no `.state/` it runs on the defaults `init` would choose and writes
   nothing, so the first run shows bugs. On the learning app, before its fixes, it listed 30 errors this way.

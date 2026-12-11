@@ -812,8 +812,17 @@ the model proves no answer lands late, the pattern check for the same value stan
 
 Smaller fixes: only drafts with a request are model-checked (warm check 1.9 s to 1.2 s), MobX writes inside
 `runInAction` count, Zustand guards must read the store, and `sync` no longer turns a project into one that keeps
-generated tables. The full suite on vm-agent, with Playwright installed so the browser tests run, is in the commit
-that records it.
+generated tables. On vm-agent, with Playwright pinned to the Chromium the box has, the 14 browser tests ran for the
+first time in a while; all 238 tests pass, and pass again after the second round below.
+
+A second neon read of those fixes found that two of them reached too far. The rule that lets a proof clear a pattern
+finding cleared every late-answer on the value, including one from a second request the drafted table did not model,
+and for a module-level value it cleared the whole file. It now clears only a finding at a line where the model saw an
+answer land. The new Zustand guard reader took a value read before the await, and `res.status`, as guards; both were
+real races going quiet. Those are fixed, with neon's six store cases giving the right answer each way (three
+reported, three quiet), and a test inside a `setTimeout` in a component no longer counts as a guard, since it reads
+an old render. What neon found that we did not fix is in Open gaps; the spec no longer claims MobX `flow` support,
+which only one of five places read.
 
 ## Directions, triaged (2026-11-30)
 
@@ -845,6 +854,11 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
+- **Drafted-table cases sm does not read yet (neon's second read, chapter 25):** a MobX `flow` generator; a first
+  write inside `runInAction`; a phase compared through a Zod enum, a tagged object or a number
+  (`disabled={step === 1}`), so a button turned off that way still looks open; two saved states that share one flight
+  name, when only one is guarded; the edit hook and `sm diff` reading HEAD with the working tree's saved tables (only
+  matters right after `sm draft --write`); `sm coverage`, `affected` and `conform` read saved tables only.
 - **Order races and missing resets in stores (chapter 25):** the labelled ones need to know who reads a store and
   when, across files (an app acting before its auth store has loaded; a user kept after a 401). Recall stays 27 of
   98; nothing inside one store file shows these.
