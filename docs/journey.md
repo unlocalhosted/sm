@@ -703,6 +703,18 @@ lists every timer line: 296 notes in all, 115 of them grouped. The updater check
 sound played inside an updater. A sound heard twice only while developing is not worth a note, so sounds are left out,
 and a callback such as `onScore` gets one note per component: 88. The 34 errors are the same before and after.
 
+**The button that was already off.** After the learning app's fixes one error stayed: its password-reset page, where
+"send another code" could take the person back while the code check was still out, and the late answer would then
+move the page on. The page was fixed by turning the button off while `loading` is set, and returning early from its
+handler too. sm still reported it, because the model let the person click at any moment: a flag raised before the
+wait and lowered in a `finally` was not part of what it knew. sm now reads that shape. A way out is held by a flight
+when its button is drawn `disabled={loading}`, or its handler returns while `loading` is up, and `loading` is raised
+before that flight's wait and lowered after it. The model then does not send the click while that answer is in the
+air. Four small pages prove it: the button disabled, the handler returning, nothing guarding it, and the flag lowered
+before the wait. The first two are clean and the last two still report the late answer, under all three checkers.
+The new test fails on the code before the change. On the learning app the one false error went, and nothing else
+moved (598 findings to 597). Plumb keeps all 61 checks.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -739,9 +751,6 @@ what exists, and in the order it should be built:
     are drafted with a note; a phase could be drafted the same way.
   - Timer writes with no guard are grouped, not judged. sm could tell which timers can fire after the person has moved
     on (nothing clears them when the state is left) and report only those.
-  - A way out guarded by a flag is not read as guarded. The learning app's reset page now disables "send another",
-    and returns early from it, while `loading` is set around the save; the model still sends the click, because a
-    flag set before an await and cleared after it is not part of the table.
   - Whether a request changed the server is read from the name of what is awaited. A write named `fetchResult` or a
     read named `submitQuery` is taken by its name.
 

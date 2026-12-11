@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **A way out turned off while a request is out is not reported as a late answer.** When a request's function sets
+  a flag before its wait and clears it after (`setLoading(true)` … `finally { setLoading(false) }`), and a button is
+  drawn `disabled={loading}` or its handler starts with `if (loading) return`, `sm prove` no longer sends that
+  button's click while the request is out. On the learning app this took away the one false stale-answer error, on
+  its password-reset page. Spec 22.6.
+
 ## 0.16.1 (2026-12-11)
 
 0.15.0 and 0.16.0 were tagged but not published to npm; their changes reach npm with this release.

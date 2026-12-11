@@ -3215,6 +3215,26 @@ the stale-answer that stands for it as known.
 Leaving a wait and starting it again while the first answer is out is not reported (the answer lands in a state of the
 same name); `oneAtATime` is not a default. `ifLeft: "drop"` is intent written by a tool: the `open` list says so.
 
+### 22.6 A way out turned off while a request is out (2026-12-11)
+
+The model lets the person send an event at any moment. Code often turns a way out off while its request is out:
+the request's function sets a flag before its first wait and clears it after (`setLoading(true); try { await
+save() } finally { setLoading(false) }`), and the way out cannot be reached while the flag is up. `factsOf` reads
+this as `held`: per event, the flights that hold it.
+
+- **The flag.** A boolean field (a class field, a `let`, a ref, a React state) set to `true` in a flight's function
+  before its first wait, and set to `false` after that wait or in a `finally`. A flag set to `false` before the wait
+  holds nothing.
+- **Held.** A write that sends the event cannot run while the flag is up: an `if (flag) return` (or `throw`) before
+  it in its function, the write inside `if (!flag)`, or its function is the handler of an element drawn
+  `disabled={flag}` (inline, or a named function every handler use of which is disabled by the flag). A test that
+  joins flags with `||` (or `&&` under `!`) counts each.
+- **In the model.** An event every send of which is held is not sent while an answer of a flight that holds it is
+  in the air. Both models (TLA+ and Spock) carry the same rule.
+
+**Stated limits.** A flag cleared in only some paths after the wait (in a `.then` but not a `.catch`) is read as
+cleared. A `disabled` written as a call (`disabled={isBusy()}`) or spread from props is not read.
+
 ## 23. Faults with no backend: `sm fault` (2026-12-06)
 
 Some state bugs show only when a request fails, answers late, answers out of order, or is sent twice. A normal run
