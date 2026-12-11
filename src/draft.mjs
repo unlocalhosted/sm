@@ -69,7 +69,7 @@ export function eventParts(parents, ownerNode) {
     let name = null;
     if (p.type === 'FunctionDeclaration' && p.id) name = p.id.name;
     else if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') name = parent.id.name;
-    else if ((parent?.type === 'MethodDefinition' || parent?.type === 'Property') && !parent.computed) name = keyName(parent.key);
+    else if ((parent?.type === 'MethodDefinition' || parent?.type === 'Property' || parent?.type === 'PropertyDefinition') && !parent.computed) name = keyName(parent.key);
     else if (parent?.type === 'JSXExpressionContainer' && parents[i - 2]?.type === 'JSXAttribute') {
       const attr = parents[i - 2].name?.name ?? '';
       name = /^on[A-Z]/.test(attr) ? attr.slice(2) : attr;
@@ -83,6 +83,11 @@ export function eventParts(parents, ownerNode) {
       else if (callee && /^(gen|fn|fnUntraced|suspend|sync|promise|tryPromise)$/.test(callee)) {
         const d = parents.slice(0, i - 1).reverse().find(x => x.type === 'VariableDeclarator' || isFunction(x));
         if (d?.type === 'VariableDeclarator' && d.id?.type === 'Identifier') name = d.id.name; else continue;
+      }
+      // MobX: \`load = flow(function* () { … })\` is \`load\`
+      else if (callee === 'flow') {
+        const d = parents[i - 2];
+        if ((d?.type === 'VariableDeclarator' && d.id?.type === 'Identifier') || ((d?.type === 'PropertyDefinition' || d?.type === 'Property') && !d.computed)) name = d.type === 'VariableDeclarator' ? d.id.name : keyName(d.key); else continue;
       }
       else if (callee && /^use(Callback|Memo)$/.test(callee)) {
         // `const go = useCallback(() => …, [])` is `go`

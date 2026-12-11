@@ -939,6 +939,8 @@ export function findOwner(program, name, fn = null) {
       if (key === null) continue;
       if (member.type === 'PropertyDefinition') {
         if (member.value && isFunction(unwrap(member.value))) methods.set(key, unwrap(member.value));
+        // \`load = flow(function* () { … })\` (MobX): the generator is the method
+        else if (member.value && unwrap(member.value)?.type === 'CallExpression' && unwrap(member.value).arguments.some((/** @type {Node} */ a) => unwrap(a)?.flowFn)) methods.set(key, unwrap(member.value).arguments.map((/** @type {Node} */ a) => unwrap(a)).find((/** @type {Node} */ a) => a?.flowFn));
         // `open = Effect.gen(this, function* () { … })`: the generator is the code that runs
         else if (member.value && effectCall(member.value)) {
           const init = unwrap(member.value);

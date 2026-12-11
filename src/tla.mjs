@@ -74,12 +74,15 @@ export async function factsOf(root, c, code, read = null) {
     return named.length ? named : events;
   };
   const schemas = indexSchemas(parsed.program);
+  const numbered = c.states.length > 0 && c.states.every(st => /^\d+$/.test(st.name));
   /** The states a written value names: strings and Zod enum members, or with a tag, the tag each object or constructor sets. @param {Node | null} v */
   const valuesOf = (v) => {
     const x = v && unwrap(v);
     if (!x) return [];
     if (x.type === 'ConditionalExpression') return [...valuesOf(x.consequent), ...valuesOf(x.alternate)];
     if (x.type === 'LogicalExpression') return [...valuesOf(x.left), ...valuesOf(x.right)];
+    // a numbered step's states are its whole numbers (\`setStep(1)\`)
+    if (numbered && x.type === 'Literal' && Number.isInteger(x.value)) return [String(x.value)];
     return c.tag ? taggedValues(x, schemas).filter(([k]) => k === c.tag).map(([, s]) => s) : plainValues(x, schemas, c.states.some(s => s.name === 'null' || s.name === 'undefined'));
   };
   const eventsOf = (n) => {
@@ -222,7 +225,7 @@ export async function factsOf(root, c, code, read = null) {
     }
     const known = new Set(base.answers ?? []);
     const { eventParts } = await import('./draft.mjs');
-    const held = heldWhileOut(ctx, owner, c, eventsOf, (/** @type {string} */ m) => { method = m; }, eventParts);
+    const held = heldWhileOut(ctx, owner, c, eventsOf, (/** @type {string} */ m) => { method = m; }, eventParts, (/** @type {Node} */ v) => (c.tag ? plainValues(v, schemas) : valuesOf(v)));
     return { ...base, pushes: allEvents.filter(e => !known.has(e) || prompt.has(e)).sort(cmp), unguarded: [...unguarded].sort(cmp), unguardedAt, forced, held };
   }
   if (!c.flags.length || c.states.some(s => !s.is || Object.values(s.is).some(v => typeof v !== 'boolean'))) return base;
@@ -260,7 +263,7 @@ export async function factsOf(root, c, code, read = null) {
  * @param {any} ctx @param {any} owner @param {Canonical} c @param {(n: Node) => string[] | null} eventsOf @param {(m: string) => void} setMethod
  * @returns {Record<string, string[]>}
  */
-function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts) {
+function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts, named) {
   const field = (/** @type {Node} */ n) => (ctx.isClass ? thisMember(unwrap(n)) : fieldOf(ctx, n));
   /** a boolean write: the flag and the value, or null @param {Node} n @returns {[string, boolean] | null} */
   const flagWrite = (n) => {
@@ -313,14 +316,20 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts) {
   }
   // a test of the phase itself names its waiting state (\`disabled={status === 'loading'}\`, \`if (status === 'loading')
   // return\`): it is up exactly while a flight that waits in that state is out
-  if (c.field) for (const st of c.states) if (st.flight) (busy.get(`=${st.name}`) ?? busy.set(`=${st.name}`, new Set()).get(`=${st.name}`))?.add(st.flight);
+  // (\`@loading\`): the state itself, not its flight, since two states may wait on one flight and a test names one of them
+  if (c.field) for (const st of c.states) if (st.flight) (busy.get(`=${st.name}`) ?? busy.set(`=${st.name}`, new Set()).get(`=${st.name}`))?.add(`@${st.name}`);
   if (!busy.size) return {};
   /** \`status === 'loading'\` (either way round): the phase's state it names, or null @param {Node} x */
+  // The value side is read the way a write is (a string, a Zod enum member, a whole number, \`null\`); with a tag, the
+  // test reads the tag (\`state.status === 'loading'\`, \`state._tag === 'Loading'\`)
   const phaseIs = (x) => {
     if (!c.field || x.type !== 'BinaryExpression' || (x.operator !== '===' && x.operator !== '==')) return null;
     for (const [a, b] of [[x.left, x.right], [x.right, x.left]]) {
-      const lit = unwrap(b);
-      if (field(a) === c.field && lit && isStringLiteral(lit)) return busy.has(`=${lit.value}`) ? `=${lit.value}` : null;
+      const u = unwrap(a);
+      const subject = c.tag ? (u?.type === 'MemberExpression' && !u.computed && keyName(u.property) === c.tag ? u.object : null) : u;
+      if (!subject || field(subject) !== c.field) continue;
+      const v = unwrap(b), names = v ? named(v) : [];
+      if (names.length === 1) return busy.has(`=${names[0]}`) ? `=${names[0]}` : null;
     }
     return null;
   };

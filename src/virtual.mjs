@@ -133,9 +133,14 @@ export async function draftedDiff(env, ref, files, included, savedIds, taken = [
     .filter(f => included(f) && (!files.length || files.includes(f))).sort(cmp);
   if (!changed.length) return [];
   const { codeMap, sidecars } = await loadAll(env);
+  // each side drafts beside the tables saved on that side: a table saved (or deleted) in the working tree binds its
+  // value now, not at the ref
+  const { sidecarsAt, byCode } = await import('./sidecar.mjs');
+  const refSidecars = await sidecarsAt(env.root, ref, included);
+  const refMap = byCode(refSidecars);
   const atRef = showMany(env.root, ref, changed);
-  /** @param {(f: string) => string | null} read */
-  const side = async (read) => {
+  /** @param {(f: string) => string | null} read @param {Map<string, any[]>} codeMap @param {any[]} sidecars */
+  const side = async (read, codeMap, sidecars) => {
     const findings = [];
     for (const file of changed) {
       const text = read(file);
@@ -153,11 +158,17 @@ export async function draftedDiff(env, ref, files, included, savedIds, taken = [
     }
     return out;
   };
-  const before = await side(f => atRef.has(f) ? /** @type {string} */ (atRef.get(f)) : null);
-  const after = await side(f => existsSync(join(env.root, f)) ? readFileSync(join(env.root, f), 'utf8') : null);
+  const before = await side(f => atRef.has(f) ? /** @type {string} */ (atRef.get(f)) : null, refMap, refSidecars);
+  const after = await side(f => existsSync(join(env.root, f)) ? readFileSync(join(env.root, f), 'utf8') : null, codeMap, sidecars);
+  // a value saved on one side and drafted on the other moved between a saved table and a draft: the saved table's own
+  // diff says so (added or removed), and the draft is not reported again
+  /** @param {any[]} list */
+  const bound = (list) => new Set(list.filter(s => s.canonical && s.code).map(s => { const c = s.canonical; const names = c.field ? [c.field] : (c.flags ?? []); return `${s.code}|${c.function ?? c.owner}|${names.join(',')}|${c.tag ?? ''}`; }));
+  const savedNow = bound(sidecars), savedThen = bound(refSidecars);
   const out = [];
   for (const k of [...new Set([...before.keys(), ...after.keys()])].sort(cmp)) {
     const a = before.get(k), b = after.get(k);
+    if ((a && !b && savedNow.has(k)) || (b && !a && savedThen.has(k))) continue;
     const id = (b ?? a)?.id ?? k;
     if (savedIds.has(id)) continue;
     const strip = (/** @type {any} */ c) => JSON.stringify({ ...c, id: null });

@@ -6,7 +6,7 @@
 import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember, keyName } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
-import { deferred, handedOn, runsNow, nameOf, refsOf } from './pins.mjs';
+import { deferred, handedOn, runsNow, runsOnce, nameOf, refsOf } from './pins.mjs';
 import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchWrite, isWait, armOf } from './schemas.mjs';
 
 export { deferred };
@@ -455,7 +455,8 @@ function scan(ctx, fn) {
     if (n === fn) return;
     // the function written inside `fn` that holds it; a pattern-match arm is `fn`'s own code, run where the match is
     let top = null;
-    for (let j = 1; j < parents.length && !top; j++) if (isFunction(parents[j]) && !armOf(parents[j], parents.slice(0, j))) top = parents[j];
+    // a batch's callback (\`runInAction(() => …)\`) is \`fn\`'s own code too, run in order
+    for (let j = 1; j < parents.length && !top; j++) if (isFunction(parents[j]) && !armOf(parents[j], parents.slice(0, j)) && !runsOnce(parents[j], parents.slice(0, j))) top = parents[j];
     const looped = parents.some(p => ['WhileStatement', 'ForStatement', 'DoWhileStatement', 'ForOfStatement', 'ForInStatement'].includes(p.type));
     const sw = anyWrite(ctx, n);
     if (sw) out.writes.push({ v: sw.field, values: literals(ctx, sw.value, sw.prev), start: n.start, end: n.end, looped, top });
@@ -827,6 +828,12 @@ function expression(ctx, e, k) {
   walk(e, (node, parents) => {
     // a function is its own walk, also when it is the whole expression (`const go = () => { … }`, `return () => { … }`)
     if (isFunction(node)) {
+      // a function run once on the spot (\`runInAction(() => { this.status = 'loading' })\`) is read in order, as this code
+      if (runsOnce(node, parents) && node.body) {
+        ctx.madeWith.set(node, { k: kk, stale: ctx.stale });
+        kk = node.body.type === 'BlockStatement' ? block(ctx, node.body.body, kk).k : expression(ctx, node.body, kk);
+        return false;
+      }
       // a pattern-match arm runs only in the states it names: `.with({ status: 'ready' }, () => …)`, `Match.tag('A', …)`, `$match`
       const arm = ctx.tag ? armOf(node, parents) : null;
       const v = arm && arm.tag === ctx.tag ? subjectVar(ctx, arm.subject) : null;

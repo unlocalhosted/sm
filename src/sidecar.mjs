@@ -101,6 +101,31 @@ export async function loadSidecars(root, config, included) {
   return out;
 }
 
+/**
+ * The saved tables as they were at a commit (\`HEAD\`), each bound to its code file: what a check of the code at that
+ * commit read. Their code files are taken as they were included then; none when there is no commit.
+ * @param {string} root @param {string} ref @param {(f: string) => boolean} included @returns {Promise<Machine[]>}
+ */
+export async function sidecarsAt(root, ref, included) {
+  const { execFileSync } = await import('node:child_process');
+  const { showMany } = await import('./diff.mjs');
+  let names;
+  try { names = execFileSync('git', ['ls-tree', '--name-only', ref, '--', `./${MACHINES_DIR}/`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(n => n.endsWith('.json')); } catch { return []; }
+  // ls-tree names paths from the repository's top; a project in a subfolder reads them from its own
+  const rel = names.map(n => `${MACHINES_DIR}/${n.split('/').pop()}`).sort();
+  const texts = showMany(root, ref, rel);
+  /** @type {Machine[]} */ const out = [];
+  for (const path of rel) {
+    const text = texts.get(path);
+    if (text === undefined) continue;
+    const m = await readSidecar(path, text);
+    m.text = text;
+    if (m.table && m.code && !included(m.code)) m.code = null;
+    out.push(m);
+  }
+  return out;
+}
+
 /** Sidecar machines grouped by the code file they bind. @param {Machine[]} sidecars */
 export function byCode(sidecars) {
   /** @type {Map<string, Machine[]>} */

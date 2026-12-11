@@ -287,6 +287,8 @@ function matchSubject(pipe) {
  */
 export function isWait(n) {
   if (n.type === 'AwaitExpression' || (n.type === 'ForOfStatement' && n.await)) return true;
+  // a MobX flow's \`yield\` waits like \`await\` (marked when the file is read)
+  if (n.type === 'YieldExpression' && n.flowWait) return true;
   if (n.type !== 'YieldExpression' || !n.delegate) return false;
   const a = unwrap(n.argument);
   if (!a || refCall(a) || refMade(a) !== undefined) return false;

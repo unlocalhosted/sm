@@ -276,9 +276,21 @@ async function committedKeys(env, rel, flags = {}) {
   // and a late-answer the model cleared there was not
   // (with \`--no-prove\` the check of the edit proves nothing, so neither does this)
   const { committedStale } = await import('./virtual.mjs');
-  const { codeMap, sidecars } = await loadAll(env);
+  // the file as committed is read beside the tables committed with it: a table saved since (\`sm draft --write\`) does not
+  // hide the race the committed code had
+  const { sidecarsAt, byCode } = await import('./sidecar.mjs');
+  const { sidecars } = await loadAll(env);
+  const headSidecars = await sidecarsAt(env.root, 'HEAD', await includeMatcher(env.config));
   const head = flags['no-prove'] ? { stale: [], kept: [] }
-    : await committedStale(env, rel, text, codeMap, [...(await loadMachines(env)).machines.map(m => m.id), ...sidecars.map(s => s.name)], typeof flags.prover === 'string' ? { prover: flags.prover } : {});
+    : await committedStale(env, rel, text, byCode(headSidecars), [...(await loadMachines(env)).machines.map(m => m.id), ...sidecars.map(s => s.name), ...headSidecars.map(s => s.name)], typeof flags.prover === 'string' ? { prover: flags.prover } : {});
+  // a value whose table was saved since: its committed race is now the saved table's (keyed by the table)
+  for (const s of sidecars) {
+    const c = /** @type {any} */ (s.canonical);
+    if (!c || s.code !== rel || headSidecars.some(h => h.name === s.name)) continue;
+    const names = c.field ? [c.field] : (c.flags ?? []);
+    const drafted = `sm/stale-answer|${rel}|${c.function ?? c.owner ?? 'module'}|${c.tag ? `${names.join(',')}:${c.tag}` : names.join(',')}`;
+    if (head.stale.includes(drafted)) head.stale.push(`sm/stale-answer|${s.file}|machine:${s.name}|${s.name}`);
+  }
   findings = findings.filter((/** @type {any} */ f) => f.rule !== 'sm/late-answer' || !head.kept.some(k => k.lines.includes(f.line) && k.names.includes(f.key.split('|')[3])));
   for (const f of findings) if ((levels[f.rule] ?? f.level) === 'error') { const k = f.key.replace(/\|\d+$/, ''); out.set(k, (out.get(k) ?? 0) + 1); }
   if ((levels['sm/stale-answer'] ?? 'error') === 'error') for (const k of head.stale) out.set(k, (out.get(k) ?? 0) + 1);

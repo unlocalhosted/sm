@@ -13,7 +13,35 @@ export async function parse(file, text) {
     const cjs = parseSync(file, text, { sourceType: 'commonjs' });
     if (!cjs.errors.length) result = cjs;
   }
-  return { program: /** @type {Node} */ (result.program), comments: result.comments, errors: result.errors, lines: lineTable(text) };
+  const program = /** @type {Node} */ (result.program);
+  if (/\bflow\b|makeAutoObservable|makeObservable/.test(text)) markFlows(program);
+  return { program, comments: result.comments, errors: result.errors, lines: lineTable(text) };
+}
+
+/**
+ * MobX runs a generator as an async action (\`load = flow(function* () { … })\`, a generator method of a class made
+ * observable, \`@flow *load()\`): each plain \`yield\` in it waits for a promise, the way \`await\` does. Those yields are
+ * marked (\`flowWait\`) so every reader takes them as waits. @param {Node} program
+ */
+function markFlows(program) {
+  const callName = (/** @type {Node | undefined} */ c) => { const x = c && unwrap(c.callee); return x?.type === 'Identifier' ? x.name : x?.type === 'MemberExpression' && !x.computed ? x.property?.name : null; };
+  /** @param {Node} g */
+  const mark = (g) => { g.flowFn = true; walk(g.body, (n) => {
+    if (isFunction(n)) return false;
+    if (n.type === 'YieldExpression' && !n.delegate) n.flowWait = true;
+  }); };
+  walk(program, (n, parents) => {
+    if (n.type === 'CallExpression' && callName(n) === 'flow') for (const a of n.arguments) { const g = unwrap(a); if (isFunction(g) && g.generator) mark(g); }
+    if (n.type === 'ClassBody') {
+      let observable = false;
+      walk(n, (x) => { if (x.type === 'CallExpression' && ['makeAutoObservable', 'makeObservable'].includes(/** @type {string} */ (callName(x)))) observable = true; });
+      for (const m of n.body) {
+        const g = m.type === 'MethodDefinition' ? m.value : m.type === 'PropertyDefinition' ? unwrap(m.value) : null;
+        const decorated = (m.decorators ?? []).some((/** @type {Node} */ d) => { const e = unwrap(d.expression); return (e?.type === 'Identifier' && e.name === 'flow') || callName(e) === 'flow'; });
+        if (g && isFunction(g) && g.generator && (observable || decorated)) mark(g);
+      }
+    }
+  });
 }
 
 /** @param {string} text */

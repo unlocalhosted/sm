@@ -81,6 +81,24 @@ export function runsNow(fn, parents) {
   return !!name && NOW.has(name) && name !== 'useCallback';
 }
 
+/** Calls that run their callback once, at once, before they return (a batch, not a loop). */
+const ONCE = new Set(['runInAction', 'transaction', 'untracked', 'batch', 'flushSync', 'startTransition', 'unstable_batchedUpdates']);
+
+/**
+ * True when a function runs exactly once, where it is written: the callback of a batching call
+ * (\`runInAction(() => { this.status = 'ready' })\`) or a function called on the spot. Its body is read as part of the
+ * code around it, in order. @param {Node} fn @param {Node[]} parents
+ */
+export function runsOnce(fn, parents) {
+  let i = parents.length - 1;
+  while (i >= 0 && unwrap(parents[i]) !== parents[i] && unwrap(parents[i]) === fn) i--;
+  const call = parents[i];
+  if (call?.type !== 'CallExpression') return false;
+  if (unwrap(call.callee) === fn) return true;
+  const name = calleeName(call);
+  return !!name && ONCE.has(name) && call.arguments.includes(fn);
+}
+
 /**
  * The name a function is held by: `function go`, `const go = () => …`, `const go = useCallback(() => …)`; a class's
  * method is `this.<name>`. Null for a function with no name of its own (an inline handler, a callback).
@@ -185,6 +203,8 @@ export function guardedByRun(w, fn) {
 
 /** The generator an Effect runs (`Effect.gen(function* () { … })`): handed to a call, but it is the code that waits. @param {Node} fn @param {Node | undefined} parent */
 export function effectBody(fn, parent) {
+  // a MobX \`flow\` generator (marked when the file is read) runs as one async action
+  if (fn.flowFn) return true;
   if (!fn.generator || parent?.type !== 'CallExpression' || !parent.arguments.includes(fn)) return false;
   const c = unwrap(parent.callee);
   const name = c?.type === 'MemberExpression' && !c.computed ? keyName(c.property) : c?.type === 'CallExpression' ? keyName(unwrap(c.callee)?.property) : null;

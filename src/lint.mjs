@@ -109,6 +109,8 @@ export function rebinds(ctx, node, parents) {
   const parent = parents[parents.length - 1];
   // `Effect.gen(this, function* () { … })` runs its generator with the class's `this`
   if (node.type === 'FunctionExpression' && parent?.type === 'CallExpression' && unwrap(parent.arguments[0])?.type === 'ThisExpression' && parent.arguments.includes(node)) return false;
+  // a MobX \`flow\` generator runs with the instance as \`this\` (marked when the file is read)
+  if (node.flowFn) return false;
   if (node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration') return parent?.type !== 'MethodDefinition';
   if (node.type === 'ClassBody') return node !== ctx.owner.node.body;
   return false;
