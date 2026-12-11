@@ -732,6 +732,11 @@ function namedFunctions(root, skip) {
       methods.set(node.id.name, body ?? init);
       return;
     }
+    // MobX: \`const load = flow(function* () { … })\` is \`load\`, and its generator the code that runs
+    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && unwrap(node.init)?.type === 'CallExpression' && !methods.has(node.id.name)) {
+      const gen = unwrap(node.init).arguments.map((/** @type {Node} */ a) => unwrap(a)).find((/** @type {Node} */ a) => a?.flowFn);
+      if (gen) { methods.set(node.id.name, gen); return; }
+    }
     if (!isFunction(node)) return;
     const name = functionName(node, parents[parents.length - 1]);
     if (name && !methods.has(name)) methods.set(name, node);

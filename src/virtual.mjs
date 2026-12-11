@@ -136,7 +136,7 @@ export async function draftedDiff(env, ref, files, included, savedIds, taken = [
   // each side drafts beside the tables saved on that side: a table saved (or deleted) in the working tree binds its
   // value now, not at the ref
   const { sidecarsAt, byCode } = await import('./sidecar.mjs');
-  const refSidecars = await sidecarsAt(env.root, ref, included);
+  const refSidecars = await sidecarsAt(env.root, ref, included, env.config.mode);
   const refMap = byCode(refSidecars);
   const atRef = showMany(env.root, ref, changed);
   /** @param {(f: string) => string | null} read @param {Map<string, any[]>} codeMap @param {any[]} sidecars */
@@ -150,7 +150,8 @@ export async function draftedDiff(env, ref, files, included, savedIds, taken = [
     }
     /** @type {Map<string, { id: string, c: any }>} */
     const out = new Map();
-    for (const m of await draftedMachines(env, findings, codeMap, [...taken, ...sidecars.map(x => x.name)], read)) {
+    // every id a saved table or an in-file one uses on either side is taken, so a draft never takes one of them
+    for (const m of await draftedMachines(env, findings, codeMap, [...taken, ...savedIds, ...sidecars.map(x => x.name), ...refSidecars.map(x => x.name)], read)) {
       const c = /** @type {any} */ (m.canonical);
       const names = c.field ? [c.field] : (c.flags ?? []);
       const name = names.map((/** @type {string} */ n) => c.function ? `${c.function}().${n}` : c.owner === 'module' ? n : `${c.owner}.${n}`).join(', ');

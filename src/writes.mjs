@@ -6,7 +6,7 @@
 import { finding, listed, cmp } from './findings.mjs';
 import { walk, unwrap, isFunction, isStringLiteral, thisMember, keyName } from './parse.mjs';
 import { scopeOf, rebinds, refOf, setterCall } from './lint.mjs';
-import { deferred, handedOn, runsNow, runsOnce, nameOf, refsOf } from './pins.mjs';
+import { deferred, handedOn, runsNow, readsInPlace, nameOf, refsOf } from './pins.mjs';
 import { indexSchemas, plainValues, taggedValues, refCall, refMade, tagTest, keepsTag, matchWrite, isWait, armOf } from './schemas.mjs';
 
 export { deferred };
@@ -86,7 +86,8 @@ export function configFindings(file, parsed, m, shadowed, options = {}) {
   initializers(ctx);
   walk(owner.node, (node, parents) => {
     if (node !== owner.node && rebinds(ctx, node, parents)) return false;
-    if (node !== owner.node && isFunction(node)) analyseFunction(ctx, node, parents);
+    // a callback read in place is read with the code around it (once: its writes are judged there)
+    if (node !== owner.node && isFunction(node) && !readsInPlace(node, parents)) analyseFunction(ctx, node, parents);
   });
   if (owner.kind === 'module') {
     // Module owners: the top-level statements run once, like a function body (`let mode = …; if (x) mode = 'y';`).
@@ -245,8 +246,8 @@ function writers(ctx) {
   const out = new Set();
   for (const [name, fn] of ctx.owner.methods) {
     let writes = false;
-    walk(fn, node => {
-      if (node !== fn && isFunction(node)) return false;
+    walk(fn, (node, up) => {
+      if (node !== fn && isFunction(node) && !readsInPlace(node, up)) return false;
       if ((node.type === 'AssignmentExpression' && varOf(ctx, node.left)) || (node.type === 'UpdateExpression' && varOf(ctx, node.argument)) || anyWrite(ctx, node)) writes = true;
     });
     if (writes) out.add(name);
@@ -278,8 +279,8 @@ function containsAwait(node) {
 /** A write to a variable, an await, or a call of a writing method, anywhere in the node outside nested functions. @param {Ctx} ctx @param {Node} node */
 function effects(ctx, node) {
   let found = false;
-  walk(node, n => {
-    if (found || (isFunction(n) && n !== node)) return false;
+  walk(node, (n, up) => {
+    if (found || (isFunction(n) && n !== node && !readsInPlace(n, up))) return false;
     if (isWait(n)) found = true;
     else if (n.type === 'AssignmentExpression' && varOf(ctx, n.left)) found = true;
     else if (n.type === 'UpdateExpression' && varOf(ctx, n.argument)) found = true;
@@ -456,7 +457,7 @@ function scan(ctx, fn) {
     // the function written inside `fn` that holds it; a pattern-match arm is `fn`'s own code, run where the match is
     let top = null;
     // a batch's callback (\`runInAction(() => …)\`) is \`fn\`'s own code too, run in order
-    for (let j = 1; j < parents.length && !top; j++) if (isFunction(parents[j]) && !armOf(parents[j], parents.slice(0, j)) && !runsOnce(parents[j], parents.slice(0, j))) top = parents[j];
+    for (let j = 1; j < parents.length && !top; j++) if (isFunction(parents[j]) && !armOf(parents[j], parents.slice(0, j)) && !readsInPlace(parents[j], parents.slice(0, j))) top = parents[j];
     const looped = parents.some(p => ['WhileStatement', 'ForStatement', 'DoWhileStatement', 'ForOfStatement', 'ForInStatement'].includes(p.type));
     const sw = anyWrite(ctx, n);
     if (sw) out.writes.push({ v: sw.field, values: literals(ctx, sw.value, sw.prev), start: n.start, end: n.end, looped, top });
@@ -829,7 +830,7 @@ function expression(ctx, e, k) {
     // a function is its own walk, also when it is the whole expression (`const go = () => { … }`, `return () => { … }`)
     if (isFunction(node)) {
       // a function run once on the spot (\`runInAction(() => { this.status = 'loading' })\`) is read in order, as this code
-      if (runsOnce(node, parents) && node.body) {
+      if (readsInPlace(node, parents)) {
         ctx.madeWith.set(node, { k: kk, stale: ctx.stale });
         kk = node.body.type === 'BlockStatement' ? block(ctx, node.body.body, kk).k : expression(ctx, node.body, kk);
         return false;
@@ -1050,8 +1051,8 @@ function thrownFrom(ctx, block, k) {
   if (inside.calls.some(c => !c.top)) return out;
   /** @type {number[]} */
   const points = [];
-  walk(block, (n) => {
-    if (n !== block && isFunction(n)) return false;
+  walk(block, (n, up) => {
+    if (n !== block && isFunction(n) && !readsInPlace(n, up)) return false;
     if ((n.type === 'CallExpression' && !anyWrite(ctx, n)) || n.type === 'NewExpression' || isWait(n) || n.type === 'ThrowStatement') points.push(n.start);
   });
   const waited = homeAfter(ctx, k, ctx.fn, null);

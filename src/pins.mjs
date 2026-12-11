@@ -100,6 +100,19 @@ export function runsOnce(fn, parents) {
 }
 
 /**
+ * A function the code that drafts reads in place, as part of the code around it: it runs once, at once (\`runsOnce\`),
+ * all of it before the call returns (not \`async\`, not a generator), and leaves only at its end (no \`return\`, which
+ * would leave the callback but not its caller). Anything else is read as a function of its own.
+ * @param {Node} fn @param {Node[]} parents
+ */
+export function readsInPlace(fn, parents) {
+  if (!isFunction(fn) || !fn.body || fn.async || fn.generator || !runsOnce(fn, parents)) return false;
+  let returns = false;
+  walk(fn.body, (n) => { if (returns || isFunction(n)) return false; if (n.type === 'ReturnStatement') returns = true; });
+  return !returns;
+}
+
+/**
  * The name a function is held by: `function go`, `const go = () => …`, `const go = useCallback(() => …)`; a class's
  * method is `this.<name>`. Null for a function with no name of its own (an inline handler, a callback).
  * @param {Node} fn @param {Node[]} parents the chain that holds `fn` (it may go on below it)

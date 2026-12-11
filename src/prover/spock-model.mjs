@@ -102,7 +102,8 @@ export function buildSpockModel(members, links, promises, bound) {
       actions.push(a);
       // spec 22.6: a way out the code turns off while a request is out is not taken then
       const held = m.facts.held?.[e] ?? [];
-      const out = c.states.filter(s => s.flight && held.includes(s.flight)).map(s => s.name);
+      // (\`@loading\`: that one state; a flight name: every state that waits on it)
+      const out = c.states.filter(s => s.flight && (held.includes(s.flight) || held.includes(`@${s.name}`))).map(s => s.name);
       const free = out.length ? [`require !(${any(out.map(s => `self.st_${f} == ${n(s)}`))});`] : [];
       L.push(`    action ${a}(self) -> State {\n        ${[...(may ? [`require ${may};`] : []), `require handles_${f}(self.st_${f}, ${n(e)});`, ...free, ...guardOf(m.id, e).map(g => `require ${g};`), `require self.run_${f} < BOUND;`, move(m.id, e, n('push'), n(''), 'self.air')].join('\n        ')}\n    }`);
     }

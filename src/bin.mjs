@@ -266,7 +266,7 @@ async function hook(env, cwd, flags, check) {
 /** The error keys of the file as committed, analysed alone, as a multiset (key without its ordinal → count), or null with no HEAD. @param {Env} env @param {string} rel */
 async function committedKeys(env, rel, flags = {}) {
   let text;
-  try { text = execFileSync('git', ['show', `HEAD:${rel}`], { cwd: env.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch { return existsSyncHead(env.root) ? new Map() : null; }
+  try { text = execFileSync('git', ['show', `HEAD:./${rel}`], { cwd: env.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 }); } catch { return existsSyncHead(env.root) ? new Map() : null; }
   let { findings } = await analyzeCached(env.cache, rel, text, true);
   /** @type {Map<string, number>} */
   const out = new Map();
@@ -280,9 +280,12 @@ async function committedKeys(env, rel, flags = {}) {
   // hide the race the committed code had
   const { sidecarsAt, byCode } = await import('./sidecar.mjs');
   const { sidecars } = await loadAll(env);
-  const headSidecars = await sidecarsAt(env.root, 'HEAD', await includeMatcher(env.config));
+  const headSidecars = await sidecarsAt(env.root, 'HEAD', await includeMatcher(env.config), env.config.mode);
+  // a table committed and since deleted (or renamed) is drafted at HEAD too: its race is then keyed as the draft that
+  // reports it now
+  const kept = headSidecars.filter(h => sidecars.some(s => s.name === h.name));
   const head = flags['no-prove'] ? { stale: [], kept: [] }
-    : await committedStale(env, rel, text, byCode(headSidecars), [...(await loadMachines(env)).machines.map(m => m.id), ...sidecars.map(s => s.name), ...headSidecars.map(s => s.name)], typeof flags.prover === 'string' ? { prover: flags.prover } : {});
+    : await committedStale(env, rel, text, byCode(kept), [...(await loadMachines(env)).machines.map(m => m.id), ...sidecars.map(s => s.name), ...headSidecars.map(s => s.name)], typeof flags.prover === 'string' ? { prover: flags.prover } : {});
   // a value whose table was saved since: its committed race is now the saved table's (keyed by the table)
   for (const s of sidecars) {
     const c = /** @type {any} */ (s.canonical);

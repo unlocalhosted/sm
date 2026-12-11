@@ -14,7 +14,7 @@ export async function parse(file, text) {
     if (!cjs.errors.length) result = cjs;
   }
   const program = /** @type {Node} */ (result.program);
-  if (/\bflow\b|makeAutoObservable|makeObservable/.test(text)) markFlows(program);
+  if (/['"]mobx(-[a-z-]+)?['"]/.test(text) && /\bflow\b|makeAutoObservable/.test(text)) markFlows(program);
   return { program, comments: result.comments, errors: result.errors, lines: lineTable(text) };
 }
 
@@ -33,12 +33,30 @@ function markFlows(program) {
   walk(program, (n, parents) => {
     if (n.type === 'CallExpression' && callName(n) === 'flow') for (const a of n.arguments) { const g = unwrap(a); if (isFunction(g) && g.generator) mark(g); }
     if (n.type === 'ClassBody') {
-      let observable = false;
-      walk(n, (x) => { if (x.type === 'CallExpression' && ['makeAutoObservable', 'makeObservable'].includes(/** @type {string} */ (callName(x)))) observable = true; });
+      // \`makeAutoObservable(this)\` makes every generator method a flow; \`makeObservable(this, { load: flow })\` the ones
+      // it names. Read in this class's own constructor only, not in a class or function nested in it.
+      let auto = false;
+      /** @type {Set<string>} */ const named = new Set();
+      const ctor = n.body.find((/** @type {Node} */ m) => m.type === 'MethodDefinition' && m.kind === 'constructor');
+      if (ctor) walk(ctor.value.body, (x) => {
+        if (isFunction(x) || x.type === 'ClassBody') return false;
+        if (x.type !== 'CallExpression' || unwrap(x.arguments[0])?.type !== 'ThisExpression') return;
+        if (callName(x) === 'makeAutoObservable') auto = true;
+        const notes = unwrap(x.arguments[1]);
+        if (callName(x) === 'makeObservable' && notes?.type === 'ObjectExpression') for (const p of notes.properties) {
+          const v = unwrap(p.value), k = p.key && keyName(p.key, p.computed);
+          if (k && ((v?.type === 'Identifier' && v.name === 'flow') || (v?.type === 'MemberExpression' && unwrap(v.object)?.name === 'flow'))) named.add(k);
+        }
+      });
       for (const m of n.body) {
         const g = m.type === 'MethodDefinition' ? m.value : m.type === 'PropertyDefinition' ? unwrap(m.value) : null;
-        const decorated = (m.decorators ?? []).some((/** @type {Node} */ d) => { const e = unwrap(d.expression); return (e?.type === 'Identifier' && e.name === 'flow') || callName(e) === 'flow'; });
-        if (g && isFunction(g) && g.generator && (observable || decorated)) mark(g);
+        const k = m.key && keyName(m.key, m.computed);
+        // \`@flow\`, \`@flow.bound\`, \`@mobx.flow\`
+        const decorated = (m.decorators ?? []).some((/** @type {Node} */ d) => {
+          const e = unwrap(d.expression);
+          return (e?.type === 'Identifier' && e.name === 'flow') || callName(e) === 'flow' || (e?.type === 'MemberExpression' && ((unwrap(e.object)?.type === 'Identifier' && unwrap(e.object).name === 'flow') || keyName(e.property) === 'flow'));
+        });
+        if (g && isFunction(g) && g.generator && (auto || decorated || (k && named.has(k)))) mark(g);
       }
     }
   });

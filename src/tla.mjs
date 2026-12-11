@@ -328,7 +328,8 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts, named) {
       const u = unwrap(a);
       const subject = c.tag ? (u?.type === 'MemberExpression' && !u.computed && keyName(u.property) === c.tag ? u.object : null) : u;
       if (!subject || field(subject) !== c.field) continue;
-      const v = unwrap(b), names = v ? named(v) : [];
+      // one value, not a choice between values (\`status === (locked ? 'loading' : other)\` names no one state)
+      const v = unwrap(b), names = v && v.type !== 'ConditionalExpression' && v.type !== 'LogicalExpression' ? named(v) : [];
       if (names.length === 1) return busy.has(`=${names[0]}`) ? `=${names[0]}` : null;
     }
     return null;
@@ -426,7 +427,9 @@ function heldWhileOut(ctx, owner, c, eventsOf, setMethod, eventParts, named) {
     setMethod(m);
     const events = eventsOf(n);
     if (!events?.length) return;
-    const by = new Set(holding([...parents, n]).flatMap(f => [...(busy.get(f) ?? [])]));
+    // each as the states it holds (a flight is every state that waits on it), so a flag on one send and a test of the
+    // phase on another are compared alike
+    const by = new Set(holding([...parents, n]).flatMap(f => [...(busy.get(f) ?? [])]).flatMap(x => x.startsWith('@') ? [x] : c.states.filter(s => s.flight === x).map(s => `@${s.name}`)));
     for (const e of events) (sends.get(e) ?? sends.set(e, []).get(e))?.push(by);
   });
   setMethod('');

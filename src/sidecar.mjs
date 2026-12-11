@@ -104,9 +104,11 @@ export async function loadSidecars(root, config, included) {
 /**
  * The saved tables as they were at a commit (\`HEAD\`), each bound to its code file: what a check of the code at that
  * commit read. Their code files are taken as they were included then; none when there is no commit.
- * @param {string} root @param {string} ref @param {(f: string) => boolean} included @returns {Promise<Machine[]>}
+ * In \`in-file\` mode no saved table is read, then or now.
+ * @param {string} root @param {string} ref @param {(f: string) => boolean} included @param {string} [mode] @returns {Promise<Machine[]>}
  */
-export async function sidecarsAt(root, ref, included) {
+export async function sidecarsAt(root, ref, included, mode = 'both') {
+  if (mode === 'in-file') return [];
   const { execFileSync } = await import('node:child_process');
   const { showMany } = await import('./diff.mjs');
   let names;
