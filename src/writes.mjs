@@ -55,7 +55,7 @@ export function configFindings(file, parsed, m, shadowed, options = {}) {
   /** @type {Ctx} */
   const ctx = {
     file, lines: parsed.lines, m, t, owner, isClass: owner.kind === 'class', field: t.field, flags: t.flags, vars: new Set(t.field ? [t.field] : t.flags),
-    writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(), stale: false, prev: null, kept: false,
+    writers: new Set(), scope: owner.name, shadowed, out: [], seen: new Set(), stale: false, prev: null, kept: false, returns: null,
     aliases: new Map(), aliasing: false, refs: null, madeWith: new Map(), collect: options.collect ?? null, fn: null, scans: new Map(), closed: null,
     tag: t.field ? t.tag ?? null : null, S: indexSchemas(parsed.program), snaps: new Map(),
   };
@@ -747,6 +747,8 @@ function statement(ctx, s, k) {
       return { k, stop: false };
     case 'ReturnStatement': case 'ThrowStatement':
       if (s.argument) k = expression(ctx, s.argument, k);
+      // a return from a callback read in place goes on after its call, with what it knew
+      if (s.type === 'ReturnStatement' && ctx.returns) ctx.returns.push(k);
       return { k, stop: true };
     case 'BreakStatement': case 'ContinueStatement': return { k, stop: true };
     case 'IfStatement': {
@@ -832,7 +834,14 @@ function expression(ctx, e, k) {
       // a function run once on the spot (\`runInAction(() => { this.status = 'loading' })\`) is read in order, as this code
       if (readsInPlace(node, parents)) {
         ctx.madeWith.set(node, { k: kk, stale: ctx.stale });
-        kk = node.body.type === 'BlockStatement' ? block(ctx, node.body.body, kk).k : expression(ctx, node.body, kk);
+        if (node.body.type !== 'BlockStatement') { kk = expression(ctx, node.body, kk); return false; }
+        // what follows the call starts from the end of the body and from each \`return\` in it, joined
+        const outer = ctx.returns;
+        ctx.returns = [];
+        const r = block(ctx, node.body.body, kk);
+        const ends = [...(r.stop ? [] : [r.k]), ...ctx.returns];
+        ctx.returns = outer;
+        kk = ends.length ? ends.reduce((a, b) => join(a, b)) : r.k;
         return false;
       }
       // a pattern-match arm runs only in the states it names: `.with({ status: 'ready' }, () => …)`, `Match.tag('A', …)`, `$match`

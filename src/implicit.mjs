@@ -754,7 +754,16 @@ function aroundAwait(f, values) {
     for (const b of f.writes) {
       const vb = values(b.value);
       // another string after it: the same value written twice is no move
-      if (b === a || b.fn !== a.fn || b.node.start <= a.node.end || !vb.length || vb.every(v => va.includes(v))) continue;
+      if (b === a || b.node.start <= a.node.end || !vb.length || vb.every(v => va.includes(v))) continue;
+      // the other write in an answer's callback of the same function (\`fetch(…).then(() => { this.status = 'ready' })\`)
+      // comes after the request, as an await's would
+      if (b.fn !== a.fn) {
+        const i = b.parents.indexOf(/** @type {Node} */ (b.fn)), call = b.parents[i - 1];
+        const c = call?.type === 'CallExpression' ? unwrap(call.callee) : null;
+        const answered = c?.type === 'MemberExpression' && !c.computed && ['then', 'catch', 'finally'].includes(c.property?.name ?? '');
+        if (answered && b.parents.includes(/** @type {Node} */ (a.fn)) && call.start >= a.node.end) return true;
+        continue;
+      }
       let waits = false;
       walk(/** @type {Node} */ (a.fn), (n) => {
         if (n !== a.fn && isFunction(n)) return false;

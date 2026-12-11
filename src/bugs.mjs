@@ -263,7 +263,7 @@ export function bugFindings(file, parsed, machines = [], facts = null) {
     const hidden = new Set(cls.node.body.body.filter((/** @type {Node} */ m) => m.type === 'PropertyDefinition' && (m.accessibility === 'private' || m.key?.type === 'PrivateIdentifier')).map((/** @type {Node} */ m) => keyName(m.key, m.computed)));
     promiseCache(file, parsed, out, cls);
     classOverlap(file, parsed, out, cls, writes, method);
-    fieldWaits(file, parsed, out, { name: cls.name, root: cls.node, writes, tested, hidden, scope: method, life: 'for the life of the object, and every test of it after that takes the wrong branch',
+    fieldWaits(file, parsed, out, { name: cls.name, root: cls.node, live: true, writes, tested, hidden, scope: method, life: 'for the life of the object, and every test of it after that takes the wrong branch',
       back: (f, v) => writes.some(w => w.field === f && w.node.type === 'CallExpression') ? `this.setState({ ${f}: ${v} })` : `this.${f} = ${v}` });
   }
   // ── a Zustand store: `create((set) => ({ load: async () => { set({ loading: true }); await …; set({ loading: false }) } }))`
@@ -360,7 +360,20 @@ function fieldWaits(file, parsed, out, o) {
     if (anyWait && !leadsTo(w, anyWait)) continue;
     // a method of the owner that puts the value back, called on the way to the return (`this.handleError(e); return;`)
     const handsTo = (/** @type {string} */ k) => writes.some(r => r.field === w.field && literal(r.value) && !same(r.value, w.value) && r.parents.some(p => (p.type === 'MethodDefinition' || p.type === 'PropertyDefinition' || p.type === 'Property') && keyName(p.key, p.computed) === k));
-    const exit = anyWait ? earlyReturn(fn, anyWait, releases, undefined, w.node.end, releases, handsTo) : null;
+    // a live field (\`this.status\`, not a component's render value) read as moved on from the value set
+    const set = literal(w.value) ? unwrap(w.value)?.value : undefined;
+    const movedOn = o.live && typeof set === 'string' ? (/** @type {Node} */ t) => {
+      const x = unwrap(t);
+      if (x?.type !== 'BinaryExpression') return false;
+      for (const [a, b] of [[x.left, x.right], [x.right, x.left]]) {
+        const u = unwrap(a), lit = unwrap(b);
+        if (!(u?.type === 'MemberExpression' && !u.computed && keyName(u.property) === w.field && unwrap(u.object)?.type === 'ThisExpression') || !isStringLiteral(lit)) continue;
+        if ((x.operator === '!==' || x.operator === '!=') && lit.value === set) return true;
+        if ((x.operator === '===' || x.operator === '==') && lit.value !== set) return true;
+      }
+      return false;
+    } : null;
+    const exit = anyWait ? earlyReturn(fn, anyWait, releases, undefined, w.node.end, releases, handsTo, movedOn) : null;
     if (exit) {
       const v = show(w.value);
       out.push(finding({ rule: 'sm/stuck-wait', file, lines: parsed.lines, node: w.node, machine: null, scope: o.scope(w), detail: w.field,
@@ -1229,7 +1242,7 @@ function handlesOwn(root, wait) {
  * value set (`if (token.isCancellationRequested) return;` between the await and the release).
  * @param {Node} fn @param {Node} after @param {Write[]} releases @returns {Node | null}
  */
-function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), from = after.end, befores = releases, handsTo = null) {
+function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), from = after.end, befores = releases, handsTo = null, movedOn = null) {
   /** @type {Node[]} calls of the owner's own methods that put the value back */
   const handed = [];
   if (handsTo) walk(fn, (u) => { if (u.type === 'CallExpression' && u.start >= from) { const k = thisMember(u.callee); if (k && handsTo(k)) handed.push(u); } });
@@ -1254,7 +1267,10 @@ function earlyReturn(fn, after, releases, holders = releases.map(r => r.fn), fro
     const block = parents[parents.length - 1];
     const prev = block?.type === 'BlockStatement' ? block.body[block.body.indexOf(n) - 1] : null;
     const leaves = !!prev && prev.type === 'ExpressionStatement' && /^(navigate|navigateApp|navigateSettings|push|replace|redirect|assign|reload|close|onClose|closeModal|onSuccess|onDone)$/.test(calleeName(prev.expression) ?? '');
-    if (!covered && !handsOn && !leaves && !superseded) found = n;
+    // a return because the value is no longer the one set (\`if (this.status !== 'loading') return\`): something else moved
+    // it, and that something owns it now
+    const moved = !!movedOn && parents.some(t => t.type === 'IfStatement' && t.consequent.start <= n.start && t.consequent.end >= n.end && movedOn(t.test));
+    if (!covered && !handsOn && !leaves && !superseded && !moved) found = n;
   });
   return found;
 }
