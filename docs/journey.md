@@ -789,6 +789,14 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
+- **What limits sm at the root (measured 2026-12-11 on the learning app, before its fixes, and on the recall bench):**
+  the model checks 4 of the 564 tables `init` writes (the rest have no request in them), drafting them all takes 30
+  s, and the other 560 bring only notes; a request usually spans several fields (`loading`, `error`, the next step),
+  while a table holds one. On the mined real bugs sm flags 22 of 93; order races (0 of 18) and missing resets (0 of
+  9) score nothing, and most of those live in stores and classes that the bug checks barely read. Ranked next steps,
+  with neon's independent read: draft and prove in memory and commit a table only when someone adds intent; run the
+  bug checks on stores, classes and module state; make the edit hook trustworthy; let `sm fault` run from existing
+  Playwright tests.
 
 - From the run on a private learning app (chapters 22 and 23, 2026-12-11):
   - A phase that starts from a value sm cannot read (`useState(init.lit)`) is not drafted. Flags in the same spot
