@@ -934,6 +934,44 @@ skips it with the reason. I ran these as the agent myself; no independent agent 
 
 **Media hooks.** The paste block in the README; `sm onboard --text` before and after each step.
 
+## 27. Recording the project's own tests (2026-12-12)
+
+**The itch.** Onboarding set up the checks a table turns on, but not the question a team asks next: do the tests try
+the flows the tables describe? `sm coverage` and `sm conform` answer it from a recorded test run, and only plumb could
+record one. The owner, after hearing what a recorder is: "build the test recorder and add it to onboarding".
+
+**The system behind it.** Recording was built for one host. plumb serves its own files and could add the recorder as
+it served them, and only for tables written in the code with one send function. A project set up by `sm onboard` has
+neither: its tables are saved beside the code, its tests run under whatever runner it uses, and its pages come from
+its own dev server.
+
+**What we chose.** `sm record` runs the project's tests in a copy of the project, with the recorder added to each file a
+table is read from, so it works the same for any test runner, dev server or bundler, and never touches the project's
+files. A saved table's code has no send, so the recorder logs each value written, and sm turns each write into the
+table's move between the two states. A write the table has no move for is reported as a move the code made that the
+table does not allow. Tests in Node write their steps to a file. A page posts each step to sm as it is taken: a short
+blocking post, because a batch sent a moment later was lost when the test closed the browser.
+
+Onboarding gains a tests step between tables and faults. The agent asks to run the tests, records them, settles each
+move a table lacks (fix the table or the code), then tells the person which moves no test tries, in a user's words, and
+offers to write those tests.
+
+**The proof.** Two small projects, each with one saved table of an upload (idle, sending, done, failed, cancelled; 10
+moves):
+- A Node test project. Its two tests took 3 of the 10 moves. With "cancel while sending" taken out of the table, the
+  recording reported it: "the code changed `upload-status` from `sending` to `cancelled`, and the table has no move
+  between them". Going through onboarding as the agent: the step refused `--done` while 7 moves were untested and the
+  person had not been asked; after the yes, I wrote one test for a failed upload sent again, and the next recording
+  took 5 of 10. The step closed.
+- A page test in headless Chromium (Playwright): 4 of 10 moves, sent from the page, every step fitting the table.
+
+Three faults showed only by running it, and are fixed: the recorder's message channel kept Node test processes from
+exiting; the newline between logged steps was flattened when the recorder is squeezed onto line 1, so no line could be
+read; and the page's batched posts were lost when the test closed the browser.
+
+**Media hooks.** `sm record` on the upload sample, before and after the new test (3 of 10, then 5 of 10 moves); the
+"no move between them" finding.
+
 ## Directions, triaged (2026-11-30)
 
 The owner put seven directions forward that would change what verification is, and asked for a triage. Each against
@@ -964,10 +1002,9 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
-- **Which moves the tests take, for saved tables (chapter 26):** `sm coverage` and `conform` need a test run recorded,
-  and recording works only for a table written in the code with one send function. Saved and drafted tables are
-  recorded by nothing, so onboarding has no step for it. Neon's note: the write records in `trace.mjs` could feed
-  coverage of states for saved tables, with a recorder that wraps the project's test command.
+- **What `sm record` cannot tell apart (chapter 27):** two mounted copies of one React component write through
+  setters with no copy to name, so their moves share one history and can be read wrong. When several of a table's
+  events go between the same two states, which one was taken is a guess. Steps from a page name no test.
 - **A `runInAction` that may return before starting the request (chapter 25):** when the callback returns early, the
   method still waits and still writes the answer, from whatever state it was in. sm reads that faithfully: the answer
   is drafted as landing from any state, so the model cannot single out a late answer there. A drafted note says so;
@@ -1114,3 +1151,6 @@ what exists, and in the order it should be built:
 - Your coding agent can set sm up: paste one block from the README and it installs sm, decides each finding, saves
   and judges the tables, and tries failures in a browser, asking you only for permission and product choices.
   [Chapter 26](#26-the-agent-sets-sm-up-2026-12-11)
+- `sm record` runs a project's tests once, in a copy, and says which moves of each table they take and which move the
+  code made that a table does not allow. Onboarding uses it to tell you which steps of each flow no test tries, and
+  offers to write those tests. [Chapter 27](#27-recording-the-projects-own-tests-2026-12-12)

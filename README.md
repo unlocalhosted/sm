@@ -40,14 +40,16 @@ manager (@unlocalhosted/sm), then run `npx @unlocalhosted/sm onboard --text` and
 says done. It tells you what to judge and what to ask me. Ask before you change app code, add a dependency or commit.
 ```
 
-The agent goes through five steps, and `sm onboard` checks each one from the files, not from what the agent says:
+The agent goes through six steps, and `sm onboard` checks each one from the files, not from what the agent says:
 
 1. **setup:** `sm init` writes `.state/` and the hooks (asking you first).
 2. **sources:** the folders with app code that sm does not read yet are added.
 3. **triage:** each finding is fixed (if you agree to fixes), kept with a note, or dismissed with a reason.
 4. **tables:** the flows a user goes through are saved as tables and judged against what the app is meant to do,
    which turns on the checks for dead ends, forbidden moves and broken promises.
-5. **faults:** with your yes, the app is opened in a headless browser with made-up answers to every request, and each
+5. **tests:** with your yes, your tests run once in a copy of the project with every table recorded. You hear which
+   steps of each flow no test tries (a failed upload, a cancel while saving), and the agent offers to write those tests.
+6. **faults:** with your yes, the app is opened in a headless browser with made-up answers to every request, and each
    control is tried with a failed, slow, reordered or doubled request.
 
 You get asked for permission and for product choices, in plain words. The record of what was decided is

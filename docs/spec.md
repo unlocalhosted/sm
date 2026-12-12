@@ -2026,9 +2026,10 @@ run is a behaviour of the model (`everystate conform`).
 
 `instrument(file, text, { endpoint })` (`src/trace.mjs`) returns the file with one call beside the single assignment in
 each machine's send (3.8): `this.#f = next` becomes `(__smStep(id, this, this.#f, event, next), this.#f = next)`. The
-recorder goes at the start of line 1, so no line moves. A machine whose send has anything but one assignment to its
-field is left as it is, and so is a config-bound machine (13): its writes stand anywhere in the code, and recording them
-is not built.
+recorder goes at the start of line 1 (after a `'use client'` or `'use strict'` directive), so no line moves. A machine
+whose send has anything but one assignment to its field is left as it is. A config-bound machine (13) has no send: each
+write of its field is wrapped instead, and logged as a **write** (`w: 1`, the value written; a class's writes say which
+copy wrote). Reading a run against the tables turns writes into moves (27.2).
 
 A step is `{ run, seq, tick, t, m, inst, from, ev, to }`. `run` is one page load. `tick` is the task the step happened
 in: a step and the steps its own code takes before the task ends share one. `inst` is which copy of the owner took it;
@@ -2275,8 +2276,7 @@ development and model walks driving the app are each a task of their own (journe
 
 Reads the runs a suite already records (17.1); runs nothing. Per machine: `edges` and `taken` (counts), `untaken` (the
 table's edges no run took), `took` (each taken edge with its count and the tests that took it), `offTable` (steps the table
-does not have: run `conform`), and `recorded` (false for a machine whose steps are not recorded, with `why`: a sidecar-bound
-machine's writes are not instrumented yet). Per link: its trigger step's count and tests. Per test: its runs, steps,
+does not have: run `conform`), and `recorded` (false for a table in the code with no send, with `why`). Per link: its trigger step's count and tests. Per test: its runs, steps,
 machines, edges, and `onlyHere`, the edges no other test takes. A test whose `onlyHere` is empty takes no edge another test
 does not; it may still check what no table holds (a layout, a message), so it is a question for a reader, never a
 deletion. `summary`: machines, recorded, edges, taken, untaken, offTable, links, linksTaken, tests, testsAddingNoEdge,
@@ -3749,14 +3749,15 @@ answers.
 4. **tables:** done when the agent marks it and no table finding is left and every saved table is marked reviewed. It
    is done on its own when nothing waits on a request and nothing is saved. `candidates` lists up to 15 drafted
    machines, those that wait on a request first.
-5. **faults:** `unavailable` when `package.json` names no browser front end (React, Vue, Svelte, Solid, Preact,
+5. **tests:** `unavailable` when no table is saved. Otherwise done when the agent marks it, `.state/runs/last.json` is
+   a recording of the tables and their code as they are now (27.3), every move the code took that a table lacks is
+   fixed or kept (`--known <key>`), and, when some moves are untaken, the person was asked whether to write tests for
+   them. The guide asks first for leave to run the tests.
+6. **faults:** `unavailable` when `package.json` names no browser front end (React, Vue, Svelte, Solid, Preact,
    Angular, Lit, Mithril, Qwik). Otherwise done when the agent marks it, the plan has probes, the last run was of the
    plan as it is now with no probe left unrun, every runtime finding is kept or gone, and `sm fault scrub --check`
    passes. An app that needs its own server (Next, Nuxt, Remix, SvelteKit, Astro, TanStack Start, Gatsby) is pointed at
    `url`. The guide asks for Playwright and its Chromium download when they are missing (`SM_CHROMIUM` counts).
-
-Which moves the tests take is not a step: saved tables are not recorded during a test run (17.1), and a step no project
-can finish would only be noise. The summary says so.
 
 ### 26.2 The record
 
@@ -3770,3 +3771,55 @@ on a step whose blockers are not cleared exits 2 with `not-done` and the blocker
 A run of `.state/fault/plan.json` writes `.state/fault/last.json` (ignored by git with `fault/runs/`): the time, the
 plan's id, the probe count, how many did not run, and the findings' keys. The plan's id is a hash of the plan once
 scrubbed, so scrubbing or reformatting it does not make it another plan.
+
+## 27. Recording the project's own tests: `sm record` (2026-12-12)
+
+Owner's words: "build the test recorder and add it to onboarding". `coverage` (19.1) and `conform` (17.2) read recorded
+runs, and until now only plumb could record one, and only for tables in the code with a send (17.3). A project set up
+by `sm onboard` has saved tables, and nothing recorded them.
+
+### 27.1 `sm record [-- <command…>] [--keep]`
+
+Runs the project's tests once, with every table recorded, and leaves the project's files as they were:
+
+1. **A copy.** The files git would commit, untracked ones too (`git ls-files -co --exclude-standard`), are copied to a
+   temporary folder. Every ignored `node_modules` folder and every ignored file (`.env`) is linked, not copied; other
+   ignored folders (build output) are left out, so a test that needs a build builds in the copy. `--keep` leaves the
+   copy for a look; otherwise it is removed.
+2. **The recorder.** Each code file a table is read from (in the code or saved) gets the recorder (17.1).
+3. **The tests,** from the same folder of the copy: the command after `--`, or the `test` script of `package.json`
+   with the project's package manager. Their output goes to `.state/runs/last.log`.
+4. **Where steps go.** A test in Node appends each step to `.state/runs/last.jsonl` itself (`SM_RECORD_FILE`); a test
+   under Jest or Vitest names each step's test (`file > name`), any other by its file. A page posts each step, as it is
+   taken, to a server sm runs on `127.0.0.1` for the length of the tests: one short blocking post per step, so no step is
+   lost when a test closes the page. Steps from a page name no test.
+
+`.state/runs/` is ignored by git. Errors: `not-git`, `no-tests` (no command and no `test` script), `no-tables`.
+
+### 27.2 Writes become moves
+
+A saved table's run holds writes, not moves. Reading it against the tables (`readRuns(texts, machines)`), each copy of
+each machine starts in the table's `initial`, and each write of a state name moves it:
+
+- the state it is already in: no move;
+- one event of the table goes between the two states: that move (`inferred: true`);
+- several do: the first, with `events` listing them all;
+- none does: the move `(no move)`, which `conform` reports in the table's words ("the code changed `x` from `a` to `b`,
+  and the table has no move between them").
+
+A value that is no state of the table is counted (`unmapped`) and left out. `coverage` and `conform` read the writes this
+way, and with no files named they read `.state/runs/last.jsonl`.
+
+**Limits:** a React component's writes carry no copy, so two mounted copies of one component share one history, and
+their moves can be read wrong. When several events fit, which one was taken is a guess, so a system link that hangs on
+one of them is checked against that guess.
+
+### 27.3 The answer and `last.json`
+
+`{ command: "record", tests, exit, seconds, tables, steps, runs, writes, recorded, notRecorded, machines: [{ id, file,
+recorded, edges, taken, untaken, offTable, unmapped? }], differs: [{ key, id, file, step, before, why, fix, runs }],
+files, out, log, testOutput?, summary: { tables, recorded, edges, taken, differs, testsPassed }, schema: 1 }`. Exit 1
+when a run differs from a table, else 0, whether the tests passed or not (`exit` is theirs). `tables` is a hash of every
+table file and the code each is read from: onboarding counts a recording only while it matches. `differs` has one entry
+per way a run left a table, however many runs did; its `key` is what `onboard --known` takes. The same, without the
+copy's paths and the test output, is kept in `.state/runs/last.json`.

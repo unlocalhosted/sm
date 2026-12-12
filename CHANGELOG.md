@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+- **`sm record`: which moves your tests take.** `sm record` runs your tests once, in a copy of the project with every
+  table recorded, so your files are not touched. Tests in Node and pages driven by Playwright both send their steps.
+  A saved table's recorder logs the values written, and sm reads each one as the table's move between the two states.
+  `sm coverage` and `sm conform` read that recording by default. Onboarding gains a **tests** step: the agent asks to run
+  the tests, settles each move the code made that a table lacks, then tells you which moves no test tries and offers to
+  write those tests.
 - **`sm onboard`: the setup run by your coding agent.** The README's setup is a block to paste into the agent. `sm
-  onboard` gives it five steps (setup, sources, triage, tables, faults), each with what to do, what to judge and the
+  onboard` gives it six steps (setup, sources, triage, tables, tests, faults), each with what to do, what to judge and the
   only questions to ask you, and checks each step from the files before it counts as done. The record is
   `.state/onboard.json`. `sm fault run` writes `.state/fault/last.json` so onboarding knows the plan was run as it is.
 - **Tables are drafted in memory.** A value sm reads as a machine gets the table its code implies on every run, and
