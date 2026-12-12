@@ -28,24 +28,58 @@ import { cmp } from './findings.mjs';
 
 const HIDDEN = 0;
 
-/** Steps from JSON Lines files (a line is one step or an array of them), grouped by run, in order. @param {string[]} texts */
-export function readRuns(texts) {
+/**
+ * Steps from JSON Lines files (a line is one step or an array of them), grouped by run, in order. A saved table's code has
+ * no send, so its recorder logs **writes** (`w: 1`: the value written, spec 17.1). Given the tables (`machines`), each
+ * write that changes the state becomes the step the table has between the two states: the one event when there is one,
+ * the first when several fit (`events` lists them), and `(no move)` when the table has none, which is a step the code took
+ * and the table does not allow. A write of the state it is already in is no step. A value that is no state of the table
+ * is counted in `unmapped` and left out. Without tables, writes are left out.
+ * @param {string[]} texts @param {{ id: string, canonical: any }[] | null} [machines]
+ */
+export function readRuns(texts, machines = null) {
   /** @type {Map<string, Step[]>} */
   const runs = new Map();
-  let bad = 0;
+  /** @type {Map<string, number>} */
+  const unmapped = new Map();
+  let bad = 0, writes = 0;
+  const byId = new Map((machines ?? []).filter(m => m.canonical).map(m => [m.id, m.canonical]));
   for (const text of texts) for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let v;
     try { v = JSON.parse(line); } catch { bad++; continue; }
     for (const s of Array.isArray(v) ? v : [v]) {
       if (s && typeof s.file === 'string' && typeof s.test === 'string' && s.m === undefined) continue;   // a load record (19.2)
-      if (s && s.w === 1) continue;   // a config-bound machine's write: what a state became, not a step (17.1, 20)
+      if (s && s.w === 1 && !byId.has(s.m)) continue;   // a write with no table to read it by (17.1, 20)
       if (!s || typeof s.run !== 'string' || typeof s.m !== 'string' || typeof s.seq !== 'number') { bad++; continue; }
       runs.set(s.run, [...(runs.get(s.run) ?? []), s]);
     }
   }
-  for (const steps of runs.values()) steps.sort((a, b) => a.seq - b.seq);
-  return { runs, bad };
+  for (const [run, steps] of runs) {
+    steps.sort((a, b) => a.seq - b.seq);
+    if (!steps.some(s => /** @type {any} */ (s).w)) continue;
+    /** @type {Map<string, string>} the state each copy of each machine is in */
+    const at = new Map();
+    const out = [];
+    for (const s of steps) {
+      if (!/** @type {any} */ (s).w) { out.push(s); continue; }
+      writes++;
+      const c = byId.get(s.m);
+      const names = new Set(c.states.map((/** @type {any} */ x) => x.name));
+      const to = s.to;
+      if (typeof to !== 'string' || !names.has(to)) { unmapped.set(s.m, (unmapped.get(s.m) ?? 0) + 1); continue; }
+      const key = `${s.m}\0${s.inst}`;
+      const from = at.get(key) ?? c.initial;
+      at.set(key, to);
+      if (from === to) continue;
+      const fits = (c.states.find((/** @type {any} */ x) => x.name === from)?.on ?? []).filter((/** @type {any} */ e) => e.to === to).map((/** @type {any} */ e) => e.event);
+      const { w, ...rest } = /** @type {any} */ (s);
+      out.push({ ...rest, from, ev: fits[0] ?? '(no move)', to, inferred: true, ...(fits.length > 1 ? { events: fits } : {}) });
+    }
+    runs.set(run, out);
+    if (!out.length) runs.delete(run);
+  }
+  return { runs, bad, writes, unmapped };
 }
 
 function everystate() {
@@ -196,6 +230,10 @@ function explain(o, res, links, members) {
   }
   const m = members.find(x => x.id === id)?.c;
   const from = m?.states.find(x => x.name === last.from);
+  if (last.event === '(no move)') return {
+    why: `the code changed \`${id}\` from \`${last.from}\` to \`${last.to}\`, and the table has no move between them`,
+    fix: 'If users can go that way, add the move to the table; if not, the code has a path it should not: find the write that goes there.',
+  };
   if (from && !from.on.some(e => e.event === last.event)) return {
     why: `\`${last.from}\` has no \`${last.event}\` in \`${id}\`'s table, yet the run took it`,
     fix: 'The table and the code differ: add the edge to the table, or find the send that bypasses it.',

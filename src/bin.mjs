@@ -14,8 +14,9 @@ import { collect, loadAll, filesWithMachines } from './collect.mjs';
 import { textOf, github, sarif } from './format.mjs';
 
 const VALUE_FLAGS = new Set(['--why', '--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover', '--done', '--skip', '--note', '--known', '--asked', '--answer', '--reviewed']);
-const BOOL_FLAGS = new Set(['--tables', '--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace', '--remove']);
-const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault', 'ignore', 'onboard'];
+// `sm record -- <command…>`: what follows `--` is the test command, read as it is
+const BOOL_FLAGS = new Set(['--tables', '--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace', '--remove', '--keep']);
+const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault', 'ignore', 'onboard', 'record'];
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -76,6 +77,7 @@ Read the tables:
   sm coverage                which edges no test takes
   sm affected                which tests a change needs
   sm conform                 a recorded run checked against the tables
+  sm record [-- <command>]   run the tests once with every table recorded (in a copy; your files are not changed)
 
 Keep:
   sm baseline write|show     today's findings as known debt
@@ -756,7 +758,8 @@ async function main(argv) {
     return 0;
   }
   if (!argv.length || ['--help', '-h', 'help'].includes(argv[0])) { process.stdout.write(HELP); return 0; }
-  const { positional, flags } = parseArgs(argv);
+  const dd = argv.indexOf('--');
+  const { positional, flags } = parseArgs(dd === -1 ? argv : argv.slice(0, dd));
   const [command, ...args] = positional;
   if (!command || !COMMANDS.includes(command)) throw new UsageError('unknown-command', `Unknown command \`${command ?? ''}\`. Commands: ${COMMANDS.join(', ')}.`);
   const cwd = process.cwd();
@@ -851,6 +854,60 @@ async function ignore(env, cwd, args, flags) {
   write([...list.filter(x => !keys.includes(x.key)), ...keys.map(key => ({ key, why: String(flags.why).trim(), at, ...codeOf(key) }))]);
   emit({ command: 'ignore', added: args, path: IGNORED, schema: 1 });
   return 0;
+}
+
+/**
+ * Spec 27: the tests run once, every table recorded; then what they took is read against the tables (coverage) and
+ * checked step by step (conform), and the gist is kept in `.state/runs/last.json` for `sm onboard`.
+ * @param {Env} env @param {string} cwd @param {string[]} argv @param {Record<string, string | boolean>} flags
+ */
+async function recordCommand(env, cwd, argv, flags) {
+  const { root } = env;
+  const { record, defaultCommand, tablesId, inside, RUNS, LAST } = await import('./record.mjs');
+  const dd = argv.indexOf('--');
+  const tests = dd === -1 ? defaultCommand(root) : argv.slice(dd + 1);
+  if (!tests?.length) throw new UsageError('no-tests', 'No test command: package.json has no `test` script. Name it after `--`: sm record -- npx vitest run');
+  if (!inside(root, cwd)) throw new UsageError('bad-root', 'Run `sm record` from inside the project.');
+  const { machines, entries } = await loadMachines(env);
+  updateIndex(env, machines, entries, true);
+  const valid = machines.filter(m => m.canonical);
+  if (!valid.length) throw new UsageError('no-tables', 'There is no table to record: save one first (`sm draft <file> --write`).');
+  const { codeMap } = await loadAll(env);
+  /** @type {Map<string, any[]>} */
+  const files = new Map();
+  for (const m of valid) if (m.code) files.set(m.code, codeMap.get(m.code) ?? []);
+  const r = await record({ root, cwd, command: tests, files, keep: !!flags.keep });
+  const { readRuns, conform } = await import('./conform.mjs');
+  const { coverage } = await import('./coverage.mjs');
+  const { runs, bad, writes, unmapped } = readRuns([readFileSync(join(root, RUNS), 'utf8')], valid);
+  const systems = await systemsOf(env, machines);
+  const cov = coverage(/** @type {any} */ (valid), systems, runs);
+  const checked = runs.size ? await conform(root, machines, systems, runs) : [];
+  // one entry per way a run and a table disagree, however many runs took it
+  /** @type {Map<string, any>} */
+  const differs = new Map();
+  for (const x of checked) for (const c of x.checks) {
+    if (c.status !== 'differs' && c.status !== 'error') continue;
+    const key = `conform:${c.id}:${(c.step ?? [c.message ?? c.status]).map((/** @type {string} */ x) => x.replace(`${c.id}: `, '')).join(' | ')}`;
+    const had = differs.get(key);
+    if (had) { had.runs++; continue; }
+    differs.set(key, { key, id: c.id, file: c.file, step: c.step, before: c.before?.slice(-3), why: c.why ?? c.message, fix: c.fix, runs: 1 });
+  }
+  const machinesOut = cov.machines.map(m => ({ id: m.id, file: m.file, recorded: r.recorded.includes(m.id), edges: m.edges, taken: m.taken,
+    untaken: m.untaken.map((/** @type {any} */ e) => `${e.from} --${e.event}--> ${e.to}`), offTable: m.offTable.length,
+    ...(unmapped.get(m.id) ? { unmapped: unmapped.get(m.id) } : {}) }));
+  const recordedIds = new Set(r.recorded);
+  const last = {
+    at: new Date().toISOString(), tests: tests.join(' '), exit: r.exit, seconds: r.seconds,
+    tables: tablesId(root, valid), steps: [...runs.values()].reduce((n, s) => n + s.length, 0), runs: runs.size, writes,
+    recorded: r.recorded, notRecorded: valid.map(m => m.id).filter(id => !recordedIds.has(id)).sort(cmp),
+    machines: machinesOut, differs: [...differs.values()],
+  };
+  writeFileSync(join(root, LAST), JSON.stringify(last, null, 2) + '\n');
+  emit({ command: 'record', ...last, schema: 1, unreadable: bad, files: r.files, out: RUNS, log: '.state/runs/last.log',
+    ...(r.exit ? { testOutput: r.tail } : {}),
+    summary: { tables: valid.length, recorded: r.recorded.length, edges: cov.summary.edges, taken: cov.summary.taken, differs: differs.size, testsPassed: r.exit === 0 } });
+  return differs.size ? 1 : 0;
 }
 
 /** The repo's systems, read against its valid machines (spec 16.3). @param {Env} env @param {any[]} machines */
@@ -1016,30 +1073,36 @@ async function run(env, command, args, flags, cwd, argv) {
   }
   if (command === 'coverage') {
     asked(env.log, argv, null);
-    if (!args.length) throw new UsageError('bad-args', '`coverage` needs the recorded runs: sm coverage <runs.jsonl…> (spec 19.1).');
-    const texts = args.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
+    const files = args.length ? args : existsSync(join(root, '.state/runs/last.jsonl')) ? [join(root, '.state/runs/last.jsonl')] : [];
+    if (!files.length) throw new UsageError('bad-args', '`coverage` needs a recorded run: `sm record` makes one, or name the files: sm coverage <runs.jsonl…> (spec 19.1).');
+    const texts = files.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
     const { machines, entries } = await loadMachines(env);
     updateIndex(env, machines, entries, true);
     const systems = await systemsOf(env, machines);
     const { readRuns } = await import('./conform.mjs');
     const { coverage } = await import('./coverage.mjs');
-    const { runs, bad } = readRuns(texts);
     const valid = machines.filter(m => m.canonical);
+    const { runs, bad } = readRuns(texts, valid);
     const result = coverage(valid, systems, runs);
     emit({ command, ...result, schema: 1, summary: { ...result.summary, unreadable: bad } });
     return 0;
   }
+  if (command === 'record') {
+    asked(env.log, argv, null);
+    return recordCommand(env, cwd, argv, flags);
+  }
   if (command === 'conform') {
     asked(env.log, argv, null);
-    if (!args.length) throw new UsageError('bad-args', '`conform` needs the recorded runs: sm conform <runs.jsonl…> (spec 17).');
+    const files = args.length ? args : existsSync(join(root, '.state/runs/last.jsonl')) ? [join(root, '.state/runs/last.jsonl')] : [];
+    if (!files.length) throw new UsageError('bad-args', '`conform` needs a recorded run: `sm record` makes one, or name the files: sm conform <runs.jsonl…> (spec 17).');
     // a recorded run is checked step by step with everystate; no other checker replays runs
     if (typeof flags.prover === 'string' && flags.prover !== 'everystate') throw new UsageError('bad-prover', `\`sm conform\` checks recorded runs with everystate only; \`--prover ${flags.prover}\` is for \`sm prove\` and \`sm check\`.`);
-    const texts = args.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
+    const texts = files.map(f => { try { return readFileSync(f, 'utf8'); } catch { throw new UsageError('bad-args', `Cannot read ${f}.`); } });
     const { machines, entries } = await loadMachines(env);
     updateIndex(env, machines, entries, true);
     const systems = await systemsOf(env, machines);
     const { readRuns, conform } = await import('./conform.mjs');
-    const { runs, bad } = readRuns(texts);
+    const { runs, bad } = readRuns(texts, machines.filter(m => m.canonical));
     const results = await conform(root, machines, systems, runs);
     const all = results.flatMap(r => r.checks);
     const count = (/** @type {string} */ st) => all.filter(c => c.status === st).length;

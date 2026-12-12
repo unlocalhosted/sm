@@ -27,11 +27,11 @@ import { shadowedIdentifiers } from './scope.mjs';
  * certificate does not hold, and the failed post showed as a console error the page never made. The source is joined
  * into one line where it is injected, so it holds no `//` comment.
  */
-export const RECORDER = `(endpoint) => {
+export const RECORDER = `(endpoint, sync) => {
   const run = globalThis.crypto?.randomUUID?.() ?? String(Math.random()).slice(2);
   const copies = new WeakMap(); let copy = 0, seq = 0, tick = 0, open = false, buf = [], timer = 0;
   const ch = typeof MessageChannel === 'function' ? new MessageChannel() : null;
-  if (ch) ch.port1.onmessage = () => { open = false; };
+  if (ch) { ch.port1.onmessage = () => { open = false; }; ch.port1.unref?.(); ch.port2.unref?.(); }
   const flush = (leaving) => {
     timer = 0;
     if (!endpoint || !buf.length) return;
@@ -40,13 +40,23 @@ export const RECORDER = `(endpoint) => {
   };
   if (endpoint && typeof addEventListener === 'function') addEventListener('pagehide', () => flush(true));
   const runs = (globalThis.__smRuns ??= []);
+  const proc = globalThis.process, sink = proc?.env?.SM_RECORD_FILE, fs = sink ? proc.getBuiltinModule?.('node:fs') : null;
+  const testOf = () => {
+    try { const s = globalThis.expect?.getState?.(); if (s?.testPath) return s.currentTestName ? s.testPath + ' > ' + s.currentTestName : s.testPath; } catch {}
+    return proc?.env?.SM_RECORD_TEST || (sink ? proc?.argv?.[1] : undefined);
+  };
   return (m, self, from, ev, to, w) => {
     if (!open) { open = true; tick++; if (ch) ch.port2.postMessage(0); else setTimeout(() => { open = false; }, 0); }
     let inst = 0;
     if (self && typeof self === 'object') { inst = copies.get(self); if (!inst) copies.set(self, inst = ++copy); }
     const step = { run, seq: seq++, tick, t: Math.round(globalThis.performance?.now() ?? 0), m, inst, from, ev, to };
     if (w) step.w = 1;
+    const test = testOf(); if (test) step.test = test;
     runs.push(step);
+    if (fs) { try { fs.appendFileSync(sink, JSON.stringify(step) + '\\n'); return; } catch {} }
+    if (endpoint && sync && typeof XMLHttpRequest === 'function') {
+      try { const x = new XMLHttpRequest(); x.open('POST', endpoint, false); x.setRequestHeader('Content-Type', 'text/plain'); x.send(JSON.stringify([step])); return; } catch {}
+    }
     if (endpoint) { buf.push(step); if (!timer) timer = setTimeout(flush, 250); }
   };
 }`;
@@ -58,7 +68,8 @@ export const RECORDER = `(endpoint) => {
  * value it writes, as a **write** (`w: 1`, `ev` the field, `to` the value, `from` null): what the state became, not
  * the step that made it. `conform` leaves writes out; a driver reads them to know a state was reached (spec 20).
  * @param {string} file repo-relative path @param {string} text
- * @param {{ endpoint?: string | null, sidecars?: import('./machine.mjs').Machine[] }} [options]
+ * @param {{ endpoint?: string | null, sidecars?: import('./machine.mjs').Machine[], sync?: boolean }} [options] `sync`: a page
+ *   posts each step as it is taken, before the code goes on (`sm record`: a test may close the page at any moment)
  * @returns {Promise<{ text: string, machines: string[] }>}
  */
 export async function instrument(file, text, options = {}) {
@@ -99,8 +110,10 @@ export async function instrument(file, text, options = {}) {
   for (const e of edits.sort((x, y) => y.start - x.start)) out = out.slice(0, e.start) + e.with + out.slice(e.end);
   const endpoint = options.endpoint == null ? 'null' : JSON.stringify(options.endpoint);
   // one recorder per page, shared by every file; on line 1, so no line moves
-  const head = `const __smStep = (globalThis.__smTrace ??= (${RECORDER.replace(/\n\s*/g, ' ')})(${endpoint})), __smSet = (m, f, v, k) => (__smStep(m, null, null, f, typeof v === 'function' ? null : k && v && typeof v === 'object' ? v[k] : v, 1), v);`;
-  return { text: head + out, machines: done.sort() };
+  const head = `const __smStep = (globalThis.__smTrace ??= (${RECORDER.replace(/\n\s*/g, ' ')})(${endpoint}, ${options.sync ? 'true' : 'false'})), __smSet = (m, f, v, k, s) => (__smStep(m, s ?? null, null, f, typeof v === 'function' ? null : k && v && typeof v === 'object' ? v[k] : v, 1), v);`;
+  // a directive (\`'use client'\`, \`'use strict'\`) must stay first: the recorder goes after it, still on line 1
+  const directive = /^(?:\s*(['"])use [\w ]+\1;?)+/.exec(out.split('\n')[0])?.[0] ?? '';
+  return { text: directive + (directive && !directive.trimEnd().endsWith(';') ? ';' : '') + head + out.slice(directive.length), machines: done.sort() };
 }
 
 /**
@@ -114,7 +127,8 @@ function writes(m, text, edits) {
   const ctx = { isClass: owner.kind === 'class', owner, shadowed: owner.kind === 'class' ? new Set() : shadowedIdentifiers(owner.node, ownerNames(owner)) };
   const id = JSON.stringify(m.id);
   // a tagged machine's state is its value's tag (`binding.tag`)
-  const tag = t.tag ? `, ${JSON.stringify(t.tag)}` : '';
+  // a class's writes say which copy wrote (\`this\`), so two stores are two runs of the table, as a send's steps are
+  const tag = `${t.tag ? `, ${JSON.stringify(t.tag)}` : ctx.isClass ? ', null' : ''}${ctx.isClass ? ', this' : ''}`;
   let n = 0;
   walk(owner.node, (node) => {
     const sc = owner.react ? setterCall(ctx, node) : null;

@@ -7,9 +7,7 @@ import { createRequire } from 'node:module';
 import { UsageError } from './config.mjs';
 
 export const RECORD = '.state/onboard.json';
-// Recording which moves the tests take is not a step yet: saved tables are not recorded during a test run (spec 17.1),
-// and a step no project can finish is noise. It comes back with a recorder.
-const STEPS = ['setup', 'sources', 'triage', 'tables', 'faults'];
+const STEPS = ['setup', 'sources', 'triage', 'tables', 'tests', 'faults'];
 const TABLE_RULE = /^sm\/(graph|machine|promise|system)-/;
 /** Libraries that draw in a browser; the second list needs its own server (there is no static build to open). */
 const UI = /^(react|react-dom|vue|svelte|solid-js|preact|@angular\/core|lit|mithril|@builder\.io\/qwik)$/;
@@ -143,7 +141,30 @@ async function state(o, record) {
     ...(tableFindings.length ? { findings: tableFindings.slice(0, 15).map(f => ({ key: f.key, rule: f.rule, file: f.file, line: f.line, message: f.message })) } : {}),
     ...(flows.length ? { candidates: flows.slice(0, 15).map(m => ({ id: m.id, file: m.code, line: m.line, message: `${m.states.join(', ')}${m.flights.length ? `; waits on ${m.flights.join(', ')}` : ''}` })) } : {}) });
 
-  // 5. faults: only with a page to open; the person's yes, a plan with probes, run as it is now, nothing left unrun
+  // 5. tests: the project's tests run once with the tables recorded (spec 27); every move the code took that a table does
+  // not have is settled, and the moves no test takes are put to the person
+  const tabled = machines.filter(m => !m.drafted);
+  const { tablesId, defaultCommand, LAST } = await import('./record.mjs');
+  let rec = null;
+  try { rec = JSON.parse(readFileSync(join(root, LAST), 'utf8')); } catch { /* not recorded */ }
+  const fresh = !!rec && rec.tables === tablesId(root, tabled);
+  const untaken = fresh ? rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.untaken.length, 0) : 0;
+  const differs = fresh ? rec.differs.filter((/** @type {any} */ d) => !(d.key in record.known)) : [];
+  const runTests = asked(/run (your|the) tests/i), writeTests = asked(/write (some |more )?tests/i);
+  steps.push(!tabled.length
+    ? { id: 'tests', status: 'unavailable', why: 'No table is saved, so there is nothing to record.' }
+    : { id: 'tests', status: 'todo', command: defaultCommand(root)?.join(' ') ?? null, permission: runTests ? YES.test(runTests.answer) : null,
+      writeTests: writeTests ? YES.test(writeTests.answer) : null,
+      blockers: [
+        ...(!fresh ? [rec ? 'the tables or their code changed since the tests were recorded: run `sm record`' : 'the tests have not been recorded: run `sm record`'] : []),
+        ...differs.map((/** @type {any} */ d) => `a move the code took that the table lacks: ${d.key} (fix the table or the code, or --known <key> --note)`),
+        ...(untaken && !writeTests ? [`${untaken} move${untaken === 1 ? '' : 's'} no test takes: tell the person and ask (below)`] : []),
+      ],
+      ...(rec ? { lastRun: { at: rec.at, tests: rec.tests, passed: rec.exit === 0, current: fresh, edges: rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.edges, 0), taken: rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.taken, 0), notRecorded: rec.notRecorded } } : {}),
+      ...(fresh && untaken ? { untaken: rec.machines.filter((/** @type {any} */ m) => m.untaken.length).map((/** @type {any} */ m) => ({ id: m.id, moves: m.untaken })) } : {}),
+      ...(differs.length ? { differs: differs.map((/** @type {any} */ d) => ({ key: d.key, why: d.why, fix: d.fix, before: d.before })) } : {}) });
+
+  // 6. faults: only with a page to open; the person's yes, a plan with probes, run as it is now, nothing left unrun
   const ui = deps.filter(d => UI.test(d)), server = deps.filter(d => SERVER.test(d));
   const plan = join(root, '.state/fault/plan.json');
   let probes = 0;
@@ -209,8 +230,8 @@ function summary(steps, record) {
   const parts = [
     `sm is set up: ${n(by.triage.kept, 'finding is', 'findings are')} kept for later with a note, the rest were fixed or dismissed with a reason`,
     by.tables.saved ? `${n(by.tables.saved, 'flow is', 'flows are')} written down as tables and checked for dead ends and broken promises` : 'no flow that waits on a request was found to write down',
+    by.tests.status === 'skipped' ? `the tests were not recorded (${record.steps.tests?.why})` : by.tests.status === 'unavailable' ? 'no table is saved, so no test run was recorded' : `the tests take ${by.tests.lastRun?.taken ?? 0} of the ${by.tests.lastRun?.edges ?? 0} moves the tables allow${by.tests.writeTests ? ', and tests were written for the ones that matter' : ''}`,
     by.faults.status === 'skipped' ? `failures in the browser were not tried (${record.steps.faults?.why})` : by.faults.status === 'unavailable' ? 'there is no browser front end, so no failures were tried in a browser' : `${n(by.faults.probes, 'control was', 'controls were')} tried with failed, slow and doubled requests`,
-    'which moves the tests take is not measured yet (sm cannot record saved tables during a test run)',
   ];
   return `${parts.join('; ')}. Tell the person this in plain words: what you fixed, what is kept for later and why, and anything they still need to decide. Then commit .state/ (the config, the baseline, the record, the tables and the scrubbed fault plan), if they agreed to commits.`;
 }
@@ -277,6 +298,27 @@ const GUIDE = {
     ask: [`Only when the code and the UI disagree and you can't tell which is meant: "The Retry button shows after a failed save, but nothing clears the error. Should Retry start the save again?" ${PLAIN}`],
     finish: 'npx @unlocalhosted/sm onboard --done tables --note "<which flows you saved, and what you changed>"',
   }),
+  tests: (s) => ({
+    why: 'A table says what a flow may do; the tests show what was tried. `sm record` runs the project\'s tests once, in a copy of the project with each table recorded (the project\'s files are not changed), then lists the moves no test takes and any move the code made that a table does not allow.',
+    do: [
+      ...(s.permission === null ? ['Ask the person first (below). On a no: npx @unlocalhosted/sm onboard --skip tests --why "<their reason>"'] : []),
+      `npx @unlocalhosted/sm record${s.command ? `   (runs \`${s.command}\`; for another command: sm record -- <command…>)` : ' -- <the command that runs the tests>   (package.json has no test script)'}`,
+      'If the tests failed (`testsPassed` false), read .state/runs/last.log. A failure only the copy has (a path outside the project, a build the tests expect to exist) means the command needs a build step first: `sm record -- sh -c "<build> && <tests>"`.',
+      'Each `differs`: the code changed a value in a way the table has no move for. Read the code that wrote it (`before` shows the moves leading there). If users can go that way, add the move to the table and judge it again; if not, it is a bug, handled as in triage. Then run `sm record` again.',
+      'Each of `untaken`: a move no test makes. Group them by flow and say each in a user\'s words ("an upload that fails", "cancelling while it sends").',
+      ...(s.writeTests === true ? ['Write tests for the moves that matter, in the project\'s own test style, through what a user does (a click, a call the UI makes), not by setting the value. Run them, then `sm record` again to see the moves taken.'] : []),
+    ],
+    judge: [
+      'Moves where bugs live come first: a request that fails, a cancel or close while waiting, a retry, an answer that comes late. A reset or a second load that is never tested matters less.',
+      'A table in `notRecorded` changes its value in a way sm cannot follow (through a helper or a library call): say so in the note; its moves stay unknown.',
+      'A page test (Playwright and the like) is recorded too: the page sends each step to sm while the tests run.',
+    ],
+    ask: [
+      ...(s.permission === null ? [`"May I run your tests once, in a copy of the project, to see which steps of each flow they actually try? Your files are not changed." Record it: npx @unlocalhosted/sm onboard --asked "<the question>" --answer "<their words>"`] : []),
+      ...(s.writeTests === null ? [`After recording, if some moves are untested: "Your tests never try <the moves that matter, in a user's words>. May I write tests for these?" Record it the same way. ${PLAIN}`] : []),
+    ],
+    finish: 'npx @unlocalhosted/sm onboard --done tests --note "<how many moves the tests take of how many, and the tests you wrote>"',
+  }),
   faults: (s) => ({
     why: 'Some state bugs only show when a request fails, answers late, arrives out of order, or is sent twice. `sm fault run` opens the app in a headless browser on this machine, answers every request with made-up data (nothing leaves the machine), and tries each failure on each control.',
     do: [
@@ -307,6 +349,8 @@ export function onboardText(a) {
   if (n.ask.length) lines.push('', 'Ask the person (only this):', ...n.ask.map((/** @type {string} */ d) => `  - ${d}`));
   const row = (/** @type {any} */ f) => `  ${f.file}:${f.line}  ${f.rule ? `${f.rule.replace('sm/', '')}  ` : ''}${f.id ? `${f.id}  ` : ''}${f.key ? `[${f.key}]\n    ` : ''}${String(f.message).slice(0, 220)}`;
   if (s.findings?.length) lines.push('', 'Findings:', ...s.findings.map(row));
+  if (s.differs?.length) lines.push('', 'Moves the code took that a table lacks:', ...s.differs.map((/** @type {any} */ d) => `  [${d.key}]\n    ${d.why}`));
+  if (s.untaken?.length) lines.push('', 'Moves no test takes:', ...s.untaken.map((/** @type {any} */ m) => `  ${m.id}: ${m.moves.join('; ')}`));
   if (s.unreviewed?.length) lines.push('', 'Saved tables not yet reviewed:', ...s.unreviewed.map((/** @type {string} */ id) => `  ${id}`));
   if (s.candidates?.length) lines.push('', 'Candidates (no saved table yet):', ...s.candidates.map(row));
   lines.push('', `When finished: ${n.finish}`);

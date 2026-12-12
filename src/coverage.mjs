@@ -50,7 +50,8 @@ export function coverage(machines, systems, runs) {
   for (const m of [...machines].sort((a, b) => cmp(a.id, b.id))) {
     const all = edgesOf(m.canonical);
     const t = taken.get(m.id) ?? new Map();
-    const recorded = m.form === 'file' && !!m.canonical.send;
+    // a saved table is recorded by its writes (spec 27), a table in the code by its send
+    const recorded = (m.form === 'file' && !!m.canonical.send) || m.form === 'config';
     const tookEdges = sortEdges(all.filter(e => t.has(keyOf(e))).map(e => ({ ...e, count: t.get(keyOf(e)).count, tests: [...t.get(keyOf(e)).tests].sort(cmp) })));
     out.push({
       id: m.id, file: m.file, recorded,
@@ -58,7 +59,7 @@ export function coverage(machines, systems, runs) {
       untaken: sortEdges(all.filter(e => !t.has(keyOf(e)))),
       took: tookEdges,
       offTable: sortEdges((off.get(m.id) ?? []).map(x => ({ ...x.edge, count: x.count, tests: [...x.tests].sort(cmp) }))),
-      ...(recorded ? {} : { why: m.form === 'config' ? 'bound from a sidecar: its writes are not recorded yet (spec 17.3)' : 'no send to record' }),
+      ...(recorded ? {} : { why: 'no send to record' }),
     });
   }
   // a link is exercised when the step it hangs on is taken
