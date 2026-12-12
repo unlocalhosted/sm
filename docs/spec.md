@@ -3751,8 +3751,10 @@ answers.
    machines, those that wait on a request first.
 5. **tests:** `unavailable` when no table is saved. Otherwise done when the agent marks it, `.state/runs/last.json` is
    a recording of the tables and their code as they are now (27.3), every move the code took that a table lacks is
-   fixed or kept (`--known <key>`), and, when some moves are untaken, the person was asked whether to write tests for
-   them. The guide asks first for leave to run the tests.
+   fixed or kept (`--known <key>`), the tests ran through (not stopped at the limit, and not a failure with no step
+   recorded), and, when some moves are untaken, the person was asked whether to write tests for them; on a yes, a
+   recording made after the answer. The guide asks first for leave to run the tests. Questions are matched loosely (to
+   run or record the tests; to write, add or cover tests), the latest on each topic.
 6. **faults:** `unavailable` when `package.json` names no browser front end (React, Vue, Svelte, Solid, Preact,
    Angular, Lit, Mithril, Qwik). Otherwise done when the agent marks it, the plan has probes, the last run was of the
    plan as it is now with no probe left unrun, every runtime finding is kept or gone, and `sm fault scrub --check`
@@ -3782,15 +3784,22 @@ by `sm onboard` has saved tables, and nothing recorded them.
 
 Runs the project's tests once, with every table recorded, and leaves the project's files as they were:
 
-1. **A copy.** The files git would commit, untracked ones too (`git ls-files -co --exclude-standard`), are copied to a
-   temporary folder. Every ignored `node_modules` folder and every ignored file (`.env`) is linked, not copied; other
-   ignored folders (build output) are left out, so a test that needs a build builds in the copy. `--keep` leaves the
-   copy for a look; otherwise it is removed.
-2. **The recorder.** Each code file a table is read from (in the code or saved) gets the recorder (17.1).
+1. **A copy** of the whole repository, so a package of a monorepo imports its neighbours' copies: the files git would
+   commit, untracked ones too (`git ls-files -co --exclude-standard`), tracked links kept as links. Each ignored
+   `node_modules` becomes a folder of links, one per package; a link the project made to one of its own folders (a
+   workspace package) points at that folder's copy, and tool caches (`.vite`, `.cache`, `.vitest`, `.turbo`) are not
+   linked, so a cache of recorded code is never written into the project. Every other ignored file (`.env`) is linked;
+   other ignored folders (build output, generated code outside node_modules, `.git`) are left out, so a test that needs a
+   build builds in the copy. `--keep` leaves the copy for a look; otherwise it is removed, on Ctrl+C too.
+2. **The recorder.** Each code file a table is read from (in the code or saved) gets the recorder (17.1). Its line
+   starts where the file's first statement does, after any shebang, comment, pragma or directive, so no line moves and
+   a `'use client'` stays first. In a TypeScript file every name it adds is typed `any`, so a strict type check passes.
 3. **The tests,** from the same folder of the copy: the command after `--`, or the `test` script of `package.json`
-   with the project's package manager. Their output goes to `.state/runs/last.log`.
+   with the package manager whose lock file is nearest. They run in a process group of their own, so a dev server or
+   browser they start is stopped with them, and are stopped after `--timeout <minutes>` (30). `CI` is left as it is.
+   Their output goes to `.state/runs/last.log`.
 4. **Where steps go.** A test in Node appends each step to `.state/runs/last.jsonl` itself (`SM_RECORD_FILE`); a test
-   under Jest or Vitest names each step's test (`file > name`), any other by its file. A page posts each step, as it is
+   under Jest (or Vitest) names each step's test (`file > name`), any other by its file. A page posts each step, as it is
    taken, to a server sm runs on `127.0.0.1` for the length of the tests: one short blocking post per step, so no step is
    lost when a test closes the page. Steps from a page name no test.
 
@@ -3798,28 +3807,35 @@ Runs the project's tests once, with every table recorded, and leaves the project
 
 ### 27.2 Writes become moves
 
-A saved table's run holds writes, not moves. Reading it against the tables (`readRuns(texts, machines)`), each copy of
-each machine starts in the table's `initial`, and each write of a state name moves it:
+A saved table's run holds writes, not moves. Each write names its copy: a class's `this`, a component's setter (React
+makes one per mounted copy), a ref's object. Reading the run against the tables (`readRuns(texts, machines)`), each copy
+starts in the table's `initial`, and each write of a state moves it:
 
-- the state it is already in: no move;
+- the state it is already in: no move, unless the table has that self-loop;
 - one event of the table goes between the two states: that move (`inferred: true`);
 - several do: the first, with `events` listing them all;
 - none does: the move `(no move)`, which `conform` reports in the table's words ("the code changed `x` from `a` to `b`,
   and the table has no move between them").
 
-A value that is no state of the table is counted (`unmapped`) and left out. `coverage` and `conform` read the writes this
-way, and with no files named they read `.state/runs/last.jsonl`.
+A write of a function (a React updater) is recorded with the value it returns. A write with no copy to name (a module's
+`let`) starts over in each test, and goes to the copy that can make the move. Values are compared to state names as text,
+so `1` and `null` match states named so; any other value, and every write of a table of flags, is counted (`unmapped`) and
+left out. `coverage` and `conform` read the writes this way, and with no files named they read `.state/runs/last.jsonl`.
+`conform` checks each copy of a machine that is in no system as a run of its own.
 
-**Limits:** a React component's writes carry no copy, so two mounted copies of one component share one history, and
-their moves can be read wrong. When several events fit, which one was taken is a guess, so a system link that hangs on
-one of them is checked against that guess.
+**Limits:** when several events fit, which one was taken is a guess, so `coverage` credits that one and a system link
+that hangs on one of them is checked against the guess. A copy that starts somewhere other than `initial` (a state
+passed in as a prop) reads its first move from `initial`. A table of flags is not read yet. A page served over https,
+with a `connect-src` policy, or under a test that intercepts every request may keep its steps from arriving.
 
 ### 27.3 The answer and `last.json`
 
 `{ command: "record", tests, exit, seconds, tables, steps, runs, writes, recorded, notRecorded, machines: [{ id, file,
 recorded, edges, taken, untaken, offTable, unmapped? }], differs: [{ key, id, file, step, before, why, fix, runs }],
 files, out, log, testOutput?, summary: { tables, recorded, edges, taken, differs, testsPassed }, schema: 1 }`. Exit 1
-when a run differs from a table, else 0, whether the tests passed or not (`exit` is theirs). `tables` is a hash of every
+when a run differs from a table or the tests failed (`exit` is theirs), else 0. `tables` is a hash of every
 table file and the code each is read from: onboarding counts a recording only while it matches. `differs` has one entry
 per way a run left a table, however many runs did; its `key` is what `onboard --known` takes. The same, without the
-copy's paths and the test output, is kept in `.state/runs/last.json`.
+copy's paths and the test output, is kept in `.state/runs/last.json` (with `timedOut` when the limit stopped the tests).
+A key reads `conform:<machine>:<state>.<event>.<state>` (`none` for a move the table lacks), so a shell takes it
+unquoted. Runs that took the same steps are checked once (`runs` counts them).

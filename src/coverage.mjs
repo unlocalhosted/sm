@@ -51,7 +51,8 @@ export function coverage(machines, systems, runs) {
     const all = edgesOf(m.canonical);
     const t = taken.get(m.id) ?? new Map();
     // a saved table is recorded by its writes (spec 27), a table in the code by its send
-    const recorded = (m.form === 'file' && !!m.canonical.send) || m.form === 'config';
+    const flags = !!m.canonical.flags?.length;
+    const recorded = (m.form === 'file' && !!m.canonical.send) || (m.form === 'config' && !flags);
     const tookEdges = sortEdges(all.filter(e => t.has(keyOf(e))).map(e => ({ ...e, count: t.get(keyOf(e)).count, tests: [...t.get(keyOf(e)).tests].sort(cmp) })));
     out.push({
       id: m.id, file: m.file, recorded,
@@ -59,7 +60,7 @@ export function coverage(machines, systems, runs) {
       untaken: sortEdges(all.filter(e => !t.has(keyOf(e)))),
       took: tookEdges,
       offTable: sortEdges((off.get(m.id) ?? []).map(x => ({ ...x.edge, count: x.count, tests: [...x.tests].sort(cmp) }))),
-      ...(recorded ? {} : { why: 'no send to record' }),
+      ...(recorded ? {} : { why: flags ? 'a table of flags: its writes are not read as moves yet' : 'no send to record' }),
     });
   }
   // a link is exercised when the step it hangs on is taken

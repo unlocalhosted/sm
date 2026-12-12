@@ -13,7 +13,7 @@ import { tableDiff, summarize } from './diff.mjs';
 import { collect, loadAll, filesWithMachines } from './collect.mjs';
 import { textOf, github, sarif } from './format.mjs';
 
-const VALUE_FLAGS = new Set(['--why', '--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover', '--done', '--skip', '--note', '--known', '--asked', '--answer', '--reviewed']);
+const VALUE_FLAGS = new Set(['--why', '--root', '--baseline', '--changed-since', '--format', '--plan', '--dir', '--url', '--only', '--out', '--prover', '--done', '--skip', '--note', '--known', '--asked', '--answer', '--reviewed', '--timeout']);
 // `sm record -- <command…>`: what follows `--` is the test command, read as it is
 const BOOL_FLAGS = new Set(['--tables', '--no-cache', '--no-log', '--advice', '--staged', '--allow-growth', '--hook', '--no-baseline', '--no-prove', '--write', '--check', '--stage', '--claude', '--git', '--ci', '--text', '--headed', '--trace', '--remove', '--keep']);
 const COMMANDS = ['list', 'show', 'on', 'paths', 'gaps', 'check', 'diff', 'baseline', 'cache', 'prove', 'conform', 'draft', 'coverage', 'affected', 'contract', 'reach', 'sync', 'init', 'fault', 'ignore', 'onboard', 'record'];
@@ -876,29 +876,43 @@ async function recordCommand(env, cwd, argv, flags) {
   /** @type {Map<string, any[]>} */
   const files = new Map();
   for (const m of valid) if (m.code) files.set(m.code, codeMap.get(m.code) ?? []);
-  const r = await record({ root, cwd, command: tests, files, keep: !!flags.keep });
+  const minutes = typeof flags.timeout === 'string' ? Number(flags.timeout) : 30;
+  if (!(minutes > 0)) throw new UsageError('bad-flag', '`--timeout` is a number of minutes.');
+  const r = await record({ root, cwd, command: tests, files, keep: !!flags.keep, minutes });
   const { readRuns, conform } = await import('./conform.mjs');
   const { coverage } = await import('./coverage.mjs');
   const { runs, bad, writes, unmapped } = readRuns([readFileSync(join(root, RUNS), 'utf8')], valid);
   const systems = await systemsOf(env, machines);
   const cov = coverage(/** @type {any} */ (valid), systems, runs);
-  const checked = runs.size ? await conform(root, machines, systems, runs) : [];
+  // runs that took the same steps are checked once (a suite reloads the same page many times)
+  /** @type {Map<string, any[]>} */
+  const same = new Map();
+  for (const [run, steps] of runs) { const sig = steps.map(s => `${s.m}|${s.inst}|${s.from}|${s.ev}|${s.to}|${s.tick}`).join(';'); same.set(sig, [...(same.get(sig) ?? []), run]); }
+  const once = new Map([...same.values()].map(list => [list[0], /** @type {any[]} */ (runs.get(list[0]))]));
+  const repeats = new Map([...same.values()].map(list => [list[0], list.length]));
+  const checked = once.size ? await conform(root, machines, systems, once) : [];
   // one entry per way a run and a table disagree, however many runs took it
   /** @type {Map<string, any>} */
   const differs = new Map();
   for (const x of checked) for (const c of x.checks) {
     if (c.status !== 'differs' && c.status !== 'error') continue;
-    const key = `conform:${c.id}:${(c.step ?? [c.message ?? c.status]).map((/** @type {string} */ x) => x.replace(`${c.id}: `, '')).join(' | ')}`;
+    // a key a shell takes unquoted: the machine, then each step as state.event.state
+    const said = (/** @type {string} */ x) => { const m = /^(.*?): (.*) --(.*)--> (.*)$/.exec(x); return m ? `${m[2]}.${m[3] === '(no move)' ? 'none' : m[3]}.${m[4]}` : 'start'; };
+    const key = `conform:${c.id}:${c.step ? c.step.map(said).join(',') : c.status}`.replace(/[^\w.:,@/-]/g, '_');
+    const n = repeats.get(x.run) ?? 1;
     const had = differs.get(key);
-    if (had) { had.runs++; continue; }
-    differs.set(key, { key, id: c.id, file: c.file, step: c.step, before: c.before?.slice(-3), why: c.why ?? c.message, fix: c.fix, runs: 1 });
+    if (had) { had.runs += n; continue; }
+    differs.set(key, { key, id: c.id, file: c.file, step: c.step, before: c.before?.slice(-3), why: c.why ?? c.message, fix: c.fix, runs: n });
   }
   const machinesOut = cov.machines.map(m => ({ id: m.id, file: m.file, recorded: r.recorded.includes(m.id), edges: m.edges, taken: m.taken,
     untaken: m.untaken.map((/** @type {any} */ e) => `${e.from} --${e.event}--> ${e.to}`), offTable: m.offTable.length,
     ...(unmapped.get(m.id) ? { unmapped: unmapped.get(m.id) } : {}) }));
+  // a table of flags is wrapped, but its writes are not read as moves yet (27.2)
+  const flagged = new Set(valid.filter(m => /** @type {any} */ (m.canonical).flags?.length).map(m => m.id));
+  r.recorded = r.recorded.filter(id => !flagged.has(id));
   const recordedIds = new Set(r.recorded);
   const last = {
-    at: new Date().toISOString(), tests: tests.join(' '), exit: r.exit, seconds: r.seconds,
+    at: new Date().toISOString(), tests: tests.join(' '), exit: r.exit, ...(r.timedOut ? { timedOut: true } : {}), seconds: r.seconds,
     tables: tablesId(root, valid), steps: [...runs.values()].reduce((n, s) => n + s.length, 0), runs: runs.size, writes,
     recorded: r.recorded, notRecorded: valid.map(m => m.id).filter(id => !recordedIds.has(id)).sort(cmp),
     machines: machinesOut, differs: [...differs.values()],
@@ -907,7 +921,7 @@ async function recordCommand(env, cwd, argv, flags) {
   emit({ command: 'record', ...last, schema: 1, unreadable: bad, files: r.files, out: RUNS, log: '.state/runs/last.log',
     ...(r.exit ? { testOutput: r.tail } : {}),
     summary: { tables: valid.length, recorded: r.recorded.length, edges: cov.summary.edges, taken: cov.summary.taken, differs: differs.size, testsPassed: r.exit === 0 } });
-  return differs.size ? 1 : 0;
+  return differs.size || r.exit ? 1 : 0;
 }
 
 /** The repo's systems, read against its valid machines (spec 16.3). @param {Env} env @param {any[]} machines */

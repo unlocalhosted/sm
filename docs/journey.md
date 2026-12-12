@@ -969,8 +969,26 @@ Three faults showed only by running it, and are fixed: the recorder's message ch
 exiting; the newline between logged steps was flattened when the recorder is squeezed onto line 1, so no line could be
 read; and the page's batched posts were lost when the test closed the browser.
 
+**Neon's review** (`docs/research/neon-record-check-2026-12-12.md`, not committed) found the recorder would mislead on
+real projects in five ways, and each is fixed and tried:
+- A React component's writes named no copy, so two mounted uploads shared one history: the second upload's moves were
+  credited to the first. Each write now names its copy by the component's setter, which React makes once per mounted
+  copy. On a page with two uploads, one sending and one failing, the two histories came out apart, and `conform`, which
+  now checks each copy on its own, found both fit the table (before, it gave up: "two copies take steps in turns").
+- The added line broke strict TypeScript and a `'use client'` after a comment. It is now typed in TypeScript files
+  (`tsc --strict` with `noUnusedLocals` passes) and goes where the first statement starts.
+- In a monorepo, a workspace package imported by name resolved to the project's own files, which have no recorder.
+  node_modules in the copy is now a folder of links that point workspace packages at their copies, and tool caches stay
+  in the copy. A test importing `@acme/store` was recorded.
+- A test command that crashed counted as a recording, and a yes to writing tests ended the step before any test was
+  written. Both now block, and the questions are matched loosely, so the agent can ask in its own words.
+- A functional update (`setStatus(s => …)`) was logged with no value. It is now logged with the value it returns.
+
+Not fixed, and in Open gaps: when several events go between the same two states the recorder guesses which one, and
+naming tests under Vitest is written but not tried (no Vitest project was at hand).
+
 **Media hooks.** `sm record` on the upload sample, before and after the new test (3 of 10, then 5 of 10 moves); the
-"no move between them" finding.
+"no move between them" finding; the two-upload page, one history per copy.
 
 ## Directions, triaged (2026-11-30)
 
@@ -1002,9 +1020,14 @@ what exists, and in the order it should be built:
    canonical send; generating the rest is an LLM's job with sm as the check, which is what the hooks already do.
 
 ## Open gaps
-- **What `sm record` cannot tell apart (chapter 27):** two mounted copies of one React component write through
-  setters with no copy to name, so their moves share one history and can be read wrong. When several of a table's
-  events go between the same two states, which one was taken is a guess. Steps from a page name no test.
+- **What `sm record` cannot tell apart (chapter 27):** when several of a table's events go between the same two
+  states, which one was taken is a guess. A copy that starts somewhere other than `initial` reads its first move from
+  there. Tables of flags are wrapped but not read. Steps from a page name no test, and naming tests under Vitest is not
+  tried yet.
+- **`sm draft --write` saved nothing for a React upload `check` drafts in memory (chapter 27):** on the two-upload
+  sample, `check` found the late answer on the drafted `status`, but `draft` returned no draft, so onboarding's tables
+  step (which tells the agent to run `draft --write`) has nothing to save for it. Found while building the recorder;
+  not looked into.
 - **A `runInAction` that may return before starting the request (chapter 25):** when the callback returns early, the
   method still waits and still writes the answer, from whatever state it was in. sm reads that faithfully: the answer
   is drafted as landing from any state, so the model cannot single out a late answer there. A drafted note says so;

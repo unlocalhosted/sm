@@ -31,10 +31,19 @@ const HIDDEN = 0;
 /**
  * Steps from JSON Lines files (a line is one step or an array of them), grouped by run, in order. A saved table's code has
  * no send, so its recorder logs **writes** (`w: 1`: the value written, spec 17.1). Given the tables (`machines`), each
- * write that changes the state becomes the step the table has between the two states: the one event when there is one,
- * the first when several fit (`events` lists them), and `(no move)` when the table has none, which is a step the code took
- * and the table does not allow. A write of the state it is already in is no step. A value that is no state of the table
- * is counted in `unmapped` and left out. Without tables, writes are left out.
+ * write becomes the table's move between the state its copy was in and the one written (spec 27.2):
+ *
+ * - a copy is one object (a class's `this`); its history starts in the table's `initial` and lasts the run. A component
+ *   or a module has no object to tell its copies apart, so each test starts them over, and a write goes to the copy that
+ *   can make that move (the latest such); when none can, a copy that is already there makes no move, and otherwise a new
+ *   copy starts in `initial` when it can make the move from there. Each such copy gets an id of its own, so `conform` sees
+ *   two copies taking turns and says so, rather than reading their moves as one history;
+ * - the one event that fits is the move; when several fit, the first, with `events` listing them; when none fits, the
+ *   move `(no move)`: the code went where the table does not go. A write of the state it is in is a move only when the
+ *   table has that self-loop.
+ *
+ * A value that is no state of the table (compared as text, so `1` and `null` match states named so), and every write of a
+ * table of flags, is counted in `unmapped` and left out. Without tables, writes are left out.
  * @param {string[]} texts @param {{ id: string, canonical: any }[] | null} [machines]
  */
 export function readRuns(texts, machines = null) {
@@ -55,26 +64,41 @@ export function readRuns(texts, machines = null) {
       runs.set(s.run, [...(runs.get(s.run) ?? []), s]);
     }
   }
+  let loose = 1000000;
   for (const [run, steps] of runs) {
     steps.sort((a, b) => a.seq - b.seq);
     if (!steps.some(s => /** @type {any} */ (s).w)) continue;
-    /** @type {Map<string, string>} the state each copy of each machine is in */
+    /** @type {Map<string, string>} the state each object's copy is in */
     const at = new Map();
+    /** @type {Map<string, { id: number, state: string }[]>} the copies of a machine with no object, per test */
+    const copies = new Map();
     const out = [];
     for (const s of steps) {
       if (!/** @type {any} */ (s).w) { out.push(s); continue; }
       writes++;
       const c = byId.get(s.m);
-      const names = new Set(c.states.map((/** @type {any} */ x) => x.name));
-      const to = s.to;
-      if (typeof to !== 'string' || !names.has(to)) { unmapped.set(s.m, (unmapped.get(s.m) ?? 0) + 1); continue; }
-      const key = `${s.m}\0${s.inst}`;
-      const from = at.get(key) ?? c.initial;
-      at.set(key, to);
-      if (from === to) continue;
-      const fits = (c.states.find((/** @type {any} */ x) => x.name === from)?.on ?? []).filter((/** @type {any} */ e) => e.to === to).map((/** @type {any} */ e) => e.event);
+      const to = String(s.to);
+      if (c.flags?.length || !c.states.some((/** @type {any} */ x) => x.name === to)) { unmapped.set(s.m, (unmapped.get(s.m) ?? 0) + 1); continue; }
+      const fits = (/** @type {string} */ from) => (c.states.find((/** @type {any} */ x) => x.name === from)?.on ?? []).filter((/** @type {any} */ e) => e.to === to).map((/** @type {any} */ e) => e.event);
+      let from, inst = s.inst;
+      if (s.inst) {
+        const key = `${s.m}\0${s.inst}`;
+        from = at.get(key) ?? c.initial;
+        at.set(key, to);
+      } else {
+        const key = `${s.m}\0${/** @type {any} */ (s).test ?? ''}`;
+        const list = copies.get(key) ?? [];
+        copies.set(key, list);
+        let copy = [...list].reverse().find(x => fits(x.state).length);
+        if (!copy && list.some(x => x.state === to)) continue;
+        if (!copy && (!list.length || fits(c.initial).length)) { copy = { id: loose++, state: c.initial }; list.push(copy); }
+        if (!copy) copy = list[list.length - 1];
+        from = copy.state; copy.state = to; inst = copy.id;
+      }
+      const events = fits(from);
+      if (from === to && !events.length) continue;
       const { w, ...rest } = /** @type {any} */ (s);
-      out.push({ ...rest, from, ev: fits[0] ?? '(no move)', to, inferred: true, ...(fits.length > 1 ? { events: fits } : {}) });
+      out.push({ ...rest, inst, from, ev: events[0] ?? '(no move)', to, inferred: true, ...(events.length > 1 ? { events } : {}) });
     }
     runs.set(run, out);
     if (!out.length) runs.delete(run);
@@ -167,8 +191,18 @@ export async function conform(root, machines, systems, runs) {
     for (const md of models) {
       const members = [];
       for (const mid of md.members) { const m = /** @type {Slim} */ (byId.get(mid)); members.push({ id: mid, c: /** @type {Canonical} */ (m.canonical), facts: await factsFor(m) }); }
-      const { obs, why } = observe(steps, members, md.links);
       const taken = steps.filter(s => md.members.includes(s.m)).length;
+      // a machine in no system: each copy of its owner is a run of the table on its own (two mounted components, two
+      // stores), so copies that take steps in turns are checked one by one; in a system the copies' order matters
+      const parts = md.kind === 'machine' ? [...new Set(steps.filter(s => s.m === md.id).map(s => s.inst))].map(i => steps.filter(s => s.m === md.id && s.inst === i)) : [steps];
+      let { obs, why } = observe(parts[0], members, md.links);
+      for (const part of parts.slice(1)) {
+        if (!obs) break;
+        const more = observe(part, members, md.links);
+        if (!more.obs) { obs = null; why = more.why; break; }
+        // the next copy starts over: a Renew step, then its own moves
+        obs = [...obs, { obs: { action: `Renew_${field(md.id)}`, state: { st: more.obs[0].obs.state.st } }, steps: [] }, ...more.obs.slice(1)];
+      }
       if (!obs) { checks.push({ kind: md.kind, id: md.id, file: md.file, status: 'unchecked', reason: why, steps: taken }); continue; }
       const name = `SmRun${md.kind === 'system' ? 'Sys' : ''}${md.id.replace(/(^|-)(.)/g, (_, __, ch) => ch.toUpperCase())}`;
       const { module } = buildModel(name, members, md.links, [], 1000000, { renew: true });

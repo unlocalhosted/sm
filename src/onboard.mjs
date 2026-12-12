@@ -57,7 +57,7 @@ export async function onboard(o) {
     }
     if (str('asked')) {
       if (!str('answer')) throw new UsageError('bad-flag', '`--asked "<question>"` needs `--answer "<what the person said>"`.');
-      record.asked.push({ question: str('asked'), answer: str('answer'), at: today });
+      record.asked.push({ question: str('asked'), answer: str('answer'), at: today, time: new Date().toISOString() });
       wrote.push('asked: 1');
     }
     if (str('reviewed')) {
@@ -150,17 +150,24 @@ async function state(o, record) {
   const fresh = !!rec && rec.tables === tablesId(root, tabled);
   const untaken = fresh ? rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.untaken.length, 0) : 0;
   const differs = fresh ? rec.differs.filter((/** @type {any} */ d) => !(d.key in record.known)) : [];
-  const runTests = asked(/run (your|the) tests/i), writeTests = asked(/write (some |more )?tests/i);
+  // the question is the agent's, in the person's words: matched loosely, the latest one on each topic
+  const latest = (/** @type {RegExp} */ about) => [...record.asked].reverse().find((/** @type {any} */ q) => about.test(q.question));
+  const writeTests = latest(/\b(write|add|create|cover)\b[^?]*\btests?\b|\btests?\b[^?]*\b(for|cover)\b[^?]*\b(these|them|those)\b/i);
+  const runTests = [...record.asked].reverse().find((/** @type {any} */ q) => q !== writeTests && /\b(run|record)\b[^?]*\b(tests?|suite|vitest|jest|playwright)\b/i.test(q.question));
+  const crashed = fresh && (rec.timedOut || (rec.exit !== 0 && !rec.steps));
+  const unrecorded = fresh && writeTests && YES.test(writeTests.answer) && rec.at < (writeTests.time ?? writeTests.at);
   steps.push(!tabled.length
     ? { id: 'tests', status: 'unavailable', why: 'No table is saved, so there is nothing to record.' }
     : { id: 'tests', status: 'todo', command: defaultCommand(root)?.join(' ') ?? null, permission: runTests ? YES.test(runTests.answer) : null,
       writeTests: writeTests ? YES.test(writeTests.answer) : null,
       blockers: [
         ...(!fresh ? [rec ? 'the tables or their code changed since the tests were recorded: run `sm record`' : 'the tests have not been recorded: run `sm record`'] : []),
+        ...(crashed ? [`the tests did not run through (${rec.timedOut ? 'stopped at the time limit' : `exit ${rec.exit}, no step recorded`}): read .state/runs/last.log, fix the command, and run \`sm record\` again`] : []),
+        ...(unrecorded ? ['the person agreed to new tests: write them, then run `sm record` again'] : []),
         ...differs.map((/** @type {any} */ d) => `a move the code took that the table lacks: ${d.key} (fix the table or the code, or --known <key> --note)`),
         ...(untaken && !writeTests ? [`${untaken} move${untaken === 1 ? '' : 's'} no test takes: tell the person and ask (below)`] : []),
       ],
-      ...(rec ? { lastRun: { at: rec.at, tests: rec.tests, passed: rec.exit === 0, current: fresh, edges: rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.edges, 0), taken: rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.taken, 0), notRecorded: rec.notRecorded } } : {}),
+      ...(rec ? { lastRun: { at: rec.at, tests: rec.tests, passed: rec.exit === 0, steps: rec.steps, current: fresh, edges: rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.edges, 0), taken: rec.machines.reduce((/** @type {number} */ n, /** @type {any} */ m) => n + m.taken, 0), notRecorded: rec.notRecorded } } : {}),
       ...(fresh && untaken ? { untaken: rec.machines.filter((/** @type {any} */ m) => m.untaken.length).map((/** @type {any} */ m) => ({ id: m.id, moves: m.untaken })) } : {}),
       ...(differs.length ? { differs: differs.map((/** @type {any} */ d) => ({ key: d.key, why: d.why, fix: d.fix, before: d.before })) } : {}) });
 
@@ -303,6 +310,7 @@ const GUIDE = {
     do: [
       ...(s.permission === null ? ['Ask the person first (below). On a no: npx @unlocalhosted/sm onboard --skip tests --why "<their reason>"'] : []),
       `npx @unlocalhosted/sm record${s.command ? `   (runs \`${s.command}\`; for another command: sm record -- <command…>)` : ' -- <the command that runs the tests>   (package.json has no test script)'}`,
+      'If the test script goes through Turborepo or Nx, it may replay cached results without running anything: record the package\'s own test command, or pass the tool\'s flag to skip its cache (`turbo run test --force`). A suite that runs longer than 30 minutes needs `--timeout <minutes>`.',
       'If the tests failed (`testsPassed` false), read .state/runs/last.log. A failure only the copy has (a path outside the project, a build the tests expect to exist) means the command needs a build step first: `sm record -- sh -c "<build> && <tests>"`.',
       'Each `differs`: the code changed a value in a way the table has no move for. Read the code that wrote it (`before` shows the moves leading there). If users can go that way, add the move to the table and judge it again; if not, it is a bug, handled as in triage. Then run `sm record` again.',
       'Each of `untaken`: a move no test makes. Group them by flow and say each in a user\'s words ("an upload that fails", "cancelling while it sends").',
@@ -311,7 +319,8 @@ const GUIDE = {
     judge: [
       'Moves where bugs live come first: a request that fails, a cancel or close while waiting, a retry, an answer that comes late. A reset or a second load that is never tested matters less.',
       'A table in `notRecorded` changes its value in a way sm cannot follow (through a helper or a library call): say so in the note; its moves stay unknown.',
-      'A page test (Playwright and the like) is recorded too: the page sends each step to sm while the tests run.',
+      'A page test (Playwright and the like) is recorded too: the page sends each step to sm while the tests run. A page served over https, with a Content-Security-Policy that limits `connect-src`, or a test that intercepts every request (`page.route(\'**/*\')`) can keep those steps from arriving: a table with page tests and no step recorded is likely that, so say so in the note.',
+      'A table of flags (`binding.flags`) is wrapped but its moves are not read yet: it shows in `notRecorded`.',
     ],
     ask: [
       ...(s.permission === null ? [`"May I run your tests once, in a copy of the project, to see which steps of each flow they actually try? Your files are not changed." Record it: npx @unlocalhosted/sm onboard --asked "<the question>" --answer "<their words>"`] : []),
